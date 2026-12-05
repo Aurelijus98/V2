@@ -140,11 +140,14 @@ export function createGlobe(container: string): Globe {
     map.addLayer({ id: 'night-bands', type: 'fill', source: 'night', minzoom: 3,
       paint: { 'fill-color': '#040a26', 'fill-antialias': false, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 0, 4.5, ['get', 'o']] } }, firstSymbol);
 
+    // Pastatai VIRŠ gatvių pavadinimų / POI (kitaip tekstai matosi kiaurai pastatus),
+    // virš pastatų lieka tik miestų/šalių pavadinimai ir mūsų nuotraukų markeriai.
     for (const l of layers) if (l.type === 'fill-extrusion') {
-      map.setPaintProperty(l.id, 'fill-extrusion-opacity', 1); // pilnai nepermatomi
+      map.setPaintProperty(l.id, 'fill-extrusion-opacity', 1);
       map.setPaintProperty(l.id, 'fill-extrusion-vertical-gradient', true);
-      map.moveLayer(l.id, firstSymbol);
+      map.moveLayer(l.id); // į viršų
     }
+    for (const l of layers) if (l.type === 'symbol' && /country|continent|ocean|sea|state|region|place_city|capital|places_locality|places_country|places_region/.test(l.id)) map.moveLayer(l.id);
 
     try {
       renderDN = await createDayNight(dnCanvas);
