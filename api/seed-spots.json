@@ -1,0 +1,202 @@
+[
+ {
+  "title": "Eiffel Tower",
+  "description": "Tower in Paris, France",
+  "lat": 48.85822,
+  "lon": 2.2945,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Tour_Eiffel_Wikimedia_Commons_%28cropped%29.jpg/1280px-Tour_Eiffel_Wikimedia_Commons_%28cropped%29.jpg",
+  "width": 1280,
+  "height": 2132,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Golden Gate Bridge",
+  "description": "Bridge in the San Francisco Bay Area",
+  "lat": 37.81972,
+  "lon": -122.47861,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bf/Golden_Gate_Bridge_as_seen_from_Battery_East.jpg/1280px-Golden_Gate_Bridge_as_seen_from_Battery_East.jpg",
+  "width": 1280,
+  "height": 800,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Sydney Opera House",
+  "description": "Performing arts centre in Australia",
+  "lat": -33.85681,
+  "lon": 151.21514,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e1/Sydney_Opera_House_2026.jpg/1280px-Sydney_Opera_House_2026.jpg",
+  "width": 1280,
+  "height": 960,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Petra",
+  "description": "Ancient rock-cut historical city in Jordan",
+  "lat": 30.3285,
+  "lon": 35.4444,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e8/Al_Deir_Petra.JPG/1280px-Al_Deir_Petra.JPG",
+  "width": 1280,
+  "height": 853,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Mount Fuji",
+  "description": "Volcano in Japan",
+  "lat": 35.36083,
+  "lon": 138.7275,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/View_of_Mount_Fuji_from_%C5%8Cwakudani_20211202.jpg/1280px-View_of_Mount_Fuji_from_%C5%8Cwakudani_20211202.jpg",
+  "width": 1280,
+  "height": 626,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Grand Canyon",
+  "description": "Steep-sided canyon in Arizona, US",
+  "lat": 36.0997,
+  "lon": -112.1125,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/31/Canyon_River_Tree_%28165872763%29.jpeg/1280px-Canyon_River_Tree_%28165872763%29.jpeg",
+  "width": 1280,
+  "height": 822,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Colosseum",
+  "description": "Ancient Roman amphitheater in Rome",
+  "lat": 41.8903,
+  "lon": 12.4922,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/1280px-Colosseo_2020.jpg",
+  "width": 1280,
+  "height": 897,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Machu Picchu",
+  "description": "15th-century Inca citadel in Peru",
+  "lat": -13.16333,
+  "lon": -72.54556,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bb/Machu_Picchu%2C_2023_%28012%29.jpg/1280px-Machu_Picchu%2C_2023_%28012%29.jpg",
+  "width": 1280,
+  "height": 853,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Taj Mahal",
+  "description": "Marble mausoleum in Agra, India",
+  "lat": 27.175,
+  "lon": 78.0419,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1d/Taj_Mahal_%28Edited%29.jpeg/1280px-Taj_Mahal_%28Edited%29.jpeg",
+  "width": 1280,
+  "height": 842,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Gediminas Tower",
+  "description": "Historic tower in Lithuania",
+  "lat": 54.6867,
+  "lon": 25.2907,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9d/Gedimino_kalnas_120.jpg/1280px-Gedimino_kalnas_120.jpg",
+  "width": 1280,
+  "height": 719,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Victoria Falls",
+  "description": "Waterfall on the Zambezi River in Zambia and Zimbabwe",
+  "lat": -17.92444,
+  "lon": 25.85667,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/da/Cataratas_Victoria%2C_Zambia-Zimbabue%2C_2018-07-27%2C_DD_04.jpg/1280px-Cataratas_Victoria%2C_Zambia-Zimbabue%2C_2018-07-27%2C_DD_04.jpg",
+  "width": 1280,
+  "height": 1989,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Neuschwanstein Castle",
+  "description": "Palace in Bavaria, Germany",
+  "lat": 47.5576,
+  "lon": 10.7498,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ef/Schloss_Neuschwanstein_%2845_mm%29.jpg/1280px-Schloss_Neuschwanstein_%2845_mm%29.jpg",
+  "width": 1280,
+  "height": 974,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Matterhorn",
+  "description": "Mountain in the Swiss and Italian Alps",
+  "lat": 45.9763,
+  "lon": 7.6586,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/60/Matterhorn_from_Domh%C3%BCtte_-_2.jpg/1280px-Matterhorn_from_Domh%C3%BCtte_-_2.jpg",
+  "width": 1280,
+  "height": 853,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Hallstatt",
+  "description": "Town in Gmunden, Upper Austria",
+  "lat": 47.5622,
+  "lon": 13.6493,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b0/Hallstatt_-_Zentrum_.JPG/1280px-Hallstatt_-_Zentrum_.JPG",
+  "width": 1280,
+  "height": 883,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Skógafoss",
+  "description": "Waterfall in Iceland",
+  "lat": 63.5321,
+  "lon": -19.5114,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8c/2008-05-24_35_Sk%C3%B3gafoss.jpg/1280px-2008-05-24_35_Sk%C3%B3gafoss.jpg",
+  "width": 1280,
+  "height": 2260,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Christ the Redeemer (statue)",
+  "description": "Colossal statue in Rio de Janeiro, Brazil",
+  "lat": -22.9519,
+  "lon": -43.2105,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4f/Christ_the_Redeemer_-_Cristo_Redentor.jpg/1280px-Christ_the_Redeemer_-_Cristo_Redentor.jpg",
+  "width": 1280,
+  "height": 1919,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Moraine Lake",
+  "description": "Glacial lake in Alberta, Canada",
+  "lat": 51.3217,
+  "lon": -116.186,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c5/Moraine_Lake_17092005.jpg/1280px-Moraine_Lake_17092005.jpg",
+  "width": 1280,
+  "height": 960,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Rialto Bridge",
+  "description": "Bridge in Venice, Italy",
+  "lat": 45.438,
+  "lon": 12.3359,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0b/Rialto_2025_4.jpg/1280px-Rialto_2025_4.jpg",
+  "width": 1280,
+  "height": 853,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Oia, Greece",
+  "description": "Village in Santorini, Greece",
+  "lat": 36.4618,
+  "lon": 25.3753,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/37/Oia_sunset_-_panoramio_%282%29.jpg/1280px-Oia_sunset_-_panoramio_%282%29.jpg",
+  "width": 1280,
+  "height": 853,
+  "author": "Wikimedia Commons"
+ },
+ {
+  "title": "Trakai Island Castle",
+  "description": "Island castle in Trakai, Lithuania",
+  "lat": 54.6522,
+  "lon": 24.9336,
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/77/Traku_pilis_by_Augustas_Didzgalvis.jpg/1280px-Traku_pilis_by_Augustas_Didzgalvis.jpg",
+  "width": 1280,
+  "height": 853,
+  "author": "Wikimedia Commons"
+ }
+]

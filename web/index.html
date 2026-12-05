@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#05070f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="Terra – a living 3D globe of photos from every corner of the world." />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
+  <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin />
+  <link rel="preconnect" href="https://gibs.earthdata.nasa.gov" crossorigin />
+  <title>Terra · photos of the world on a living globe</title>
+</head>
+<body>
+  <canvas id="stars"></canvas>
+  <div id="map"></div>
+
+  <header id="brand"><span class="logo">◐</span> Terra <span id="count" class="pill"></span><span id="mode" class="pill warn" hidden>demo</span></header>
+
+  <div id="loader"><div class="ring"></div><div>Waking up the planet…</div></div>
+
+  <!-- laiko juosta -->
+  <div id="timebar" class="glass">
+    <button id="t-play" aria-label="Play">▶</button>
+    <input id="t-slider" type="range" min="0" max="1439" step="1" aria-label="Time of day" />
+    <span id="t-label"></span>
+    <button id="t-now" class="chip">Now</button>
+  </div>
+
+  <!-- veiksmai -->
+  <div id="fabs">
+    <button id="b-globe" class="fab sm glass" aria-label="Whole globe" title="Whole globe">🌍</button>
+    <button id="b-locate" class="fab sm glass" aria-label="My location" title="My location">◎</button>
+    <button id="b-add" class="fab primary" aria-label="Add photo">＋</button>
+  </div>
+
+  <!-- detalės / įkėlimas – bottom sheet (mobilus) / šoninis (desktop) -->
+  <section id="sheet" class="glass" aria-hidden="true">
+    <div class="grip"></div>
+    <button class="close" aria-label="Close">✕</button>
+    <div class="content"></div>
+  </section>
+
+  <div id="placehint" class="glass" hidden>Tap the globe to place your photo · <button class="chip" id="place-cancel">Cancel</button></div>
+  <div id="toast" hidden></div>
+  <input id="file" type="file" accept="image/*" hidden />
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

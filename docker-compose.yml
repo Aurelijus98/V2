@@ -1,0 +1,32 @@
+name: terra
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment: { POSTGRES_USER: terra, POSTGRES_PASSWORD: terra, POSTGRES_DB: terra }
+    volumes: [pgdata:/var/lib/postgresql/data, ./db/init:/docker-entrypoint-initdb.d:ro]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U terra"], interval: 3s, retries: 30 }
+    restart: unless-stopped
+  api:
+    build: ./api
+    environment:
+      DATABASE_URL: postgresql://terra:terra@db/terra
+      UPLOAD_DIR: /data/uploads
+      PUBLIC_UPLOAD_URL: /uploads
+      SEED: "1"
+    volumes: [uploads:/data/uploads]
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+  martin:
+    image: ghcr.io/maplibre/martin:v0.14.2
+    command: ["--config", "/config.yaml"]
+    environment: { DATABASE_URL: postgresql://terra:terra@db/terra }
+    volumes: [./martin/config.yaml:/config.yaml:ro]
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+  web:
+    build: ./web
+    ports: ["8080:80"]
+    volumes: [uploads:/data/uploads:ro]
+    depends_on: [api, martin]
+    restart: unless-stopped
+volumes: { pgdata: {}, uploads: {} }

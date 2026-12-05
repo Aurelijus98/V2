@@ -1,0 +1,11 @@
+listen_addresses: '0.0.0.0:3000'
+base_path: /tiles
+postgres:
+  connection_string: ${DATABASE_URL}
+  auto_publish: false
+  functions:
+    spots:
+      schema: public
+      function: spots_mvt
+      minzoom: 0
+      maxzoom: 16

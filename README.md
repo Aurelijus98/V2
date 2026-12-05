@@ -1,0 +1,54 @@
+# Terra — photos of the world on a living 3D globe
+
+A photo-sharing globe in the spirit of veromaps.com: a realistic Earth (real sun, day/night, city lights, yesterday's clouds, 3D buildings) where anyone can pin photos to places.
+
+## Stack and why
+| Layer | Choice | Why |
+|---|---|---|
+| Globe/map | **MapLibre GL JS v5** (globe projection) | open source, WebGL, globe + 3D buildings + terrain, no vendor lock-in |
+| Earth look | own **WebGL shader** (day/night, clouds, sun glint, twilight) | ~1 ms per frame on the GPU instead of millions of pixels on the CPU |
+| Photo markers | MapLibre **symbol layers + clustering** (GPU, no DOM) | smooth with thousands of photos; clusters show the newest photo plus a count |
+| Frontend | **Vite + TypeScript**, vanilla, PWA (manifest + service worker) | small bundle (~37 kB app + MapLibre), installable on iOS and Android, tile cache |
+| API | **Node 22 + Fastify + sharp** | fast; EXIF rotation; **strips EXIF/GPS** from public files; webp 2048 px + 256 px thumbnail; dominant colour |
+| DB | **PostGIS** | spatial index; ready for bbox, nearby and heat-map queries |
+| Tiles at scale | **Martin** (`spots_mvt` function → `/tiles/spots`) | vector tiles for millions of photos |
+| Serving | **nginx**: SPA + `/api` + `/tiles` + `/uploads` (immutable cache) | one origin, no CORS |
+
+deck.gl was dropped on purpose: native MapLibre layers cover everything here, and dropping deck.gl saves ~1.2 MB of JS (performance first). It can be added back for special layers (arcs, heat maps).
+
+## Run (everything in Docker)
+```bash
+docker compose up -d --build      # http://localhost:8080
+```
+On first start the API seeds 20 sample spots (Wikimedia Commons photos).
+
+## Development
+```bash
+docker compose up -d db
+cd api && npm i && DATABASE_URL=postgresql://terra:terra@localhost/terra SERVE_UPLOADS=1 SEED=1 node server.js
+cd web && npm i && API_URL=http://localhost:3001 npm run dev
+```
+(For local dev the db service needs `ports: ["5432:5432"]`.)
+
+## Static demo (no server)
+`web/` builds into a static site. With no API it switches to **demo mode** automatically: sample spots come from Wikimedia, and new photos are stored on the device (IndexedDB). This works for a quick look on a phone through GitHub Pages; see `.github/workflows/pages.yml`.
+
+## Features
+- Globe that spins slowly when idle; real day/night by date and time (slider, ▶, Now); live updates every minute.
+- Tap a photo to open a bottom sheet (phone) or side panel (desktop): progressive loading (colour → thumbnail → full image), Fly there, Share (native share sheet), Directions.
+- **＋ Add a photo:** reads GPS from EXIF; without GPS you tap the globe; the pin can be dragged; the image is resized in the browser before upload (fast on mobile data).
+- Deep links: `?spot=<id>`, camera `#at=zoom/lat/lon/bearing/pitch`, time `?t=2026-06-21T20:00Z`.
+- Safe areas (notch), touch rotate/tilt, PWA install, offline tile cache.
+
+## API
+- `GET /api/spots` → GeoJSON (ETag/304)
+- `GET /api/spots/:id`
+- `POST /api/spots` multipart: `title, description, author, lat, lon, photo` (rate limit 20/h/IP, 20 MB)
+- `GET /tiles/spots/{z}/{x}/{y}` (Martin MVT)
+
+## Next steps (product)
+1. Accounts (passkeys/OAuth), profiles, likes, comments, collections/trips.
+2. Moderation: the `hidden` column, reports, automatic NSFW check.
+3. Object storage (S3/R2) + CDN with an image resizer; AVIF.
+4. Viewport loading through Martin tiles once there are more than ~50k photos.
+5. Native apps with Capacitor, using the same codebase.
