@@ -20,6 +20,10 @@ jobs:
           node-version: 22
       - run: npm i && npm run build
         working-directory: web
+        env:
+          # Settings → Secrets and variables → Actions → Variables
+          VITE_PROTOMAPS_KEY: ${{ vars.PROTOMAPS_KEY }}
+          VITE_PMTILES_URL: ${{ vars.PMTILES_URL }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

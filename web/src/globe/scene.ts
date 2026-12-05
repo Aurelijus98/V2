@@ -1,4 +1,6 @@
-import maplibregl, { type Map as MLMap, type LayerSpecification } from 'maplibre-gl';
+import maplibregl, { type Map as MLMap, type LayerSpecification, type StyleSpecification } from 'maplibre-gl';
+import { layers as pmLayers, namedFlavor } from '@protomaps/basemaps';
+import { Protocol } from 'pmtiles';
 import { subsolarPoint, sunAltAz } from './sun';
 import { createDayNight } from './daynight';
 
@@ -7,6 +9,69 @@ const WORLD: [[number, number], [number, number], [number, number], [number, num
 const hex = (c: number[]) => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
 const mix = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i] - v) * t);
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+
+// ---------- Bazinis žemėlapis: Protomaps ----------
+// Vienas iš: VITE_PROTOMAPS_KEY (api.protomaps.com), VITE_PROTOMAPS_TILEJSON (pvz. Martin /tiles/planet),
+// VITE_PMTILES_URL (savas .pmtiles R2/S3 su CORS). Nieko nenurodžius – OpenFreeMap atsarginis variantas.
+const env = import.meta.env;
+const PM_KEY = env.VITE_PROTOMAPS_KEY as string | undefined;
+const PM_TILEJSON = env.VITE_PROTOMAPS_TILEJSON as string | undefined;
+const PM_URL = env.VITE_PMTILES_URL as string | undefined;
+export const basemapName = PM_KEY || PM_TILEJSON || PM_URL ? 'protomaps' : 'openfreemap';
+
+function basemapStyle(): StyleSpecification | string {
+  if (basemapName !== 'protomaps') return 'https://tiles.openfreemap.org/styles/liberty';
+  if (PM_URL) maplibregl.addProtocol('pmtiles', new Protocol().tile);
+  const url = PM_URL ? 'pmtiles://' + PM_URL : PM_TILEJSON || `https://api.protomaps.com/tiles/v4.json?key=${PM_KEY}`;
+  // iš Protomaps stiliaus imame tik žymes, kelius ir sienas – žemę piešia palydovas ir mūsų dienos/nakties shader
+  const keep = (pmLayers('protomaps', namedFlavor('dark'), { lang: 'en' }) as LayerSpecification[])
+    .filter(l => l.type === 'symbol' || (l.type === 'line' && /roads|boundaries/.test(l.id) && !/tunnel/.test(l.id)));
+  return {
+    version: 8,
+    glyphs: 'https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf',
+    sprite: 'https://protomaps.github.io/basemaps-assets/sprites/v4/dark',
+    sources: { protomaps: { type: 'vector', url, attribution: '<a href="https://protomaps.com">Protomaps</a> © <a href="https://openstreetmap.org">OpenStreetMap</a>' } },
+    layers: [
+      { id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 14,
+        paint: { 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, ['coalesce', ['get', 'height'], 8]],
+          'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-color': '#e6e3dc' } },
+      ...keep,
+    ],
+  };
+}
+
+// Naktinės juostos: geografiškai fiksuotas terminatorius (kelios minkštos juostos pagal saulės aukštį)
+const BANDS = Array.from({ length: 14 }, (_, i) => 3 - i * 1.5); // +3° … -16.5°
+function nightBands(sp: { lat: number; lon: number }) {
+  const R = Math.PI / 180, d = sp.lat * R, A = Math.sin(d);
+  const nightPole = sp.lat >= 0 ? -85 : 85;
+  const line = (t: number) => {
+    const C = Math.sin(t * R), pts: [number, number][] = [];
+    for (let lon = -180; lon <= 180; lon += 2) {
+      const B = Math.cos(d) * Math.cos((lon - sp.lon) * R), Rr = Math.hypot(A, B), g = Math.atan2(B, A);
+      let lat: number;
+      if (C / Rr >= 1) lat = -nightPole; else if (C / Rr <= -1) lat = nightPole;
+      else { const a = Math.asin(C / Rr); let p = a - g; if (p < -Math.PI / 2 || p > Math.PI / 2) p = Math.PI - a - g; lat = ((p / R + 540) % 360) - 180; }
+      pts.push([lon, Math.max(-85, Math.min(85, lat))]);
+    }
+    return pts;
+  };
+  // nepersidengiančios juostos (MapLibre viename sluoksnyje persidengimų nesumuoja), kiekviena su savo tamsumu
+  const lines = BANDS.map(line), N = BANDS.length;
+  return { type: 'FeatureCollection' as const, features: lines.map((l, i) => {
+    const ring = i < N - 1 ? [...l, ...lines[i + 1].slice().reverse(), l[0]] : [...l, [180, nightPole] as [number, number], [-180, nightPole] as [number, number], l[0]];
+    return { type: 'Feature' as const, properties: { o: 0.72 * Math.pow((i + 1) / N, 1.1) }, geometry: { type: 'Polygon' as const, coordinates: [ring] } };
+  }) };
+}
+
+// MapLibre atmosfera: šviesos pozicija Žemės koordinatėmis (anchor 'map' sukasi kartu su gaubliu),
+// todėl švytėjimas ir šešėlis lieka ten, kur tikrai yra Saulė, kad ir kaip sukiotum gaublį.
+function globeLightPosition(sp: { lat: number; lon: number }): [number, number, number] {
+  const R = Math.PI / 180, d = sp.lat * R, l = sp.lon * R;
+  const P = [-Math.cos(d) * Math.sin(l), -Math.sin(d), -Math.cos(d) * Math.cos(l)]; // shader'is gauna -P = kryptis į Saulę
+  const polar = Math.acos(P[2]) / R, az = Math.atan2(P[1], P[0]) / R - 90;
+  return [1.5, (az + 360) % 360, polar];
+}
 
 export interface Globe {
   map: MLMap;
@@ -19,7 +84,7 @@ export interface Globe {
 export function createGlobe(container: string): Globe {
   const map = new maplibregl.Map({
     container,
-    style: 'https://tiles.openfreemap.org/styles/liberty',
+    style: basemapStyle(),
     center: [15, 25], zoom: innerWidth < 640 ? 1.1 : 1.9, maxPitch: 80, hash: 'at',
     attributionControl: false,
     pixelRatio: Math.min(devicePixelRatio, 2), fadeDuration: 150, maxTileCacheZoomLevels: 3,
@@ -34,7 +99,7 @@ export function createGlobe(container: string): Globe {
   const listeners: ((d: Date, alt: number) => void)[] = [];
   const dnCanvas = document.createElement('canvas');
   let renderDN: ((sp: { lat: number; lon: number }) => void) | null = null;
-  let lastKey = '', lastLook = '', lastNight = -1;
+  let lastKey = '', lastLook = '', lastNight = -1, lastBandKey = '', lastBandT = 0;
   let resolveReady!: () => void;
   const ready = new Promise<void>(r => (resolveReady = r));
 
@@ -55,7 +120,7 @@ export function createGlobe(container: string): Globe {
       if (l.type === 'symbol') {
         const major = /country|continent|ocean|sea|place_city|capital/.test(l.id);
         if (!major) map.setLayerZoomRange(l.id, Math.max(l.minzoom ?? 0, 9), l.maxzoom ?? 24);
-        if (/poi/.test(l.id)) map.setLayerZoomRange(l.id, 16, 24);
+        if (/poi/.test(l.id)) map.setLayerZoomRange(l.id, 17, 24); // mažiau triukšmo
         map.setPaintProperty(l.id, 'text-color', '#f5f3ee');
         map.setPaintProperty(l.id, 'text-halo-color', 'rgba(0,0,0,0.7)');
         map.setPaintProperty(l.id, 'text-halo-width', 1.2);
@@ -71,13 +136,12 @@ export function createGlobe(container: string): Globe {
     map.addLayer({ id: 'daynight', type: 'raster', source: 'daynight', layout: { visibility: 'none' },
       paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 1, 5, 0], 'raster-fade-duration': 0 } }, firstSymbol);
 
-    map.addSource('world', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon',
-      coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]] } } });
-    map.addLayer({ id: 'night-shade', type: 'fill', source: 'world', minzoom: 3.5,
-      paint: { 'fill-color': '#0a1030', 'fill-opacity': 0, 'fill-antialias': false } }, firstSymbol);
+    map.addSource('night', { type: 'geojson', data: nightBands(subsolarPoint(time)), tolerance: 1 });
+    map.addLayer({ id: 'night-bands', type: 'fill', source: 'night', minzoom: 3,
+      paint: { 'fill-color': '#040a26', 'fill-antialias': false, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 0, 4.5, ['get', 'o']] } }, firstSymbol);
 
     for (const l of layers) if (l.type === 'fill-extrusion') {
-      map.setPaintProperty(l.id, 'fill-extrusion-opacity', 0.94);
+      map.setPaintProperty(l.id, 'fill-extrusion-opacity', 1); // pilnai nepermatomi
       map.setPaintProperty(l.id, 'fill-extrusion-vertical-gradient', true);
       map.moveLayer(l.id, firstSymbol);
     }
@@ -92,7 +156,7 @@ export function createGlobe(container: string): Globe {
   });
 
   function setBuildings(day: number) {
-    const h: any = ['coalesce', ['get', 'render_height'], 5];
+    const h: any = ['coalesce', ['get', 'height'], ['get', 'render_height'], 8];
     const c = day > 0.5
       ? ['interpolate', ['linear'], h, 0, '#ece9e2', 30, '#dcdcde', 80, '#c3c9d4', 200, '#a5b0c2']
       : ['case', ['<', ['%', ['*', h, 7.31], 9], 0.9], '#b98a48', ['<', ['%', ['*', h, 3.17], 5], 1.2], '#2e2c45', '#161b2c'];
@@ -107,23 +171,29 @@ export function createGlobe(container: string): Globe {
       lastKey = key; renderDN(sp);
       const src: any = map.getSource('daynight'); src?.play(); src?.pause();
     }
+    if (force || key !== lastBandKey) {
+      const now = performance.now();
+      if (force || now - lastBandT > 120) { lastBandKey = key; lastBandT = now; (map.getSource('night') as any)?.setData(nightBands(sp)); }
+    }
     const c = map.getCenter();
     const { alt, az } = sunAltAz(c.lat, c.lng, sp);
-    const day = clamp01((alt + 6) / 14), golden = Math.max(0, 1 - Math.abs(alt - 3) / 9);
-    const look = alt.toFixed(1) + '|' + Math.round(az / 2) + '|' + Math.round(map.getZoom());
+    const lowZ = map.getZoom() < 6; // gaublio vaizde dangus nepriklauso nuo centro – kitaip „šešėlis“ šokinėja
+    const day = lowZ ? 1 : clamp01((alt + 6) / 14), golden = lowZ ? 0 : Math.max(0, 1 - Math.abs(alt - 3) / 9);
+    const lowZoom = map.getZoom() < 8;
+    const look = (lowZoom ? 'g' + key : alt.toFixed(1) + '|' + Math.round(az / 2)) + '|' + Math.round(map.getZoom());
     if (force || look !== lastLook) {
       lastLook = look;
-      if (map.getLayer('night-shade')) map.setPaintProperty('night-shade', 'fill-opacity', (1 - day) * 0.62);
       const nightState = day > 0.5 ? 1 : 0;
       if (nightState !== lastNight) { lastNight = nightState; setBuildings(day); }
-      map.setLight({ anchor: 'map', position: [1.5, az, Math.min(88, Math.max(20, 90 - Math.max(alt, 2)))],
+      // mažame mastelyje – tikra Saulės kryptis atmosferai; dideliame – vietinė (pastatų apšvietimui)
+      map.setLight({ anchor: 'map', position: lowZoom ? globeLightPosition(sp) : [1.5, az, Math.min(88, Math.max(20, 90 - Math.max(alt, 2)))],
         color: hex(mix(mix([120, 140, 220], [255, 255, 255], day), [255, 170, 110], golden * 0.8)), intensity: 0.25 + 0.3 * day });
       map.setSky({
         'sky-color': hex(mix(mix([5, 10, 30], [96, 160, 235], day), [70, 90, 170], golden * 0.4)),
         'horizon-color': hex(mix(mix([20, 30, 60], [220, 235, 255], day), [240, 140, 90], golden * 0.7)),
         'fog-color': hex(mix([15, 20, 40], [235, 240, 250], day)),
         'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.35,
-        'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.4 + 0.6 * day, 5, 0.4 + 0.6 * day, 9, 0],
+        'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 9, 0],
       });
     }
     listeners.forEach(l => l(time, alt));

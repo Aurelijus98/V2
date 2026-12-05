@@ -9,3 +9,6 @@ postgres:
       function: spots_mvt
       minzoom: 0
       maxzoom: 16
+pmtiles:
+  paths:
+    - /data/tiles   # put e.g. planet.pmtiles here -> served at /tiles/planet (set VITE_PROTOMAPS_TILEJSON=/tiles/planet)

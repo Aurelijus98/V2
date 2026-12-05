@@ -16,6 +16,13 @@ A photo-sharing globe in the spirit of veromaps.com: a realistic Earth (real sun
 
 deck.gl was dropped on purpose: native MapLibre layers cover everything here, and dropping deck.gl saves ~1.2 MB of JS (performance first). It can be added back for special layers (arcs, heat maps).
 
+## Basemap: Protomaps
+Labels, roads and 3D buildings come from **Protomaps** (OSM; buildings use `height`/`min_height`). Configure one of these at build time:
+- `VITE_PROTOMAPS_KEY`: free key from https://protomaps.com/account (restrict it to your domain). In GitHub: Settings → Secrets and variables → Actions → **Variables** → `PROTOMAPS_KEY`.
+- `VITE_PMTILES_URL`: your own `.pmtiles` file (Cloudflare R2/S3 with CORS), e.g. `pmtiles extract https://build.protomaps.com/<YYYYMMDD>.pmtiles europe.pmtiles --bbox=...`.
+- `VITE_PROTOMAPS_TILEJSON`: e.g. Martin serving a PMTiles file (`/tiles/<name>`).
+With none of these set, OpenFreeMap is used as a fallback so the site never breaks.
+
 ## Run (everything in Docker)
 ```bash
 docker compose up -d --build      # http://localhost:8080

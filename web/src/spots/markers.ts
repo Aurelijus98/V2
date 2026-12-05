@@ -2,6 +2,8 @@
 import type { Map as MLMap, GeoJSONSource, MapLayerMouseEvent } from 'maplibre-gl';
 import type { FeatureCollection, Point } from 'geojson';
 import type { SpotLite } from './store';
+import { basemapName } from '../globe/scene';
+const basemapFont = basemapName === 'protomaps' ? 'Noto Sans Medium' : 'Noto Sans Bold';
 
 const PX = 2, SIZE = 60, R = 25; // css px; piešiama 2× raiška
 const registry = new Map<number, SpotLite>();
@@ -61,7 +63,7 @@ export function createMarkers(map: MLMap): MarkerLayer {
       paint: { 'circle-radius': 10.5, 'circle-color': '#ff4d6d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2,
         'circle-translate': [17, -19], 'circle-pitch-alignment': 'viewport' } });
     map.addLayer({ id: 'spot-cluster-count', type: 'symbol', source: 'spots', filter: ['has', 'point_count'],
-      layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Bold'], 'text-size': 11,
+      layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': [basemapFont], 'text-size': 11,
         'text-allow-overlap': true, 'text-ignore-placement': true },
       paint: { 'text-color': '#fff', 'text-translate': [17, -19] } });
     map.addLayer({ id: 'spot-points', type: 'symbol', source: 'spots', filter: ['!', ['has', 'point_count']],

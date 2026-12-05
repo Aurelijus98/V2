@@ -16,6 +16,7 @@ const globe = createGlobe('map');
 const { map } = globe;
 if (Q.get('t')) globe.setTime(new Date(Q.get('t')!));
 const markers = createMarkers(map);
+(window as any).__terra = { map, globe }; // derinimui konsolėje
 const storeP = connectStore();
 
 // ---------------- Duomenys ----------------
@@ -30,6 +31,12 @@ const storeP = connectStore();
 
 globe.ready.then(() => { $('loader').classList.add('hide'); startSpin(); });
 setTimeout(() => $('loader').classList.add('hide'), 8000); // niekada neužstrigti
+
+// ---------------- Padding: skydelis paslenka centrą tik kol atidarytas ----------------
+const NO_PAD = { top: 0, bottom: 0, left: 0, right: 0 };
+function resetPadding() { const p = map.getPadding(); if (p.top || p.bottom || p.left || p.right) map.easeTo({ padding: NO_PAD, duration: 600 }); }
+// toli nutolus gaublys visada centre (net jei skydelis dar atidarytas)
+map.on('zoomend', () => { if (map.getZoom() < 4) resetPadding(); });
 
 // ---------------- Nuotraukos peržiūra ----------------
 const fmtDate = (s: string) => { const d = new Date(s); return isNaN(+d) ? '' : d.toISOString().slice(0, 10); };
@@ -67,7 +74,7 @@ async function showSpot(id: string, fly = false) {
     const url = location.origin + location.pathname + '?spot=' + encodeURIComponent(s.id);
     try { if (navigator.share) await navigator.share({ title: s.title, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch { /* atšaukta */ }
   });
-  openSheet(node, () => { markers.select(null); history.replaceState(null, '', location.pathname + location.hash); });
+  openSheet(node, () => { markers.select(null); history.replaceState(null, '', location.pathname + location.hash); resetPadding(); });
   if (fly) requestAnimationFrame(() => flyToSpot(s.lon, s.lat));
 }
 markers.onClick((s: SpotLite) => showSpot(s.id, false));
@@ -115,7 +122,7 @@ fileInput.addEventListener('change', async () => {
     map.once('click', e => done(e.lngLat));
     $('place-cancel').onclick = () => { map.off('click', done as any); done(); };
   };
-  const cleanup = () => { if ($('placehint').hidden) { placeMarker?.remove(); placeMarker = null; } };
+  const cleanup = () => { if ($('placehint').hidden) { placeMarker?.remove(); placeMarker = null; resetPadding(); } };
   setLoc(pos, 'from photo');
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
@@ -158,7 +165,7 @@ function tick(t: number) {
 setInterval(() => { if (!playing && !Q.get('t')) globe.setTime(new Date()); }, 60000);
 
 // ---------------- Navigacija ----------------
-$('b-globe').addEventListener('click', () => { closeSheet(); map.flyTo({ center: [map.getCenter().lng, 20], zoom: innerWidth < 640 ? 1.1 : 1.9, pitch: 0, bearing: 0, duration: 3500 }); });
+$('b-globe').addEventListener('click', () => { closeSheet(); map.flyTo({ center: [map.getCenter().lng, 20], zoom: innerWidth < 640 ? 1.1 : 1.9, pitch: 0, bearing: 0, padding: NO_PAD, duration: 3500 }); });
 $('b-locate').addEventListener('click', () => navigator.geolocation?.getCurrentPosition(
   p => map.flyTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 13, pitch: 45, duration: 4000 }),
   () => toast('Location unavailable'), { enableHighAccuracy: false, timeout: 8000 }));
