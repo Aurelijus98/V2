@@ -23,16 +23,18 @@ function basemapStyle(): StyleSpecification | string {
   if (basemapName !== 'protomaps') return 'https://tiles.openfreemap.org/styles/liberty';
   if (PM_URL) maplibregl.addProtocol('pmtiles', new Protocol().tile);
   const url = PM_URL ? 'pmtiles://' + PM_URL : PM_TILEJSON || `https://api.protomaps.com/tiles/v4.json?key=${PM_KEY}`;
-  // iš Protomaps stiliaus imame tik žymes, kelius ir sienas – žemę piešia palydovas ir mūsų dienos/nakties shader
-  const keep = (pmLayers('protomaps', namedFlavor('dark'), { lang: 'en' }) as LayerSpecification[])
-    .filter(l => l.type === 'symbol' || (l.type === 'line' && /roads|boundaries/.test(l.id) && !/tunnel/.test(l.id)));
+  // Protomaps „light“ stilius: toli – palydovas + dienos/nakties shader, arti (z12+) – vektorinis žemėlapis po pastatais
+  const keep = (pmLayers('protomaps', namedFlavor('light'), { lang: 'en' }) as LayerSpecification[])
+    .filter(l => l.type !== 'background' && !(l.type === 'fill' && /building/.test(l.id)));
   return {
     version: 8,
     glyphs: 'https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf',
-    sprite: 'https://protomaps.github.io/basemaps-assets/sprites/v4/dark',
+    sprite: 'https://protomaps.github.io/basemaps-assets/sprites/v4/light',
     sources: { protomaps: { type: 'vector', url, attribution: '<a href="https://protomaps.com">Protomaps</a> © <a href="https://openstreetmap.org">OpenStreetMap</a>' } },
     layers: [
       { id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 14,
+        // be „building:part=no“ kontūrų (pvz. Eifelio bokšto 330 m dėžė virš tikrų dalių) ir adresų taškų
+        filter: ['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get', 'kind'], 'address'], ['!=', ['coalesce', ['get', 'kind_detail'], ''], 'no']],
         paint: { 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, ['coalesce', ['get', 'height'], 8]],
           'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-color': '#e6e3dc' } },
       ...keep,
@@ -110,27 +112,41 @@ export function createGlobe(container: string): Globe {
 
     // Palydovinis režimas: vektoriniai plotai paslepiami, keliai subtilūs, žymės tik reikalingos
     for (const l of layers) {
-      if (l.type === 'fill' || l.type === 'background') map.setLayoutProperty(l.id, 'visibility', 'none');
+      if (l.type === 'background' || (l.type === 'fill' && /building/.test(l.id))) map.setLayoutProperty(l.id, 'visibility', 'none');
+      else if (l.type === 'fill') map.setLayerZoomRange(l.id, Math.max(l.minzoom ?? 0, 11.5), l.maxzoom ?? 24); // vektorinė žemė tik arti
       if (l.type === 'line') {
         if (/road|highway|street|bridge|tunnel|rail|path|transit/.test(l.id))
-          map.setPaintProperty(l.id, 'line-opacity', ['interpolate', ['linear'], ['zoom'], 11, 0, 14, 0.35]);
-        else if (/water/.test(l.id)) map.setLayoutProperty(l.id, 'visibility', 'none');
+          map.setPaintProperty(l.id, 'line-opacity', ['interpolate', ['linear'], ['zoom'], 10, 0, 12, 0.5, 14, 1]);
+        else if (/water/.test(l.id)) map.setLayerZoomRange(l.id, 11.5, 24);
         else if (/boundary/.test(l.id)) map.setPaintProperty(l.id, 'line-opacity', 0.35);
       }
       if (l.type === 'symbol') {
         const major = /country|continent|ocean|sea|place_city|capital/.test(l.id);
         if (!major) map.setLayerZoomRange(l.id, Math.max(l.minzoom ?? 0, 9), l.maxzoom ?? 24);
         if (/poi/.test(l.id)) map.setLayerZoomRange(l.id, 17, 24); // mažiau triukšmo
-        map.setPaintProperty(l.id, 'text-color', '#f5f3ee');
-        map.setPaintProperty(l.id, 'text-halo-color', 'rgba(0,0,0,0.7)');
-        map.setPaintProperty(l.id, 'text-halo-width', 1.2);
+        // toli (ant palydovo) – šviesus tekstas, arti (ant vektorinio žemėlapio) – originalios stiliaus spalvos
+        if (!/road|street|poi|housenumber/.test(l.id)) {
+          map.setPaintProperty(l.id, 'text-color', ['step', ['zoom'], '#f5f3ee', 12.5, '#3a3f4a']);
+          map.setPaintProperty(l.id, 'text-halo-color', ['step', ['zoom'], 'rgba(0,0,0,0.7)', 12.5, 'rgba(255,255,255,0.9)']);
+          map.setPaintProperty(l.id, 'text-halo-width', 1.2);
+        }
       }
     }
 
     map.addSource('sat', { type: 'raster', tileSize: 256, maxzoom: 19,
       tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'] });
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat',
-      paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.06, 'raster-fade-duration': 200 } }, firstSymbol);
+      maxzoom: 14.5, // arti palydovo nebereikia – netinka prie pastatų
+      paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.06, 'raster-fade-duration': 200,
+        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 12, 1, 14, 0] } }, firstSymbol);
+
+    // 3D reljefas (AWS Terrarium, nemokamas) + subtilus šešėliavimas vektoriniam žemėlapiui
+    const demTiles = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
+    map.addSource('dem', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 256, maxzoom: 14 });
+    map.addSource('dem-hs', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 256, maxzoom: 14 });
+    map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'dem-hs', minzoom: 11,
+      paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#4a4a5a', 'hillshade-highlight-color': '#ffffff' } }, firstSymbol);
+    if (!new URLSearchParams(location.search).has('noterrain')) map.setTerrain({ source: 'dem', exaggeration: 1.3 });
 
     map.addSource('daynight', { type: 'canvas', canvas: dnCanvas, coordinates: WORLD, animate: false });
     map.addLayer({ id: 'daynight', type: 'raster', source: 'daynight', layout: { visibility: 'none' },
@@ -152,7 +168,7 @@ export function createGlobe(container: string): Globe {
     try {
       renderDN = await createDayNight(dnCanvas);
       map.setLayoutProperty('daynight', 'visibility', 'visible');
-      map.setLayerZoomRange('sat', 3, 24); // žemiau – kompozitas, palydovinių plytelių nereikia
+      map.setLayerZoomRange('sat', 3, 14.5); // žemiau – kompozitas; arti – vektorinis žemėlapis
     } catch (e) { console.warn('day/night disabled', e); }
     update(true);
     resolveReady();
