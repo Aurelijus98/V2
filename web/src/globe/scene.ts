@@ -101,7 +101,7 @@ export function createGlobe(container: string): Globe {
     ttm.tileSize = 1024 >> shift;   // MapLibre: 512px DEM × 2^deltaZoom(1) = 1024
     ttm.deltaZoom = 1 + shift;      // DEM zoom = floor(zoom) − 2, kaip MapLibre numatytai
     // Protomaps maxzoom=15, DEM maxzoom=12 → virš z18 nebėra naujų duomenų, o RTT kitu atveju perpiešia FBO ties z19/z20
-    ttm.maxzoom = 17 + shift;
+    ttm.maxzoom = 17 + shift;      // ≤ z19: žr. RTT_SRC_MINZ (GeoJSON sluoksniai turi būti ne daugiau kaip 13 zoom lygių žemiau)
     ttm._sourceTileCache = {};
   };
   // MapLibre Chrome/Android pagal nutylėjimą naudoja tik 1 Web Worker giją → išskaidom vektoriaus/DEM dekodavimą per 2–4 branduolius
@@ -512,12 +512,15 @@ export function createGlobe(container: string): Globe {
       paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 1, 5.5, 0], 'raster-fade-duration': 0 } }, firstSymbol);
 
     // maxzoom ribos: be jų MapLibre kas kartą zoominant z14→z18 iš naujo pjausto pasaulinius GeoJSON į šimtus plytelių ir trina RTT kešą!
-    map.addSource('night', { type: 'geojson', data: nightBands(subsolarPoint(time)), tolerance: 1, maxzoom: 4 });
+    // Bet ne žemiau RTT_SRC_MINZ: MapLibre šaltinio plytelę į reljefo plytelę perskaičiuoja per EXTENT(8192) >> Δz, tad kai reljefo plytelė
+    // >13 zoom lygių detalesnė (iki z19), sluoksnis joje tiesiog nepiešiamas (pakreipus – artimos plytelės be nakties šešėlio).
+    const RTT_SRC_MINZ = 19 - 13;
+    map.addSource('night', { type: 'geojson', data: nightBands(subsolarPoint(time)), tolerance: 1, maxzoom: RTT_SRC_MINZ });
     map.addLayer({ id: 'night-bands', type: 'fill', source: 'night', minzoom: 3,
       paint: { 'fill-color': '#040a26', 'fill-antialias': false, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 0, 5.5, ['get', 'o']] } }, firstSymbol);
 
     // šiltas auksinės valandos atspalvis visam žemėlapiui (parkai/vanduo/keliai) ir naktinis kelių švytėjimas
-    map.addSource('dusk', { type: 'geojson', maxzoom: 0, data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...WORLD, WORLD[0]]] } } as any });
+    map.addSource('dusk', { type: 'geojson', maxzoom: RTT_SRC_MINZ, data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...WORLD, WORLD[0]]] } } as any });
     map.addLayer({ id: 'dusk-tint', type: 'fill', source: 'dusk', minzoom: 11, layout: { visibility: 'none' },
       paint: { 'fill-color': '#ff9a50', 'fill-opacity': 0, 'fill-antialias': false } }, firstSymbol);
     if (map.getSource('protomaps')) map.addLayer({ id: 'night-roads', type: 'line', source: 'protomaps', 'source-layer': 'roads', minzoom: 5, maxzoom: 14,
