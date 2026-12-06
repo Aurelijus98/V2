@@ -272,6 +272,16 @@ globe.onTime((d, alt, light) => {
 setInterval(() => globe.setTime(new Date()), 60000);
 
 // ---------------- Navigacija ----------------
+// Palydovas / žemėlapis priartinus (toliau visada palydovas, todėl mygtukas rodomas tik nuo z12.5)
+const bSat = $('b-sat') as HTMLButtonElement;
+const syncSat = () => {
+  const sat = globe.isSatellite();
+  bSat.textContent = sat ? '🗺️' : '🛰️';
+  bSat.title = bSat.ariaLabel = sat ? 'Map view' : 'Satellite view';
+};
+const syncSatVis = () => { const h = map.getZoom() < 12.5; if (bSat.hidden !== h) bSat.hidden = h; };
+bSat.addEventListener('click', () => { globe.setSatellite(!globe.isSatellite()); syncSat(); toast(globe.isSatellite() ? 'Satellite' : 'Map'); });
+map.on('zoom', syncSatVis); map.on('load', syncSatVis); syncSat();
 $('b-globe').addEventListener('click', () => { closeSheet(); map.flyTo({ center: [map.getCenter().lng, 20], zoom: innerWidth < 640 ? 1.1 : 1.9, pitch: 0, bearing: 0, padding: NO_PAD, duration: 3500 }); });
 let meMarker: maplibregl.Marker | null = null;
 $('b-locate').addEventListener('click', () => {

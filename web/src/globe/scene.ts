@@ -46,7 +46,13 @@ function basemapStyle(): StyleSpecification | string {
   };
 }
 
-const nightBandsOpacity = (k: number): any => ['interpolate', ['linear'], ['zoom'], 3.5, 0, 5.5, ['*', k, ['get', 'o']], 13, ['*', k, ['get', 'o']], 14.3, 0];
+// virš z12.9 naktį tamsina ne uždanga, o pats palydovas (raster-brightness-max, žr. satB): uždanga perduoda tamsinimą per z12.9–13.3
+// Juostos tamsumas – spalvos alfa (objekto savybė be zoom), o permatomumas – grynai zoom išraiška. NE ['*', zoom…, ['get','o']]:
+// tokią sudėtinę išraišką MapLibre apskaičiuoja pagal PLYTELĖS zoom; pakreipus GeoJSON plytelė būna z15+ → permatomumas 0 →
+// pakreiptame vaizde naktis dingdavo (šviesūs laukai prie kameros, šviesios Alpės).
+const NIGHT_BAND_COLOR: any = ['rgba', 4, 10, 38, ['get', 'o']];
+// z12.9–13.3 uždanga nyksta, o palydovas tuo pat tamsėja (satB): kreivės parinktos, kad bendras tamsumas nešokinėtų
+const nightBandsOpacity = (k: number): any => ['interpolate', ['linear'], ['zoom'], 3.5, 0, 5.5, k, 12.9, k, 13.1, 0.85 * k, 13.3, 0];
 
 // Naktinės juostos: geografiškai fiksuotas terminatorius (kelios minkštos juostos pagal saulės aukštį)
 const BANDS = Array.from({ length: 16 }, (_, i) => 6 - i * 1.5); // +6° … -16.5° (žemė ima vėsti jau prieš saulėlydį)
@@ -87,6 +93,9 @@ export interface Globe {
   getTime(): Date;
   setTime(d: Date): void;
   onTime(cb: (d: Date, alt: number, light: LightState) => void): void;
+  /** Priartinus: palydovas po keliais/pastatais (hibridas) arba švarus vektorinis žemėlapis */
+  isSatellite(): boolean;
+  setSatellite(on: boolean): void;
 }
 
 export function createGlobe(container: string): Globe {
@@ -168,6 +177,15 @@ export function createGlobe(container: string): Globe {
   let dnStarted = false;
   let lastKey = '', lastLook = '', lastBandKey = '', lastBandT = 0;
   let lastBg = '', lastDusk = -1, lastNR = -1, lastNightVis = true;
+  let lastSatB = -1;
+  const hybridIds: string[] = []; // sluoksniai, rodomi tik palydovo (hibrido) režimu
+  let satHybrid = (() => { try { return localStorage.getItem('vm-sat') !== '0'; } catch { return true; } })();
+  const applyHybrid = () => {
+    for (const id of hybridIds) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', satHybrid ? 'visible' : 'none');
+    // reljefo šešėliai skirti tik vektoriniam žemėlapiui: ant palydovo jie piešdavo baltą „miglą“ ant šlaitų (palydovas jau turi tikrus šešėlius)
+    if (map.getLayer('hillshade')) map.setLayoutProperty('hillshade', 'visibility', satHybrid ? 'none' : 'visible');
+    rttStyleDirty = true;
+  };
   let rttStyleDirty = true, spriteDone = false;
   const rttSources = new Set<string>();
   let nightStyle: NightStyle | null = null;
@@ -290,10 +308,33 @@ export function createGlobe(container: string): Globe {
     // plyteles vienu zoom detalesnes (128 CSS px = 2× ryškiau); toliau – įprastas (4× mažiau užklausų gatvių mastelyje).
     // z5–6 abu sluoksniai persidengia, todėl perjungiant niekada neprasišviečia tuščios vietos.
     const sat2x = dpr >= 1.5;
-    map.addSource('sat', { type: 'raster', tileSize: 256, maxzoom: 19, tiles: satTiles });
+    // maxzoom 18 (~0.6 m/px): Esri z19 kaimo vietovėse dažnai grąžina pilką „Map data not yet available“ plytelę
+    map.addSource('sat', { type: 'raster', tileSize: 256, maxzoom: 18, tiles: satTiles });
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat', minzoom: sat2x ? 5 : 0,
       maxzoom: 14.35, // palydovas išsijungia iškart pasiekus opacity 0 – nebepumpuoja nematomų z15 plytelių ir nevalo RTT kešo
       paint: satPaint(['interpolate', ['linear'], ['zoom'], 13, 1, 14.3, 0]) }, firstSymbol);
+    // Hibridas: tas pats palydovo vaizdas dar kartą – PO keliais, pastatais ir užrašais, ir nebeišnyksta. Viršutinis 'sat' z13–14.3
+    // išnyksta ir atidengia kelius ant palydovo, o ne tuščią vektorinį žemėlapį (laukai, kalnai, miškai išlaiko tikrą tekstūrą).
+    // Tas pats šaltinis → tos pačios plytelės, jokių papildomų užklausų iki z14. Vektoriniai plotai lieka apačioje kaip fonas, kol kraunasi.
+    const hybridLayers: LayerSpecification[] = [];
+    const firstRoad = curLayers.find(l => l.type === 'line' && /road|tunnel|bridge|highway|transport|rail|runway|taxiway|path/.test(l.id)
+      && !/water|boundary|admin/.test(l.id))?.id ?? firstSymbol;
+    map.addLayer({ id: 'sat-hi', type: 'raster', source: 'sat', minzoom: 12.9, layout: { visibility: satHybrid ? 'visible' : 'none' },
+      paint: satPaint(1) }, firstRoad);
+    hybridIds.length = 0; hybridIds.push('sat-hi');
+    // Vanduo ant palydovo: tikra ežerų/upių tekstūra lieka, o plonas gilios mėlynos atspalvis (~30 %) paverčia drumstą, rudą ar saulės
+    // atspindžių pilną vandenį švariu ir aiškiai atpažįstamu; upeliai – plona permatoma linija (matosi ir po medžiais). Naktį – naktinė paletė.
+    for (const l of curLayers as any[]) {
+      const fill = l.type === 'fill' && /^water$|water_?(area|polygon|body)|ocean|lake/.test(l.id) && !/pattern|shadow|label/.test(l.id);
+      const line = l.type === 'line' && /waterway|river|stream|canal|water_line/.test(l.id) && !/tunnel|label|casing/.test(l.id);
+      if ((!fill && !line) || !map.getLayer(l.id)) continue;
+      const spec = { ...l, id: l.id + '-hi', minzoom: Math.max(12.9, l.minzoom ?? 0), layout: { ...l.layout, visibility: satHybrid ? 'visible' : 'none' },
+        paint: fill ? { 'fill-color': '#2a6a98', 'fill-opacity': 0.3 } : { ...l.paint, 'line-color': '#3f86bf', 'line-opacity': 0.55, 'line-blur': 0.6 } };
+      delete spec.metadata;
+      map.addLayer(spec, firstRoad);
+      hybridIds.push(spec.id);
+      hybridLayers.push(spec);
+    }
     if (sat2x) {
       map.addSource('sat2x', { type: 'raster', tileSize: 128, maxzoom: 8, tiles: satTiles });
       map.addLayer({ id: 'sat2x', type: 'raster', source: 'sat2x', maxzoom: 6, paint: satPaint(1) }, firstSymbol);
@@ -552,7 +593,13 @@ export function createGlobe(container: string): Globe {
             }
             if (!rttSources.has(e.sourceId)) return;
             if (e.source?.type === 'image' || e.source?.type === 'canvas') mAny.terrain.tileManager.freeRtt();
-            else mAny.terrain.tileManager.freeRtt(e.tile.tileID);
+            else {
+              // „Ištemptos“ plytelės (GeoJSON naktis/sutemos, vektorinis žemėlapis virš z14) turi overscaledZ > canonical.z, o isChildOf
+              // lygina overscaledZ – to paties ar žemesnio lygio reljefo plytelės nebūdavo išvalomos ir likdavo senos (pvz. pakreiptos
+              // Alpės naktį be šešėlio, kol pajudini). Normalizuojam iki canonical lygio → išvalomos visos plytelės, kurias ji dengia.
+              const id = e.tile.tileID;
+              mAny.terrain.tileManager.freeRtt(id.overscaledZ > id.canonical.z ? id.scaledTo(id.canonical.z) : id);
+            }
           }
         };
         mAny.style.on('data', mAny._terrainDataCallback);
@@ -580,7 +627,8 @@ export function createGlobe(container: string): Globe {
     map.addSource('night', { type: 'geojson', data: nightBands(subsolarPoint(time)), tolerance: 1, maxzoom: RTT_SRC_MINZ });
     map.addLayer({ id: 'night-bands', type: 'fill', source: 'night', minzoom: 3,
       // virš z13 (palydovas išnyksta) tamsumą perima vektorinio žemėlapio naktinė paletė – be uždangos keliai ir užrašai išlieka kontrastingi
-      paint: { 'fill-color': '#040a26', 'fill-antialias': false, 'fill-opacity': nightBandsOpacity(1) } }, firstSymbol);
+      paint: { 'fill-color': NIGHT_BAND_COLOR, 'fill-antialias': false, 'fill-opacity': nightBandsOpacity(1) } }, firstSymbol);
+    applyHybrid();
 
     // šiltas auksinės valandos atspalvis visam žemėlapiui (parkai/vanduo/keliai) ir naktinis kelių švytėjimas
     map.addSource('dusk', { type: 'geojson', maxzoom: RTT_SRC_MINZ, data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...WORLD, WORLD[0]]] } } as any });
@@ -610,7 +658,7 @@ export function createGlobe(container: string): Globe {
     for (const l of curLayers) if (l.type === 'symbol' && /country|continent|ocean|sea|state|region|place_city|capital|label_city|places_locality|places_country|places_region/.test(l.id)) map.moveLayer(l.id);
 
     // Naktinė paletė: dienos spalvos užfiksuojamos dabar (po visų pakeitimų aukščiau), naktį maišomos su tamsia kontrastinga palete
-    nightStyle = createNightStyle(map, curLayers);
+    nightStyle = createNightStyle(map, [...curLayers, ...hybridLayers]);
 
     // Neblokuojam paleidimo NASA mozaika – žemėlapis paruoštas akimirksniu, o daynight kraunasi fone tik kai z < 6.5
     update(true);
@@ -683,6 +731,17 @@ export function createGlobe(container: string): Globe {
       }
       // vektorinio žemėlapio naktinė paletė (keliai su kraštais, vanduo, parkai, ryškūs užrašai su tamsiu kontūru)
       if (nightStyle?.apply(clamp01((d - 0.2) / 0.6))) rttStyleDirty = true;
+      // hibrido naktis: pats palydovas patamsinamas ir šiek tiek išblukinamas (mėnulio šviesa) – tekstūra lieka matoma, o keliai,
+      // pastatai ir užrašai virš jo lieka ryškūs naktinės paletės spalvomis. Be papildomo užpildo sluoksnio (pigiau RTT plytelėms).
+      const moonLit = (1 - moonK) / 0.22, satB = Math.round((1 - d * (0.7 - 0.1 * moonLit)) * 50) / 50;
+      if (satB !== lastSatB && map.getLayer('sat-hi')) {
+        lastSatB = satB;
+        rttStyleDirty = true;
+        map.setPaintProperty('sat-hi', 'raster-brightness-max', satB);
+        map.setPaintProperty('sat-hi', 'raster-saturation', Math.round((0.08 - 0.4 * d) * 50) / 50);
+        // viršutinis palydovas z13–14.3 dar matomas (išnyksta) – jis tamsinamas tiek pat, kitaip perėjimo juostoje naktis „pašviesėdavo“
+        map.setPaintProperty('sat', 'raster-brightness-max', ['interpolate', ['linear'], ['zoom'], 0, 0.92, 6, 1, 12.9, 1, 13.1, 0.2 + 0.8 * satB, 13.3, satB]);
+      }
       // mažame mastelyje – tikra Saulės kryptis atmosferai; dideliame – vietinė (pastatų apšvietimui)
       map.setLight({ anchor: 'map', position: lowZoom ? globeLightPosition(sp) : alt > 0 ? [1.5, az, Math.min(88, Math.max(20, 90 - alt))] : [1.5, (az + 180) % 360, 28], // naktį – „mėnulio“ šviesa iš viršaus
         // naktį šiek tiek stipresnė, labiau iš viršaus krentanti šviesa: stogai šviesesni už sienas → aiškios pastatų briaunos
@@ -750,7 +809,7 @@ export function createGlobe(container: string): Globe {
   map.on('moveend', () => { lastClampT = 0; queueClamp(); });
   map.on('sourcedata', e => { if ((e as any).sourceId === 'dem' && (e as any).isSourceLoaded) queueClamp(); });
   // RTT kešą valom tik tikrose palydovo/daynight crossfade juostose (be 30× perpiešimo zoominant)
-  const inFadeBand = (z: number) => (z >= 3.5 && z <= 5.5) || (z >= 12.95 && z <= 14.35);
+  const inFadeBand = (z: number) => (z >= 3.5 && z <= 5.5) || (z >= 12.85 && z <= 14.35);
   let lastRttZ = -1;
   const freeRtt = (force = false) => {
     const z = map.getZoom();
@@ -801,5 +860,12 @@ export function createGlobe(container: string): Globe {
     getTime: () => time,
     setTime: d => { time = d; schedule(); },
     onTime: cb => listeners.push(cb),
+    isSatellite: () => satHybrid,
+    setSatellite: on => {
+      satHybrid = on;
+      try { localStorage.setItem('vm-sat', on ? '1' : '0'); } catch { /* privatus režimas */ }
+      applyHybrid();
+      map.triggerRepaint();
+    },
   };
 }

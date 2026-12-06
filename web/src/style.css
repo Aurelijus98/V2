@@ -28,6 +28,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 #fabs{position:fixed;right:16px;bottom:calc(18px + var(--sab));display:flex;flex-direction:column;gap:10px;align-items:center}
 .fab{border:0;border-radius:50%;display:grid;place-items:center}
 .fab.sm{width:44px;height:44px;font-size:18px}
+.fab[hidden]{display:none}
 .fab.primary{width:60px;height:60px;font-size:30px;background:linear-gradient(135deg,#ffd76e,#ff8a5b);color:#1b1206;box-shadow:0 10px 30px rgba(255,140,90,.45);transition:transform .15s}
 .fab.primary:active{transform:scale(.92)}
 
