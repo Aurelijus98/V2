@@ -2,8 +2,17 @@ name: terra
 services:
   db:
     image: postgis/postgis:16-3.4
+    # Tuned for a 2–4 GB server with SSD storage; raise PG_SHARED_BUFFERS to ~25% of RAM on bigger machines.
+    command: >
+      postgres
+      -c shared_buffers=${PG_SHARED_BUFFERS:-512MB}
+      -c effective_cache_size=${PG_EFFECTIVE_CACHE:-1536MB}
+      -c work_mem=16MB -c maintenance_work_mem=128MB
+      -c random_page_cost=1.1 -c effective_io_concurrency=200
+      -c max_connections=200 -c jit=off
+    shm_size: 256mb
     environment: { POSTGRES_USER: terra, POSTGRES_PASSWORD: terra, POSTGRES_DB: terra }
-    volumes: [pgdata:/var/lib/postgresql/data, ./db/init:/docker-entrypoint-initdb.d:ro]
+    volumes: [pgdata:/var/lib/postgresql/data]   # schema: api/migrations, applied by the API at start
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U terra"], interval: 3s, retries: 30 }
     restart: unless-stopped
   api:
@@ -12,21 +21,23 @@ services:
       DATABASE_URL: postgresql://terra:terra@db/terra
       UPLOAD_DIR: /data/uploads
       PUBLIC_UPLOAD_URL: /uploads
+      PG_POOL_MAX: "20"
       SEED: "1"
     volumes: [uploads:/data/uploads]
-    depends_on: { db: { condition: service_healthy } }
-    restart: unless-stopped
-  martin:
-    image: ghcr.io/maplibre/martin:v0.14.2
-    command: ["--config", "/config.yaml"]
-    environment: { DATABASE_URL: postgresql://terra:terra@db/terra }
-    volumes: [./martin/config.yaml:/config.yaml:ro, ./data/tiles:/data/tiles:ro]
     depends_on: { db: { condition: service_healthy } }
     restart: unless-stopped
   web:
     build: ./web
     ports: ["8080:80"]
-    volumes: [uploads:/data/uploads:ro]
-    depends_on: [api, martin]
+    volumes: [uploads:/data/uploads:ro, webcache:/var/cache/nginx]
+    depends_on: { api: { condition: service_healthy } }
     restart: unless-stopped
-volumes: { pgdata: {}, uploads: {} }
+  # Optional: self-hosted basemap. Put e.g. planet.pmtiles in ./data/tiles, run `docker compose --profile basemap up -d`
+  # and build the web app with VITE_PROTOMAPS_TILEJSON=/tiles/planet.
+  martin:
+    profiles: [basemap]
+    image: ghcr.io/maplibre/martin:v0.14.2
+    command: ["--config", "/config.yaml"]
+    volumes: [./martin/config.yaml:/config.yaml:ro, ./data/tiles:/data/tiles:ro]
+    restart: unless-stopped
+volumes: { pgdata: {}, uploads: {}, webcache: {} }

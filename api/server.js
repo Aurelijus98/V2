@@ -3,69 +3,152 @@ import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import pg from 'pg';
 import sharp from 'sharp';
-import { mkdir, writeFile, readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
+import { randomUUID, createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 
 const { DATABASE_URL, UPLOAD_DIR = './uploads', PUBLIC_UPLOAD_URL = '/uploads', PORT = 3001 } = process.env;
-const db = new pg.Pool({ connectionString: DATABASE_URL, max: 10 });
+const db = new pg.Pool({ connectionString: DATABASE_URL, max: +(process.env.PG_POOL_MAX || 20), idleTimeoutMillis: 30_000 });
 await mkdir(UPLOAD_DIR, { recursive: true });
 
-const app = Fastify({ logger: { level: 'info' }, bodyLimit: 1e6, trustProxy: true });
+const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 1e6, trustProxy: true });
 await app.register(rateLimit, { global: false });
 await app.register(multipart, { limits: { fileSize: 20 * 1024 * 1024, files: 1, fields: 10 } });
 
-// --- vaizdo apdorojimas: EXIF orientacija, metaduomenys (GPS!) pašalinami, webp ---
+// ---------------- Migrations ----------------
+// api/migrations/NNN_name.sql, applied once each, in order, inside a transaction.
+// The advisory lock lets several API instances start at the same time safely.
+async function migrate() {
+  const dir = new URL('./migrations/', import.meta.url);
+  const files = (await readdir(dir)).filter(f => /^\d+_[\w-]+\.sql$/.test(f)).sort();
+  const c = await db.connect();
+  try {
+    await c.query('SELECT pg_advisory_lock(72787234)');
+    await c.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
+    const done = new Set((await c.query('SELECT name FROM schema_migrations')).rows.map(r => r.name));
+    for (const f of files) {
+      if (done.has(f)) continue;
+      const sql = await readFile(new URL(f, dir), 'utf8');
+      await c.query('BEGIN');
+      try {
+        await c.query(sql);
+        await c.query('INSERT INTO schema_migrations (name) VALUES ($1)', [f]);
+        await c.query('COMMIT');
+        app.log.info('migrated ' + f);
+      } catch (e) { await c.query('ROLLBACK'); throw new Error(`migration ${f} failed: ${e.message}`); }
+    }
+  } finally {
+    await c.query('SELECT pg_advisory_unlock(72787234)').catch(() => {});
+    c.release();
+  }
+}
+
+// ---------------- Small in-memory cache ----------------
+// Serves a fresh value for `ttl` ms, then a stale one for up to 10×ttl while one request refreshes it in the background.
+// Concurrent misses share one database query (no thundering herd when a popular tile expires).
+function memo(max) {
+  const m = new Map();
+  const load = (key, ttl, fn, old) => {
+    const p = fn().then(v => {
+      m.delete(key); m.set(key, { v, exp: Date.now() + ttl, ttl });
+      if (m.size > max) m.delete(m.keys().next().value);
+      return v;
+    }, e => { if (old) m.set(key, old); else m.delete(key); throw e; });
+    m.set(key, { ...old, p });
+    return p;
+  };
+  return (key, ttl, fn) => {
+    const e = m.get(key), now = Date.now();
+    if (!e) return load(key, ttl, fn);
+    if (!('v' in e)) return e.p;                                   // first load still running
+    if (e.exp > now) return Promise.resolve(e.v);
+    if (e.exp + 10 * e.ttl < now && !e.p) return load(key, ttl, fn, e); // too old to serve
+    if (!e.p) load(key, ttl, fn, e).catch(err => app.log.warn(err)); // refresh, serve stale meanwhile
+    return Promise.resolve(e.v);
+  };
+}
+const tileCache = memo(5000), feedCache = memo(2000), statCache = memo(10);
+
+// ---------------- Images ----------------
+// EXIF rotation applied, all metadata (GPS!) stripped. Three WebP sizes, encoded in parallel on libuv threads:
+// 2048 px (full screen), 1080 px (feed and detail panel), 256 px square (map marker).
 async function processImage(buf) {
   const base = sharp(buf, { failOn: 'error' }).rotate();
   const meta = await base.metadata();
   if (!meta.width || meta.width < 200 || meta.height < 200) throw new Error('Image too small');
   const id = randomUUID();
-  const full = await base.clone().resize(2048, 2048, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer({ resolveWithObject: true });
-  const thumb = await base.clone().resize(256, 256, { fit: 'cover', position: 'attention' }).webp({ quality: 78 }).toBuffer();
+  const [full, medium, thumb] = await Promise.all([
+    base.clone().resize(2048, 2048, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer({ resolveWithObject: true }),
+    base.clone().resize(1080, 1080, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer(),
+    base.clone().resize(256, 256, { fit: 'cover', position: 'attention' }).webp({ quality: 78 }).toBuffer(),
+  ]);
   const { dominant } = await sharp(thumb).stats();
-  await writeFile(path.join(UPLOAD_DIR, id + '.webp'), full.data);
-  await writeFile(path.join(UPLOAD_DIR, id + '_t.webp'), thumb);
+  await Promise.all([
+    writeFile(path.join(UPLOAD_DIR, id + '.webp'), full.data),
+    writeFile(path.join(UPLOAD_DIR, id + '_m.webp'), medium),
+    writeFile(path.join(UPLOAD_DIR, id + '_t.webp'), thumb),
+  ]);
   const hex = '#' + [dominant.r, dominant.g, dominant.b].map(v => v.toString(16).padStart(2, '0')).join('');
-  return { photo: `${PUBLIC_UPLOAD_URL}/${id}.webp`, thumb: `${PUBLIC_UPLOAD_URL}/${id}_t.webp`, width: full.info.width, height: full.info.height, color: hex };
+  return { photo: `${PUBLIC_UPLOAD_URL}/${id}.webp`, photo_m: `${PUBLIC_UPLOAD_URL}/${id}_m.webp`, thumb: `${PUBLIC_UPLOAD_URL}/${id}_t.webp`,
+    width: full.info.width, height: full.info.height, color: hex };
 }
 
 const takenAt = v => { const d = new Date(String(v ?? '')); return isNaN(+d) || +d > Date.now() + 864e5 || d.getUTCFullYear() < 1990 ? null : d.toISOString(); };
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').trim().slice(0, max);
 const CATEGORIES = ['secret', 'history', 'nature', 'urban', 'viewpoint', 'abandoned', 'water', 'other'];
 const isId = s => /^[0-9a-f-]{36}$/.test(String(s));
+const PUBLIC = 'public, max-age=15, s-maxage=30, stale-while-revalidate=120';
 
-// ---------------- Autentifikacija ----------------
-// MVP: „guest“ paskyra įrenginyje (bearer tokenas). Vėliau ta pati users lentelė pririšama prie passkeys/OAuth.
-import { createHash, randomBytes } from 'node:crypto';
+// ---------------- Authentication ----------------
+// MVP: a guest account per device (bearer token). Only sha256(token) is stored. Later the same users table links to passkeys/OAuth.
+// Token lookups are cached in memory, so signed-in requests do not each cost a database round trip.
 const sha = t => createHash('sha256').update(t).digest();
+const tokens = new Map(); // sha hex -> { user, exp }
+const rememberToken = (key, user) => {
+  tokens.delete(key); tokens.set(key, { user, exp: Date.now() + (user ? 600_000 : 60_000) });
+  if (tokens.size > 50_000) tokens.delete(tokens.keys().next().value);
+};
 app.decorateRequest('user', null);
 app.addHook('preHandler', async req => {
   const h = req.headers.authorization;
-  if (h?.startsWith('Bearer ')) {
-    const { rows } = await db.query('SELECT id, display_name FROM users WHERE token_hash = $1', [sha(h.slice(7).trim())]);
-    req.user = rows[0] || null;
-  }
+  if (!h?.startsWith('Bearer ')) return;
+  const hash = sha(h.slice(7).trim()), key = hash.toString('hex'), hit = tokens.get(key);
+  if (hit && hit.exp > Date.now()) { req.user = hit.user; return; }
+  const { rows } = await db.query('SELECT id, display_name FROM users WHERE token_hash = $1', [hash]);
+  req.user = rows[0] || null;
+  rememberToken(key, req.user);
 });
 const needUser = (req, reply) => { if (!req.user) { reply.code(401).send({ error: 'Sign in required' }); return false; } return true; };
 
 app.post('/api/auth/guest', { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async req => {
-  const token = randomBytes(32).toString('base64url');
+  const token = randomBytes(32).toString('base64url'), hash = sha(token);
   const { rows } = await db.query('INSERT INTO users (display_name, token_hash) VALUES ($1, $2) RETURNING id, display_name',
-    [clean(req.body?.display_name, 40), sha(token)]);
+    [clean(req.body?.display_name, 40), hash]);
+  rememberToken(hash.toString('hex'), rows[0]);
   return { token, user: rows[0] };
 });
 app.get('/api/me', async (req, reply) => needUser(req, reply) && req.user);
 app.patch('/api/me', async (req, reply) => {
   if (!needUser(req, reply)) return;
   const { rows } = await db.query('UPDATE users SET display_name = $2 WHERE id = $1 RETURNING id, display_name', [req.user.id, clean(req.body?.display_name, 40)]);
+  Object.assign(req.user, rows[0]); // the cached object is shared, so the new name is seen at once
   return rows[0];
 });
+// My votes for a batch of spots: keeps the feed itself public and cacheable.
+app.get('/api/me/votes', async (req, reply) => {
+  if (!needUser(req, reply)) return;
+  const ids = String(req.query.ids || '').split(',').filter(isId).slice(0, 60);
+  reply.header('Cache-Control', 'private, no-store');
+  if (!ids.length) return {};
+  const { rows } = await db.query('SELECT spot_id, value FROM votes WHERE user_id = $1 AND spot_id = ANY($2::uuid[])', [req.user.id, ids]);
+  return Object.fromEntries(rows.map(r => [r.spot_id, r.value]));
+});
 
-// ---------------- Vietos ----------------
-// viešai – apytikslės (public_geom) koordinatės; tikslias mato tik autorius
-const SPOT_COLS = (uid) => `s.id, s.n::int AS n, s.title, s.description, s.category, s.score, s.comments_count, s.approx,
-  COALESCE(NULLIF(u.display_name, ''), s.author) AS author, s.photo, s.thumb, s.width, s.height, s.color, s.created_at, s.taken_at,
+// ---------------- Spots ----------------
+// The public sees approximate coordinates (public_geom); only the author sees the exact ones.
+const PUBLIC_COLS = `s.id, s.n::int AS n, s.title, s.description, s.category, s.score, s.comments_count, s.approx,
+  COALESCE(NULLIF(u.display_name, ''), s.author) AS author, s.photo, s.photo_m, s.thumb, s.width, s.height, s.color, s.created_at, s.taken_at`;
+const SPOT_COLS = (uid) => `${PUBLIC_COLS},
   CASE WHEN s.user_id = ${uid} THEN ST_X(s.geom) ELSE ST_X(s.public_geom) END AS lon,
   CASE WHEN s.user_id = ${uid} THEN ST_Y(s.geom) ELSE ST_Y(s.public_geom) END AS lat,
   (s.user_id = ${uid}) AS mine,
@@ -77,25 +160,21 @@ async function insertSpot(f, img, userId = null) {
   const title = clean(f.title, 120); if (!title) throw new Error('Title required');
   const category = CATEGORIES.includes(f.category) ? f.category : 'other';
   const approx = f.approx === true || f.approx === 'true' || f.approx === '1' || category === 'secret';
-  // apytikslė vieta: atsitiktinis poslinkis 150–400 m
+  // approximate location: random shift of 150–400 m
   const r = (150 + Math.random() * 250) / 111320, a = Math.random() * 2 * Math.PI;
   const plat = approx ? lat + r * Math.sin(a) : lat, plon = approx ? lon + (r * Math.cos(a)) / Math.cos(lat * Math.PI / 180) : lon;
   const { rows } = await db.query(
-    `INSERT INTO spots (title, description, author, geom, public_geom, photo, thumb, width, height, color, taken_at, category, approx, user_id)
-     VALUES ($1,$2,$3, ST_SetSRID(ST_MakePoint($4,$5),4326), ST_SetSRID(ST_MakePoint($6,$7),4326), $8,$9,$10,$11,$12,$13,$14,$15,$16)
+    `INSERT INTO spots (title, description, author, geom, public_geom, photo, photo_m, thumb, width, height, color, taken_at, category, approx, user_id)
+     VALUES ($1,$2,$3, ST_SetSRID(ST_MakePoint($4,$5),4326), ST_SetSRID(ST_MakePoint($6,$7),4326), $8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
      RETURNING id`,
-    [title, clean(f.description, 5000), clean(f.author, 60), lon, lat, plon, plat, img.photo, img.thumb, img.width, img.height, img.color,
+    [title, clean(f.description, 5000), clean(f.author, 60), lon, lat, plon, plat, img.photo, img.photo_m ?? null, img.thumb, img.width, img.height, img.color,
      takenAt(f.taken_at), category, approx, userId]);
-  bumpVersion();
   return getSpot(rows[0].id, userId);
 }
 async function getSpot(id, uid) {
   const { rows } = await db.query(`SELECT ${SPOT_COLS('$2::uuid')} FROM spots s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = $1 AND NOT s.hidden`, [id, uid]);
   return rows[0];
 }
-
-let version = Date.now(), cache = null;
-const bumpVersion = () => { version = Date.now(); cache = null; };
 
 if (process.env.SERVE_UPLOADS === '1') {
   const { createReadStream } = await import('node:fs');
@@ -105,37 +184,77 @@ if (process.env.SERVE_UPLOADS === '1') {
   });
 }
 
-app.get('/api/health', async () => ({ ok: true, version: 2 }));
+app.get('/api/health', async () => { await db.query('SELECT 1'); return { ok: true, version: 3 }; });
 
-// žemėlapiui: visi taškai (klasterizuoja klientas), ETag
-app.get('/api/spots', async (req, reply) => {
-  const etag = `"v${version}"`;
-  reply.header('ETag', etag).header('Cache-Control', 'public, max-age=10');
-  if (req.headers['if-none-match'] === etag) return reply.code(304).send();
-  if (!cache) {
-    const { rows } = await db.query(`SELECT json_build_object('type','FeatureCollection','features', COALESCE(json_agg(json_build_object(
-      'type','Feature','id',n,'geometry',json_build_object('type','Point','coordinates',json_build_array(round(ST_X(public_geom)::numeric,5),round(ST_Y(public_geom)::numeric,5))),
-      'properties',json_build_object('n',n,'id',id,'title',title,'thumb',thumb,'color',color,'category',category,'score',score)) ORDER BY n), '[]'::json)) fc FROM spots WHERE NOT hidden`);
-    cache = JSON.stringify(rows[0].fc);
-  }
-  reply.type('application/json').send(cache);
+app.get('/api/stats', async (req, reply) => {
+  const stats = await statCache('stats', 60_000, async () => {
+    const { rows } = await db.query('SELECT count(*)::int AS spots FROM spots WHERE NOT hidden');
+    return rows[0];
+  });
+  reply.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=600');
+  return stats;
 });
 
-// Feed: hot | new | top | near (+ kategorija), puslapiavimas offset/limit
-app.get('/api/feed', async req => {
-  const q = req.query, limit = Math.min(30, Math.max(1, +q.limit || 10)), offset = Math.max(0, +q.offset || 0);
-  const lat = Number(q.lat), lon = Number(q.lon), hasLoc = Number.isFinite(lat) && Number.isFinite(lon);
-  const params = [req.user?.id ?? null, limit, offset];
-  let where = 'NOT s.hidden', dist = 'NULL::float';
-  if (CATEGORIES.includes(q.category)) { params.push(q.category); where += ` AND s.category = $${params.length}`; }
-  if (hasLoc) { params.push(lon, lat); dist = `ST_DistanceSphere(s.public_geom, ST_SetSRID(ST_MakePoint($${params.length - 1}, $${params.length}), 4326))`; }
-  const order = q.sort === 'new' ? 's.created_at DESC'
-    : q.sort === 'top' ? 's.score DESC, s.created_at DESC'
-    : q.sort === 'near' && hasLoc ? `s.public_geom <-> ST_SetSRID(ST_MakePoint($${params.length - 1}, $${params.length}), 4326)`
-    : `(s.score + s.comments_count * 0.5 + 1) / power(extract(epoch FROM now() - s.created_at) / 3600 + 2, 1.5) DESC`; // hot
-  const { rows } = await db.query(`SELECT ${SPOT_COLS('$1::uuid')}, ${dist} AS distance FROM spots s LEFT JOIN users u ON u.id = s.user_id
-    WHERE ${where} ORDER BY ${order} LIMIT $2 OFFSET $3`, params);
-  return { items: rows, next: rows.length === limit ? offset + limit : null };
+// Map: vector tiles with server-side clustering (see spots_tile in migrations/003).
+// The phone downloads only what is on screen, a few KB per tile, whatever the total number of spots.
+const MVT = 'application/vnd.mapbox-vector-tile';
+app.get('/tiles/spots/:z/:x/:y', async (req, reply) => {
+  const z = Number(req.params.z), x = Number(req.params.x), y = Number(String(req.params.y).replace(/\.(mvt|pbf)$/, ''));
+  if (![z, x, y].every(Number.isInteger) || z < 0 || z > 22 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return reply.code(400).send({ error: 'bad tile' });
+  const tile = await tileCache(`${z}/${x}/${y}`, 30_000, async () => {
+    const { rows } = await db.query('SELECT spots_tile($1, $2, $3) AS t', [z, x, y]);
+    return rows[0].t ?? Buffer.alloc(0);
+  });
+  reply.type(MVT).header('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=600');
+  return reply.send(tile);
+});
+
+// Feed: hot | new | top | near (+ category). Keyset pagination: every page is an index range scan,
+// as fast at page 500 as at page 1. The response has no per-user fields, so nginx and a CDN can cache it;
+// the client fetches its own votes for the page with /api/me/votes.
+app.get('/api/feed', async (req, reply) => {
+  const q = req.query, limit = Math.min(30, Math.max(1, +q.limit || 10));
+  const sort = ['hot', 'new', 'top', 'near'].includes(q.sort) ? q.sort : 'hot';
+  const category = CATEGORIES.includes(q.category) ? q.category : null;
+  // near: position rounded to ~100 m, so nearby people share cache entries
+  const lat = Math.round(Number(q.lat) * 1000) / 1000, lon = Math.round(Number(q.lon) * 1000) / 1000;
+  const hasLoc = Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+  const effSort = sort === 'near' && !hasLoc ? 'hot' : sort;
+  const curStr = String(q.cursor ?? '');
+  const cur = /^-?[\d.eE+-]+(_\d+)?$/.test(curStr) ? curStr.split('_').map(Number) : [];
+  const curOk = cur.length > 0 && cur.every(Number.isFinite);
+  const key = [effSort, category, hasLoc ? lat + ',' + lon : '', curOk ? curStr : '', limit].join('|');
+  const page = await feedCache(key, 5_000, async () => {
+    const params = [limit];
+    const p = v => { params.push(v); return '$' + params.length; };
+    const where = ['NOT s.hidden'];
+    if (category) where.push(`s.category = ${p(category)}`);
+    let order, dist = 'NULL::float8', offset = 0;
+    if (hasLoc) dist = `(s.public_geom::geography <-> ST_SetSRID(ST_MakePoint(${p(lon)}, ${p(lat)}), 4326)::geography)`;
+    if (effSort === 'near') {
+      order = dist;
+      offset = curOk ? Math.min(Math.max(0, Math.floor(cur[0])), 5000) : 0;
+    } else if (effSort === 'new') {
+      order = 's.n DESC';
+      if (curOk) where.push(`s.n < ${p(cur[0])}`);
+    } else {
+      const col = effSort === 'top' ? 's.score' : 's.hot';
+      order = `${col} DESC, s.n DESC`;
+      if (curOk && cur.length === 2) where.push(`(${col}, s.n) < (${p(cur[0])}::${effSort === 'top' ? 'int' : 'float8'}, ${p(cur[1])}::bigint)`);
+    }
+    const { rows } = await db.query(`SELECT ${PUBLIC_COLS}, ST_X(s.public_geom) AS lon, ST_Y(s.public_geom) AS lat,
+      ${dist} AS distance, s.hot FROM spots s LEFT JOIN users u ON u.id = s.user_id
+      WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT $1 OFFSET ${offset}`, params);
+    const last = rows[rows.length - 1];
+    const next = rows.length < limit ? null
+      : effSort === 'near' ? String(offset + limit)
+      : effSort === 'new' ? String(last.n)
+      : `${effSort === 'top' ? last.score : last.hot}_${last.n}`;
+    for (const r of rows) delete r.hot;
+    return { items: rows, next };
+  });
+  reply.header('Cache-Control', PUBLIC);
+  return page;
 });
 
 app.get('/api/spots/:id', async (req, reply) => {
@@ -158,13 +277,14 @@ app.post('/api/spots', { config: { rateLimit: { max: 20, timeWindow: '1 hour' } 
   catch (e) { return reply.code(400).send({ error: e.message }); }
 });
 
-// balsavimas: value 1 | -1 | 0 (atšaukti)
+// vote: value 1 | -1 | 0 (undo)
 app.post('/api/spots/:id/vote', { config: { rateLimit: { max: 300, timeWindow: '1 hour' } } }, async (req, reply) => {
-  if (!needUser(req, reply) || !isId(req.params.id)) return;
+  if (!needUser(req, reply)) return;
+  if (!isId(req.params.id)) return reply.code(400).send({ error: 'bad id' });
   const v = Number(req.body?.value);
   if (v === 0) await db.query('DELETE FROM votes WHERE user_id = $1 AND spot_id = $2', [req.user.id, req.params.id]);
   else if (v === 1 || v === -1) await db.query(`INSERT INTO votes (user_id, spot_id, value) VALUES ($1,$2,$3)
-    ON CONFLICT (user_id, spot_id) DO UPDATE SET value = EXCLUDED.value`, [req.user.id, req.params.id, v]);
+    ON CONFLICT (user_id, spot_id) DO UPDATE SET value = EXCLUDED.value WHERE votes.value <> EXCLUDED.value`, [req.user.id, req.params.id, v]);
   else return reply.code(400).send({ error: 'value must be -1, 0 or 1' });
   const { rows } = await db.query('SELECT score FROM spots WHERE id = $1', [req.params.id]);
   return { score: rows[0]?.score ?? 0, my_vote: v };
@@ -177,7 +297,8 @@ app.get('/api/spots/:id/comments', async (req, reply) => {
   return rows;
 });
 app.post('/api/spots/:id/comments', { config: { rateLimit: { max: 60, timeWindow: '1 hour' } } }, async (req, reply) => {
-  if (!needUser(req, reply) || !isId(req.params.id)) return;
+  if (!needUser(req, reply)) return;
+  if (!isId(req.params.id)) return reply.code(400).send({ error: 'bad id' });
   const body = clean(req.body?.body, 1000); if (!body) return reply.code(400).send({ error: 'Empty comment' });
   const { rows } = await db.query(`INSERT INTO comments (spot_id, user_id, body) VALUES ($1,$2,$3)
     RETURNING id, body, created_at, true AS mine`, [req.params.id, req.user.id, body]);
@@ -191,13 +312,13 @@ app.post('/api/report', { config: { rateLimit: { max: 30, timeWindow: '1 hour' }
   return { ok: true };
 });
 
-// ---------------- Pradiniai duomenys ----------------
+// ---------------- Sample data ----------------
 async function seed() {
   const { rows } = await db.query('SELECT count(*)::int c FROM spots');
   const list = JSON.parse(await readFile(new URL('./seed-spots.json', import.meta.url)));
-  if (rows[0].c > 0) { // atnaujinam esamų pavyzdžių istoriją/kategoriją
+  if (rows[0].c > 0) { // refresh the stories/categories of existing samples
     for (const s of list) await db.query('UPDATE spots SET description = $2, category = $3 WHERE title = $1 AND user_id IS NULL', [s.title, s.description, s.category || 'other']);
-    bumpVersion(); return;
+    return;
   }
   for (const s of list) {
     try {
@@ -209,5 +330,13 @@ async function seed() {
   }
 }
 
+// ---------------- Start / stop ----------------
+await migrate();
 await app.listen({ port: +PORT, host: '0.0.0.0' });
 if (process.env.SEED === '1') seed().catch(e => app.log.error(e));
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => {
+  app.log.info(sig + ': shutting down');
+  await app.close().catch(() => {});  // finishes requests in flight
+  await db.end().catch(() => {});
+  process.exit(0);
+});

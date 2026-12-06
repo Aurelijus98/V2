@@ -26,13 +26,17 @@ const shadows = createShadows(map);
 const storeP = connectStore();
 
 // ---------------- Duomenys ----------------
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+let photoCount = 0;
+const showCount = () => { $('count').textContent = compact.format(photoCount) + ' photos'; };
+
 (async () => {
   const store = await storeP;
   if (store.mode === 'offline') { $('mode').hidden = false; $('mode').title = 'No server connected – your photos stay on this device'; }
-  const fc = await store.list();
-  markers.setData(fc);
-  $('count').textContent = fc.features.length + ' photos';
+  markers.setSource(await store.mapSource());
   const deep = Q.get('spot'); if (deep) showSpot(deep, true);
+  photoCount = await store.count();
+  showCount();
 })().catch(e => toast('Could not load photos: ' + e.message));
 
 globe.ready.then(() => { $('loader').classList.add('hide'); startSpin(); });
@@ -104,7 +108,7 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   const store = await storeP;
   let s: Spot;
   try { s = await store.get(id); } catch { toast('Photo not found'); return; }
-  markers.select(s.n);
+  markers.select({ n: s.n, thumb: s.thumb, color: s.color, lon: s.lon, lat: s.lat });
   history.replaceState(null, '', '?spot=' + encodeURIComponent(s.id) + location.hash);
   const ratio = s.width && s.height ? s.height / s.width : 0.66, c = catOf(s.category);
   const node = document.createElement('article'); node.className = 'spot';
@@ -126,7 +130,7 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   node.querySelector('.slot-vote')!.append(voteWidget(s, store));
   const cs = commentsSection(s, store); node.append(cs);
   const img = node.querySelector('img')!;
-  img.onload = () => img.classList.add('in'); img.src = s.photo;
+  img.onload = () => img.classList.add('in'); img.src = s.photo_m || s.photo;
   node.querySelector('[data-a=fly]')!.addEventListener('click', () => { showMap(); flyToSpot(s.lon, s.lat); });
   node.querySelector('[data-a=share]')!.addEventListener('click', () => shareSpot(s));
   node.querySelector('[data-a=report]')!.addEventListener('click', async () => {
@@ -201,7 +205,7 @@ fileInput.addEventListener('change', async () => {
       placeMarker?.remove(); placeMarker = null;
       markers.add({ n: s.n, id: s.id, title: s.title, thumb: s.thumb, color: s.color, category: s.category }, s.lon, s.lat);
       feed.refresh();
-      $('count').textContent = (parseInt($('count').textContent || '0') + 1) + ' photos';
+      photoCount++; showCount();
       toast(store.mode === 'offline' ? 'Saved on this device (offline mode)' : 'Published! 🎉');
       showSpot(s.id);
     } catch (e: any) { toast(e.message || 'Upload failed'); btn.disabled = false; btn.textContent = 'Publish to the globe'; }

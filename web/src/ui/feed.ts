@@ -1,7 +1,7 @@
 // Feed: vertikalus slinkimas (reels stiliumi) – rūšiavimas, kategorijos, begalinis krovimas, dvigubas bakstelėjimas = ▲
 import type { Store, Spot, Sort } from '../spots/store';
 import { CATEGORIES, catOf } from '../spots/store';
-import { voteWidget, shareSpot, ago, fmtDist, fmtNum } from './social';
+import { voteWidget, shareSpot, ago, fmtDist, fmtNum, emitVote } from './social';
 import { esc } from './sheet';
 
 export interface FeedOpts { store: Promise<Store>; getLocation(): Promise<{ lat: number; lon: number } | null>; onMap(s: Spot): void; onOpen(s: Spot, comments: boolean): void }
@@ -13,7 +13,7 @@ export function createFeed(root: HTMLElement, o: FeedOpts) {
     </div><div class="feed-list" tabindex="0"></div>`;
   const list = root.querySelector('.feed-list') as HTMLElement;
   let store!: Store;
-  let sort: Sort = 'hot', category = '', next: number | null = 0, busy = false, loc: { lat: number; lon: number } | null = null, gen = 0;
+  let sort: Sort = 'hot', category = '', next: string | null = '', busy = false, loc: { lat: number; lon: number } | null = null, gen = 0;
   const sentinel = document.createElement('div'); sentinel.className = 'feed-sentinel';
 
   const setOn = (sel: string, attr: string, v: string) => root.querySelectorAll<HTMLButtonElement>(sel).forEach(b => b.classList.toggle('on', b.dataset[attr] === v));
@@ -30,7 +30,7 @@ export function createFeed(root: HTMLElement, o: FeedOpts) {
     el.innerHTML = `
       <div class="bg" style="background-image:url('${esc(s.thumb)}')"></div>
       <div class="media" style="background-color:${esc(s.color)};background-image:url('${esc(s.thumb)}')">
-        <img alt="${esc(s.title)}" decoding="async" ${eager ? '' : 'loading="lazy"'} src="${esc(s.photo)}" />
+        <img alt="${esc(s.title)}" decoding="async" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} src="${esc(s.photo_m || s.photo)}" />
         <div class="burst">▲</div>
       </div>
       <div class="info">
@@ -66,8 +66,10 @@ export function createFeed(root: HTMLElement, o: FeedOpts) {
     if (busy || next == null) return; busy = true; const my = gen;
     try {
       store ||= await o.store;
-      const r = await store.feed({ sort, category: category || undefined, lat: loc?.lat, lon: loc?.lon, offset: next, limit: 8 });
+      const r = await store.feed({ sort, category: category || undefined, lat: loc?.lat, lon: loc?.lon, cursor: next || null, limit: 8 });
       if (my !== gen) return;
+      // the page itself is public and cached; my own votes arrive right after and light up the arrows
+      store.myVotes?.(r.items.map(s => s.id)).then(v => { for (const s of r.items) if (v[s.id]) emitVote(s.id, s.score, v[s.id]); });
       const first = list.children.length <= 1;
       const top = list.scrollTop;
       r.items.forEach((s, i) => list.insertBefore(card(s, first && i < 2), sentinel));
@@ -78,7 +80,7 @@ export function createFeed(root: HTMLElement, o: FeedOpts) {
     } finally { busy = false; }
   }
   function reset() {
-    gen++; next = 0; busy = false;
+    gen++; next = ''; busy = false;
     list.querySelectorAll('.vote').forEach(v => (v as any)._cleanup?.());
     list.replaceChildren(sentinel); list.scrollTop = 0; more();
   }

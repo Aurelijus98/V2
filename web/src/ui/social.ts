@@ -27,6 +27,8 @@ export function ensureName(): Promise<boolean> {
 // ▲ score ▼ (optimistiškai atnaujinama, sinchronizuojama tarp feed ir detalių)
 const listeners = new Set<(id: string, score: number, my: number) => void>();
 export function onVote(cb: (id: string, score: number, my: number) => void) { listeners.add(cb); return () => listeners.delete(cb); }
+/** Tell every vote widget showing this spot about a score / my vote learned elsewhere (e.g. votes loaded after the feed page). */
+export function emitVote(id: string, score: number, my: number) { listeners.forEach(l => l(id, score, my)); }
 
 export function voteWidget(s: Spot, store: Store, vertical = false) {
   const el = document.createElement('div'); el.className = 'vote' + (vertical ? ' vertical' : '');

@@ -1,5 +1,6 @@
 // Duomenų sluoksnis: API (PostGIS) arba offline režimas (Wikimedia pavyzdžiai + IndexedDB/localStorage šiame įrenginyje)
 import type { FeatureCollection, Point } from 'geojson';
+import type { MapSource } from './markers';
 
 export const CATEGORIES = [
   { id: 'secret', label: 'Secret', icon: '🤫' }, { id: 'history', label: 'History', icon: '🏛' },
@@ -9,9 +10,9 @@ export const CATEGORIES = [
 ] as const;
 export const catOf = (id?: string) => CATEGORIES.find(c => c.id === id) ?? CATEGORIES[CATEGORIES.length - 1];
 
-export interface SpotLite { n: number; id: string; title: string; thumb: string; color: string; category?: string; score?: number }
+export interface SpotLite { n: number; id: string; title?: string; thumb: string; color: string; category?: string; score?: number }
 export interface Spot extends SpotLite {
-  description: string; author: string; photo: string; width?: number; height?: number;
+  title: string; description: string; author: string; photo: string; photo_m?: string | null; width?: number; height?: number;
   created_at: string; taken_at?: string | null; lon: number; lat: number;
   score: number; comments_count: number; my_vote: number; approx?: boolean; mine?: boolean; distance?: number | null; local?: boolean;
 }
@@ -19,11 +20,15 @@ export interface Comment { id: string; body: string; author: string; created_at:
 export interface NewSpot { title: string; description: string; author: string; lat: number; lon: number; taken_at?: string | null;
   category: string; approx: boolean; photo: Blob; thumb: Blob; color: string; width: number; height: number }
 export type Sort = 'hot' | 'new' | 'top' | 'near';
-export interface FeedQuery { sort: Sort; category?: string; lat?: number; lon?: number; offset?: number; limit?: number }
+export interface FeedQuery { sort: Sort; category?: string; lat?: number; lon?: number; cursor?: string | null; limit?: number }
 export interface Store {
   mode: 'api' | 'offline';
-  list(): Promise<FeatureCollection<Point, SpotLite>>;
-  feed(q: FeedQuery): Promise<{ items: Spot[]; next: number | null }>;
+  /** Where the map gets its markers: clustered vector tiles (API) or a small GeoJSON set (offline). */
+  mapSource(): Promise<MapSource>;
+  count(): Promise<number>;
+  feed(q: FeedQuery): Promise<{ items: Spot[]; next: string | null }>;
+  /** My votes for a page of spots (API: the feed itself is public and cached, so votes come separately). */
+  myVotes?(ids: string[]): Promise<Record<string, number>>;
   get(id: string): Promise<Spot>;
   create(s: NewSpot): Promise<Spot>;
   vote(id: string, value: -1 | 0 | 1): Promise<{ score: number; my_vote: number }>;
@@ -65,11 +70,23 @@ class ApiStore implements Store {
     const j = r.status === 204 ? null : await r.json(); if (!r.ok) throw new Error(j?.error || 'Request failed'); return j;
   }
   async syncName() { if (this.token) await this.req('/me', { method: 'PATCH', body: JSON.stringify({ display_name: myName() }) }, true).catch(() => {}); }
-  list() { return this.req('/spots'); }
-  feed(q: FeedQuery) {
-    const p = new URLSearchParams({ sort: q.sort, offset: String(q.offset ?? 0), limit: String(q.limit ?? 8) });
-    if (q.category) p.set('category', q.category); if (q.lat != null) { p.set('lat', String(q.lat)); p.set('lon', String(q.lon)); }
-    return this.req('/feed?' + p);
+  async mapSource(): Promise<MapSource> {
+    // absolute URL (tiles are fetched in MapLibre workers); built by hand because new URL() would escape the {z} placeholders
+    return { kind: 'tiles', url: new URL('./tiles/spots/', location.href).href + '{z}/{x}/{y}' };
+  }
+  async count() { return (await this.req('/stats')).spots as number; }
+  async feed(q: FeedQuery) {
+    const p = new URLSearchParams({ sort: q.sort, limit: String(q.limit ?? 8) });
+    if (q.cursor) p.set('cursor', q.cursor);
+    if (q.category) p.set('category', q.category);
+    if (q.lat != null) { p.set('lat', q.lat.toFixed(3)); p.set('lon', q.lon!.toFixed(3)); }
+    const r = await this.req('/feed?' + p) as { items: Spot[]; next: string | null };
+    for (const s of r.items) s.my_vote = 0;
+    return r;
+  }
+  async myVotes(ids: string[]) {
+    if (!this.token || !ids.length) return {};
+    return this.req('/me/votes?ids=' + ids.join(',')).catch(() => ({}));
   }
   get(id: string) { return this.req('/spots/' + id); }
   async create(s: NewSpot) {
@@ -122,7 +139,8 @@ class OfflineStore implements Store {
   private hydrate(l: any): Spot {
     return { ...l, photo: URL.createObjectURL(l.photoBlob), thumb: URL.createObjectURL(l.thumbBlob), local: true, mine: true, score: 0, comments_count: 0, my_vote: 0 };
   }
-  async list() { await this.load(); return toFC(this.spots); }
+  async mapSource(): Promise<MapSource> { await this.load(); return { kind: 'geojson', data: toFC(this.spots) }; }
+  async count() { await this.load(); return this.spots.length; }
   async feed(q: FeedQuery) {
     await this.load();
     let arr = this.spots.filter(s => !q.category || s.category === q.category);
@@ -132,8 +150,8 @@ class OfflineStore implements Store {
       : q.sort === 'top' ? (a, b) => b.score - a.score
       : q.sort === 'near' && q.lat != null ? (a, b) => a.distance! - b.distance!
       : (a, b) => (b.score + 1) / Math.pow(age(b) + 2, 0.4) - (a.score + 1) / Math.pow(age(a) + 2, 0.4));
-    const off = q.offset ?? 0, lim = q.limit ?? 8, items = arr.slice(off, off + lim);
-    return { items, next: off + lim < arr.length ? off + lim : null };
+    const off = Math.max(0, parseInt(q.cursor || '0') || 0), lim = q.limit ?? 8, items = arr.slice(off, off + lim);
+    return { items, next: off + lim < arr.length ? String(off + lim) : null };
   }
   async get(id: string) { await this.load(); const s = this.spots.find(s => s.id === id); if (!s) throw new Error('Not found'); return s; }
   async create(s: NewSpot) {

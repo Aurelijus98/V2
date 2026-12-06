@@ -1,8 +1,10 @@
-FROM node:22-slim AS build
+FROM node:24-slim AS build
 WORKDIR /app
-COPY package.json ./
-RUN npm install --no-audit --no-fund
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY . .
+# Basemap / 3D keys are baked in at build time: docker compose build --build-arg VITE_PROTOMAPS_KEY=...
+ARG VITE_PROTOMAPS_KEY VITE_PMTILES_URL VITE_PROTOMAPS_TILEJSON VITE_GOOGLE_MAPS_KEY
 RUN npm run build
 
 FROM nginx:alpine

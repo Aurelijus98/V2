@@ -9,7 +9,7 @@ People share photos of places (especially hidden ones) along with their history.
 - **Story & history**: long text (up to 5000 characters). Sample spots include Wikipedia intros.
 - **Reports** ⚑ go to the `reports` table for moderation.
 - **Accounts (MVP):** a guest account per device (bearer token; only its sha256 is stored in the DB) plus a display name. The same `users` table can later be linked to passkeys or Google/Apple sign-in.
-- **API:** `GET /api/feed?sort=hot|new|top|near&category=&lat=&lon=&offset=`, `POST /api/spots/:id/vote {value}`, `GET|POST /api/spots/:id/comments`, `POST /api/auth/guest`, `PATCH /api/me`, `POST /api/report`.
+- **API:** see [API](#api) below.
 - Without a server (GitHub Pages), everything works in **offline mode**: votes, comments and photos are stored on the device.
 
 
@@ -20,12 +20,13 @@ A photo-sharing globe in the spirit of veromaps.com: a realistic Earth (real sun
 |---|---|---|
 | Globe/map | **MapLibre GL JS v5** (globe projection) | open source, WebGL, globe + 3D buildings + terrain, no vendor lock-in |
 | Earth look | own **WebGL shader** (day/night, clouds, sun glint, twilight) | ~1 ms per frame on the GPU instead of millions of pixels on the CPU |
-| Photo markers | MapLibre **symbol layers + clustering** (GPU, no DOM) | smooth with thousands of photos; clusters show the newest photo plus a count |
-| Frontend | **Vite + TypeScript**, vanilla, PWA (manifest + service worker) | small bundle (~37 kB app + MapLibre), installable on iOS and Android, tile cache |
-| API | **Node 22 + Fastify + sharp** | fast; EXIF rotation; **strips EXIF/GPS** from public files; webp 2048 px + 256 px thumbnail; dominant colour |
-| DB | **PostGIS** | spatial index; ready for bbox, nearby and heat-map queries |
-| Tiles at scale | **Martin** (`spots_mvt` function → `/tiles/spots`) | vector tiles for millions of photos |
-| Serving | **nginx**: SPA + `/api` + `/tiles` + `/uploads` (immutable cache) | one origin, no CORS |
+| Photo markers | MapLibre **symbol layers** on **vector tiles clustered in PostGIS** (GPU, no DOM) | the phone loads only what is on screen (a few KB per tile), whatever the total number of spots; clusters show the newest photo plus a count |
+| Frontend | **Vite 8 (Rolldown) + TypeScript 7**, vanilla, PWA (manifest + service worker) | sub-second builds; assets precompressed (Brotli + gzip); installable on iOS and Android; capped tile and photo caches |
+| API | **Node 24 LTS + Fastify 5 + sharp** | fast; EXIF rotation; **strips EXIF/GPS** from public files; WebP 2048 px + 1080 px (feed) + 256 px thumbnail; dominant colour; in-memory caches with request coalescing |
+| DB | **PostGIS**, schema in `api/migrations` (applied at API start) | every feed sort and map tile is an index scan: same speed at 200 k or 2 M spots |
+| Spot tiles | `spots_tile(z,x,y)` in PostGIS → API `/tiles/spots/{z}/{x}/{y}` | grid clustering + merge pass, Web Mercator column with its own index |
+| Serving | **nginx**: SPA + `/api` + `/tiles` + `/uploads`, shared cache for tiles and feed pages | one origin, no CORS; ~110 k cached requests/s on 4 cores |
+| Basemap (optional) | **Martin** serving your own `.pmtiles` (compose profile `basemap`) | no per-request basemap bills |
 
 deck.gl was dropped on purpose: native MapLibre layers cover everything here, and dropping deck.gl saves ~1.2 MB of JS (performance first). It can be added back for special layers (arcs, heat maps).
 
@@ -46,20 +47,20 @@ With none of these set, OpenFreeMap is used as a fallback so the site never brea
 - **Example model:** `scripts/make-stonehenge.mjs` generates a low-poly Stonehenge (CC0, 1 draw call).
 - **Photorealistic (every city and landmark in the world):** set `VITE_GOOGLE_MAPS_KEY` (Google Map Tiles API). A **3D** button appears; deck.gl Tile3DLayer is loaded only when that button is turned on, and the regular extrusions are hidden while it is on.
 - OSM 3D buildings (Protomaps) cover the rest; `building:part=no` outlines are filtered out, so the Eiffel Tower appears as its parts instead of a box.
-- Photo pins use MapLibre's native clustering (Supercluster in a web worker) with GPU symbols.
+- Photo pins are GPU symbols on vector tiles clustered in PostGIS (offline mode: MapLibre's GeoJSON clustering in a web worker). Nothing clusters on the main thread.
 - Photos store `taken_at` (EXIF). The time slider shows a mark for the photo's capture time, and **🕐** sets the sun to that moment.
 
 ## Run (everything in Docker)
 ```bash
 docker compose up -d --build      # http://localhost:8080
 ```
-On first start the API seeds 20 sample spots (Wikimedia Commons photos).
+On start the API applies any new files in `api/migrations/` (in order, once each, safe with several API instances), then on first start seeds 20 sample spots (Wikimedia Commons photos). To change the schema, add a new numbered `.sql` file; never edit one that has already run.
 
 ## Development
 ```bash
 docker compose up -d db
-cd api && npm i && DATABASE_URL=postgresql://terra:terra@localhost/terra SERVE_UPLOADS=1 SEED=1 node server.js
-cd web && npm i && API_URL=http://localhost:3001 npm run dev
+cd api && npm ci && DATABASE_URL=postgresql://terra:terra@localhost/terra SERVE_UPLOADS=1 SEED=1 node server.js
+cd web && npm ci && API_URL=http://localhost:3001 npm run dev
 ```
 (For local dev the db service needs `ports: ["5432:5432"]`.)
 
@@ -74,14 +75,37 @@ cd web && npm i && API_URL=http://localhost:3001 npm run dev
 - Safe areas (notch), touch rotate/tilt, PWA install, offline tile cache.
 
 ## API
-- `GET /api/spots` → GeoJSON (ETag/304)
-- `GET /api/spots/:id`
-- `POST /api/spots` multipart: `title, description, author, lat, lon, photo` (rate limit 20/h/IP, 20 MB)
-- `GET /tiles/spots/{z}/{x}/{y}` (Martin MVT)
+Public, cacheable by nginx and a CDN (no per-user data):
+- `GET /tiles/spots/{z}/{x}/{y}`: Mapbox Vector Tile, layer `spots`; features `{n, id, thumb, color, count, ez}` (`count > 1` = cluster, `ez` = zoom that splits it)
+- `GET /api/feed?sort=hot|new|top|near&category=&lat=&lon=&cursor=&limit=` → `{items, next}`; pass `next` back as `cursor` (keyset pagination)
+- `GET /api/stats` → `{spots}`
+
+Per user (bearer token):
+- `GET /api/me/votes?ids=a,b,c` → `{id: 1|-1}` (my votes for a feed page)
+- `GET /api/spots/:id` (exact location and `my_vote` for its author)
+- `POST /api/spots` multipart: `title, description, author, lat, lon, category, approx, taken_at, photo` (rate limit 20/h/IP, 20 MB)
+- `POST /api/spots/:id/vote {value}`, `GET|POST /api/spots/:id/comments`, `POST /api/auth/guest`, `GET|PATCH /api/me`, `POST /api/report`
+
+## Performance at scale
+Measured with 200,000 spots and 50,000 users in PostGIS 16 (4-core machine):
+
+| | Before | Now |
+|---|---|---|
+| Map data on first load | whole table as one 64 MB GeoJSON (1.4 s in the DB), then clustered on the phone's main thread (50 k spots: 4.8 s frozen) | 4 tiles of 3–7 KB; clustering done in PostGIS; zoomed-in tiles < 1 ms |
+| Feed page, Hot | 942 ms (re-ranked the whole table) | 0.3 ms (stored, indexed `hot` score) |
+| Feed page 50+, any sort | grew with depth (OFFSET) | 0.2–0.4 ms (keyset cursor) |
+| Near me | flat-map ordering in degrees | true distance on the sphere, from a geography index (~1–6 ms) |
+| Cached tiles / feed via nginx | – | ~110 k requests/s |
+| Uncached mix (feed + tiles + near), one Node process | – | ~5.5 k requests/s, 6 ms average |
+
+## Scaling further (when you need it)
+1. **Cloudflare in front** (free): HTTP/3, Brotli, global edge cache for tiles, feed pages and photos (the API already sends the right `Cache-Control`). Turn on the real-IP lines in `web/nginx.conf`.
+2. **Photos on object storage + CDN** (Cloudflare R2 has no egress fees), so several API servers can share them; an image CDN can then also serve AVIF automatically.
+3. **More API instances**: `docker compose up -d --scale api=3` works on one host today (nginx balances them). Across hosts, move rate limits to Redis/Valkey (`@fastify/rate-limit` supports it) and put PgBouncer in front of Postgres.
+4. **Postgres**: read replica for feed/tiles when writes and reads compete; partition `votes` by month past ~100 M rows.
+5. **MapLibre GL JS 6**: the globe code patches some MapLibre 5 internals (terrain cache, depth pass), so this upgrade needs a careful pass with visual checks.
 
 ## Next steps (product)
-1. Accounts (passkeys/OAuth), profiles, likes, comments, collections/trips.
+1. Accounts (passkeys/OAuth), profiles, collections/trips.
 2. Moderation: the `hidden` column, reports, automatic NSFW check.
-3. Object storage (S3/R2) + CDN with an image resizer; AVIF.
-4. Viewport loading through Martin tiles once there are more than ~50k photos.
-5. Native apps with Capacitor, using the same codebase.
+3. Native apps with Capacitor, using the same codebase.
