@@ -11,6 +11,7 @@ const WORLD: [[number, number], [number, number], [number, number], [number, num
 const hex = (c: number[]) => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
 const mix = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i] - v) * t);
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+const MINOR_POI = ['garden', 'park', 'attraction', 'viewpoint', 'information', 'picnic_site', 'playground', 'fountain', 'artwork', 'statue', 'bench', 'toilets', 'drinking_water', 'waste_basket', 'entrance', 'gate', 'parking', 'bus_stop', 'platform', 'traffic_signals', 'crossing', 'street_lamp', 'survey_point', 'utility_pole', 'bollard', 'lift_gate', 'vending_machine', 'atm'];
 
 // ---------- Bazinis žemėlapis: Protomaps ----------
 // Vienas iš: VITE_PROTOMAPS_KEY (api.protomaps.com), VITE_PROTOMAPS_TILEJSON (pvz. Martin /tiles/planet),
@@ -37,8 +38,8 @@ function basemapStyle(): StyleSpecification | string {
       { id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 13.5,
         // be „building:part=no“ kontūrų (pvz. Eifelio bokšto 330 m dėžė virš tikrų dalių) ir adresų taškų
         filter: ['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get', 'kind'], 'address'], ['!=', ['coalesce', ['get', 'kind_detail'], ''], 'no']],
-        paint: { 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.5, ['coalesce', ['get', 'height'], 8]],
-          'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.5, ['coalesce', ['get', 'min_height'], 0]], 'fill-extrusion-color': '#e6e3dc' } },
+        paint: { 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.1, ['coalesce', ['get', 'height'], 8]],
+          'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.1, ['coalesce', ['get', 'min_height'], 0]], 'fill-extrusion-color': '#e6e3dc' } },
       ...keep,
     ],
   };
@@ -127,7 +128,14 @@ export function createGlobe(container: string): Globe {
       if (l.type === 'symbol') {
         const major = /country|continent|ocean|sea|place_city|capital/.test(l.id);
         if (!major) map.setLayerZoomRange(l.id, Math.max(l.minzoom ?? 0, 9), l.maxzoom ?? 24);
-        if (/poi/.test(l.id)) map.setLayerZoomRange(l.id, 17, 24); // mažiau triukšmo
+        if (/poi/.test(l.id)) {
+          map.setLayerZoomRange(l.id, 17.5, 24);
+          map.setLayoutProperty(l.id, 'icon-padding', 12);
+          map.setLayoutProperty(l.id, 'text-padding', 10);
+          map.setFilter(l.id, ['step', ['zoom'],
+            ['all', ...(l.filter ? [l.filter] : []), ['!', ['match', ['get', 'kind'], MINOR_POI, true, false]]],
+            18.5, l.filter ?? true] as any);
+        }
         // toli (ant palydovo) – šviesus tekstas, arti (ant vektorinio žemėlapio) – originalios stiliaus spalvos
         if (!/road|street|poi|housenumber/.test(l.id)) {
           map.setPaintProperty(l.id, 'text-color', ['step', ['zoom'], '#f5f3ee', 12.5, '#3a3f4a']);
@@ -142,7 +150,7 @@ export function createGlobe(container: string): Globe {
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat',
       maxzoom: 15, // palydovas išlieka kol 3D pastatai išauga – tolygus perėjimas
       paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.06, 'raster-fade-duration': 200,
-        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 12, 1, 13.6, 0.9, 14.6, 0] } }, firstSymbol);
+        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 12, 1, 13.5, 0.9, 14.3, 0] } }, firstSymbol);
 
     // 3D reljefas (AWS Terrarium, nemokamas) + subtilus šešėliavimas vektoriniam žemėlapiui
     const demTiles = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
@@ -179,7 +187,7 @@ export function createGlobe(container: string): Globe {
     // Pastatai VIRŠ gatvių pavadinimų / POI (kitaip tekstai matosi kiaurai pastatus),
     // virš pastatų lieka tik miestų/šalių pavadinimai ir mūsų nuotraukų markeriai.
     for (const l of layers) if (l.type === 'fill-extrusion') {
-      map.setPaintProperty(l.id, 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.3, 1]);
+      map.setPaintProperty(l.id, 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.1, 1]);
       map.setPaintProperty(l.id, 'fill-extrusion-vertical-gradient', true);
       map.moveLayer(l.id); // į viršų
     }

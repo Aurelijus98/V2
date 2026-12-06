@@ -2,7 +2,7 @@ import type { Map as MLMap, CustomLayerInterface, CustomRenderMethodInput } from
 import earcut from 'earcut';
 import type { LightState } from '../three/landmarks';
 
-const MIN_ZOOM = 13.5, RAMP = 1, MAX_FEATURES = 6000, MAX_LEN = 90, LEN_CAP = 1.8;
+const MIN_ZOOM = 13.5, MAX_FEATURES = 9000, MAX_LEN = 90, LEN_CAP = 1.8;
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const mercX = (lon: number) => (lon + 180) / 360;
 const mercY = (lat: number) => (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))) / 360;
@@ -47,32 +47,31 @@ export function createShadows(map: MLMap) {
       return;
     }
     if (!ensureLayer() || !gl) return;
-    const ext = map.getStyle().layers.find(l => l.type === 'fill-extrusion') as any;
+    const ext = map.getStyle()?.layers.find(l => l.type === 'fill-extrusion') as any;
+    if (!ext) return;
     const feats = map.querySourceFeatures(ext.source, { sourceLayer: ext['source-layer'], filter: ext.filter });
-    const t = clamp01((z - MIN_ZOOM) / RAMP);
-    const R = Math.PI / 180, lat0 = map.getCenter().lat;
-    const s = 1 / (40075016.686 * Math.cos(lat0 * R));
+    const R = Math.PI / 180;
+    const exag = (map.getTerrain() as any)?.exaggeration ?? 1;
     const tanAlt = Math.tan(Math.max(sun.alt, 0.5) * R);
     const ux = -Math.sin(sun.az * R), uy = -Math.cos(sun.az * R);
     const verts: number[] = [];
-    const seen = new Set<string | number>();
     let n = 0;
     for (const f of feats) {
       if (n++ >= MAX_FEATURES) break;
-      if (f.id != null) { if (seen.has(f.id)) continue; seen.add(f.id); }
       const p = f.properties as any;
-      const h = +(p.height ?? p.render_height ?? 8) * t, h0 = +(p.min_height ?? p.render_min_height ?? 0) * t;
+      const h = +(p.height ?? p.render_height ?? 8), h0 = +(p.min_height ?? p.render_min_height ?? 0);
       if (!(h > 0.5) || h0 >= h) continue;
       const g = f.geometry as any;
       const rings: number[][][] = g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((c: any) => c[0]) : [];
       for (const ring of rings) {
         if (ring.length < 4) continue;
+        const s = 1 / (40075016.686 * Math.cos(ring[0][1] * R));
         const L = Math.min(h / tanAlt, h * LEN_CAP, MAX_LEN), L0 = Math.min(h0 / tanAlt, h * LEN_CAP, MAX_LEN);
         const dx = ux * L * s, dy = -uy * L * s, dx0 = ux * L0 * s, dy0 = -uy * L0 * s;
         const mx: number[] = [], my: number[] = [];
         for (const [lon, lat] of ring) { mx.push(mercX(lon)); my.push(mercY(lat)); }
         const elev = map.queryTerrainElevation([ring[0][0], ring[0][1]]) ?? 0;
-        const zz = elev * s;
+        const zz = elev * exag * s;
         const flat: number[] = [];
         for (let i = 0; i < ring.length - 1; i++) flat.push(ring[i][0], ring[i][1]);
         const idx = earcut(flat);
@@ -97,11 +96,12 @@ export function createShadows(map: MLMap) {
     const a = sun.alt;
     const fadeIn = clamp01((a - 0.3) / 5);
     const golden = Math.max(0, 1 - Math.abs(a - 5) / 7);
-    return 0.27 * fadeIn * (1 - 0.3 * golden) * clamp01((z - MIN_ZOOM - 0.1) / 0.9);
+    return 0.27 * fadeIn * (1 - 0.3 * golden) * clamp01((z - MIN_ZOOM - 0.1) / 0.5);
   }
 
   function ensureFbo(g: WebGL2RenderingContext, prevFb: WebGLFramebuffer | null) {
-    const w = Math.max(1, Math.ceil(g.drawingBufferWidth * 0.5)), h = Math.max(1, Math.ceil(g.drawingBufferHeight * 0.5));
+    const k = Math.min(1, 2048 / Math.max(g.drawingBufferWidth, g.drawingBufferHeight));
+    const w = Math.max(1, Math.ceil(g.drawingBufferWidth * k)), h = Math.max(1, Math.ceil(g.drawingBufferHeight * k));
     if (fbo && fw === w && fh === h) return;
     if (!fbo) { fbo = g.createFramebuffer(); maskTex = g.createTexture(); }
     g.bindTexture(g.TEXTURE_2D, maskTex);
@@ -150,6 +150,7 @@ export function createShadows(map: MLMap) {
       const prevEqRGB = g.getParameter(g.BLEND_EQUATION_RGB) as number, prevEqA = g.getParameter(g.BLEND_EQUATION_ALPHA) as number;
       const prevClear = g.getParameter(g.COLOR_CLEAR_VALUE) as Float32Array;
       const prevScissor = g.isEnabled(g.SCISSOR_TEST);
+      const prevCull = g.isEnabled(g.CULL_FACE);
 
       if (pending) {
         g.bindBuffer(g.ARRAY_BUFFER, vbo);
@@ -164,6 +165,7 @@ export function createShadows(map: MLMap) {
         g.viewport(0, 0, fw, fh);
         g.disable(g.DEPTH_TEST);
         g.disable(g.SCISSOR_TEST);
+        g.disable(g.CULL_FACE);
         g.depthMask(false);
         g.colorMask(true, true, true, true);
         g.clearColor(0, 0, 0, 0);
@@ -206,14 +208,17 @@ export function createShadows(map: MLMap) {
       g.blendEquationSeparate(prevEqRGB, prevEqA);
       g.clearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3]);
       if (prevScissor) g.enable(g.SCISSOR_TEST); else g.disable(g.SCISSOR_TEST);
+      if (prevCull) g.enable(g.CULL_FACE); else g.disable(g.CULL_FACE);
     },
   };
 
   function ensureLayer() {
     if (map.getLayer('building-shadows')) return true;
-    const ext = map.getStyle().layers.find(l => l.type === 'fill-extrusion');
-    if (!ext) return false;
-    map.addLayer(layer, ext.id);
+    const layers = map.getStyle()?.layers ?? [];
+    if (!layers.length) return false;
+    // virš žemės/palydovo, bet PO gatvių žymėmis ir pastatais (pastatai stiliaus gale)
+    const before = layers.find(l => l.type === 'symbol')?.id ?? layers.find(l => l.type === 'fill-extrusion')?.id;
+    map.addLayer(layer, before);
     return true;
   }
 
