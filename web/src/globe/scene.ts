@@ -179,9 +179,13 @@ export function createGlobe(container: string): Globe {
   let lastBg = '', lastDusk = -1, lastNR = -1, lastNightVis = true;
   let lastSatB = -1;
   const hybridIds: string[] = []; // sluoksniai, rodomi tik palydovo (hibrido) režimu
+  const vectorOnlyIds: string[] = []; // ir atvirkščiai: tik vektoriniu (keliai kaip linijų tinklas, takai, bėgiai, rodyklės, 2D pastatai)
+  let glow: { id: string; day: number; night: number; color: number[] }[] = [];
+  let lastGlow = -1;
   let satHybrid = (() => { try { return localStorage.getItem('vm-sat') !== '0'; } catch { return true; } })();
   const applyHybrid = () => {
     for (const id of hybridIds) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', satHybrid ? 'visible' : 'none');
+    for (const id of vectorOnlyIds) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', satHybrid ? 'none' : 'visible');
     // reljefo šešėliai skirti tik vektoriniam žemėlapiui: ant palydovo jie piešdavo baltą „miglą“ ant šlaitų (palydovas jau turi tikrus šešėlius)
     if (map.getLayer('hillshade')) map.setLayoutProperty('hillshade', 'visibility', satHybrid ? 'none' : 'visible');
     rttStyleDirty = true;
@@ -334,6 +338,29 @@ export function createGlobe(container: string): Globe {
       map.addLayer(spec, firstRoad);
       hybridIds.push(spec.id);
       hybridLayers.push(spec);
+    }
+    // Foto režime viskas, kas fizinis (takai, bėgiai, stogai, vanduo), matosi pačioje nuotraukoje – vektorinis linijų tinklas ant jos
+    // atrodė kaip vielinis karkasas. Vietoj jo – kaip tikroje aerofotografijoje: dieną vos matomos pagrindinės gatvės, naktį šviečia
+    // gatvių žibintai (šiltos linijos, didesnės gatvės – ryškiau). Ryškumas/spalva keičiasi pagal tamsumą (update → glow).
+    vectorOnlyIds.length = 0; glow = [];
+    let afterRoad = false;
+    for (const l of curLayers as any[]) {
+      if (l.id === firstRoad) afterRoad = true;
+      if (!afterRoad || l.type === 'fill-extrusion' || /boundary|admin|water/.test(l.id) || (l.layout?.visibility === 'none')) continue;
+      if (l.type === 'line' || l.type === 'fill' || (l.type === 'symbol' && /arrow|oneway|one_way/.test(l.id))) vectorOnlyIds.push(l.id);
+      if (l.type !== 'line' || !/road|bridge|highway|street/.test(l.id) || /casing|path|pedestrian|rail|track|service|tunnel|arrow|area|ferry|aeroway/.test(l.id)) continue;
+      const major = /motorway|trunk|primary/.test(l.id), mid = /secondary|tertiary|major/.test(l.id);
+      const spec: any = { id: l.id + '-glow', type: 'line', source: l.source, 'source-layer': l['source-layer'], filter: l.filter,
+        minzoom: Math.max(12.9, l.minzoom ?? 0), ...(l.maxzoom != null ? { maxzoom: l.maxzoom } : {}),
+        layout: { 'line-cap': 'round', 'line-join': 'round', visibility: satHybrid ? 'visible' : 'none' },
+        paint: { 'line-color': '#fff6e8', 'line-opacity': 0, 'line-width': l.paint?.['line-width'] ?? 2,
+          'line-blur': ['interpolate', ['linear'], ['zoom'], 13, 0.6, 16, 2, 19, 5] } };
+      if (!spec['source-layer']) delete spec['source-layer'];
+      if (!spec.filter) delete spec.filter;
+      map.addLayer(spec, firstRoad);
+      hybridIds.push(spec.id);
+      glow.push({ id: spec.id, day: major ? 0.4 : mid ? 0.22 : 0, night: major ? 0.85 : mid ? 0.7 : 0.5,
+        color: major ? [255, 212, 150] : mid ? [255, 196, 120] : [255, 178, 98] });
     }
     if (sat2x) {
       map.addSource('sat2x', { type: 'raster', tileSize: 128, maxzoom: 8, tiles: satTiles });
@@ -676,10 +703,12 @@ export function createGlobe(container: string): Globe {
     const g0 = clamp01(1 - Math.abs(alt - 4.5) / 8);                                     // auksinė valanda – švelni smoothstep kreivė
     const gold = g0 * g0 * (3 - 2 * g0) * (1 - d);
     const tint = (c: number[], n: number[]) => hex(mix(mix(mix(c, [230, 176, 132], gold * 0.28), [222, 168, 128], tw * 0.4), n, d)); // diena → auksinė valanda → prieblanda → naktis
-    const key = d.toFixed(2) + tw.toFixed(2) + gold.toFixed(2); if (key === lastPalette) return; lastPalette = key;
+    const key = d.toFixed(2) + tw.toFixed(2) + gold.toFixed(2) + satHybrid; if (key === lastPalette) return; lastPalette = key;
     const h: any = ['coalesce', ['get', 'height'], ['get', 'render_height'], 8];
-    const c: any = ['interpolate', ['linear'], h, 0, tint([236, 233, 226], [36, 43, 60]), 30, tint([220, 220, 224], [43, 51, 71]),
-      80, tint([196, 202, 214], [53, 62, 85]), 200, tint([168, 178, 196], [66, 78, 104])];
+    // naktis: vektoriniame žemėlapyje – „slate“ mėlyna (dera su palete), ant palydovo – neutralūs tamsūs siluetai, kad nešauktų mėlyna
+    const N = satHybrid ? [[26, 29, 36], [32, 36, 45], [40, 45, 56], [50, 56, 69]] : [[36, 43, 60], [43, 51, 71], [53, 62, 85], [66, 78, 104]];
+    const c: any = ['interpolate', ['linear'], h, 0, tint([236, 233, 226], N[0]), 30, tint([220, 220, 224], N[1]),
+      80, tint([196, 202, 214], N[2]), 200, tint([168, 178, 196], N[3])];
     for (const l of map.getStyle().layers) if (l.type === 'fill-extrusion') map.setPaintProperty(l.id, 'fill-extrusion-color', c);
   }
 
@@ -734,6 +763,15 @@ export function createGlobe(container: string): Globe {
       // hibrido naktis: pats palydovas patamsinamas ir šiek tiek išblukinamas (mėnulio šviesa) – tekstūra lieka matoma, o keliai,
       // pastatai ir užrašai virš jo lieka ryškūs naktinės paletės spalvomis. Be papildomo užpildo sluoksnio (pigiau RTT plytelėms).
       const moonLit = (1 - moonK) / 0.22, satB = Math.round((1 - d * (0.7 - 0.1 * moonLit)) * 50) / 50;
+      const gk2 = satHybrid ? Math.round(clamp01((d - 0.25) / 0.5) * 20) / 20 : -2;
+      if (gk2 !== lastGlow && satHybrid) {
+        lastGlow = gk2;
+        rttStyleDirty = true;
+        for (const g of glow) if (map.getLayer(g.id)) {
+          map.setPaintProperty(g.id, 'line-opacity', Math.round((g.day + (g.night - g.day) * gk2) * 100) / 100);
+          map.setPaintProperty(g.id, 'line-color', hex(mix([255, 250, 240], g.color, gk2)));
+        }
+      }
       if (satB !== lastSatB && map.getLayer('sat-hi')) {
         lastSatB = satB;
         rttStyleDirty = true;
@@ -865,6 +903,7 @@ export function createGlobe(container: string): Globe {
       satHybrid = on;
       try { localStorage.setItem('vm-sat', on ? '1' : '0'); } catch { /* privatus režimas */ }
       applyHybrid();
+      lastLook = ''; lastGlow = -1; schedule(); // pastatų paletė ir gatvių šviesos priklauso nuo režimo
       map.triggerRepaint();
     },
   };
