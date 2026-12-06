@@ -90,12 +90,15 @@ export function createGlobe(container: string): Globe {
   const map = new maplibregl.Map({
     container,
     style: basemapStyle(),
-    center: [15, 25], zoom: innerWidth < 640 ? 1.1 : 1.9, maxPitch: 80, hash: 'at',
+    center: [15, 25], zoom: innerWidth < 640 ? 1.1 : 1.9, maxPitch: 80, bearingSnap: 0, hash: 'at',
     attributionControl: false,
     pixelRatio: Math.min(devicePixelRatio, 2), fadeDuration: 300, maxTileCacheZoomLevels: 3,
     canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
   });
   map.touchZoomRotate.enableRotation();
+  // Atleidus pan/zoom/tilt ekranas sustoja iškart ten, kur paleista – jokio po-atleidimo slydimo ar globe inercijos trūktelėjimo
+  const inertia = (map as any).handlers?._inertia;
+  if (inertia) inertia._onMoveEnd = () => undefined;
   map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Imagery © Esri, Maxar · Night lights & clouds © NASA GIBS' }), 'bottom-left');
   map.once('load', () => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show')); // suskleista iš pradžių
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showZoom: innerWidth >= 640 }), 'top-right');
@@ -113,6 +116,21 @@ export function createGlobe(container: string): Globe {
 
   map.on('style.load', async () => {
     map.setProjection({ type: 'globe' });
+    // MapLibre v5.6 GlobeTransform.recalculateZoomAndCenter neperkelia perskaičiuoto center/zoom/elevation atgal į _helper,
+    // todėl atleidus pan/zoom kitas kadras staigiai šokteli į naują reljefo aukštį („užsifiksuoja“). Pataisom per apply().
+    const gp = Object.getPrototypeOf((map as any).transform);
+    if (gp && !gp._fixedRecalc && typeof gp.recalculateZoomAndCenter === 'function') {
+      gp._fixedRecalc = true;
+      const origRecalc = gp.recalculateZoomAndCenter;
+      gp.recalculateZoomAndCenter = function (terrain: any) {
+        if (this._mercatorTransform && !this.isGlobeRendering) {
+          this._mercatorTransform.recalculateZoomAndCenter(terrain);
+          this.apply(this._mercatorTransform, false);
+          return;
+        }
+        return origRecalc.call(this, terrain);
+      };
+    }
     const layers = map.getStyle().layers as LayerSpecification[];
     const firstSymbol = layers.find(l => l.type === 'symbol')?.id;
 
