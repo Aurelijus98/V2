@@ -303,15 +303,28 @@ export function createGlobe(container: string): Globe {
   }
   const queueClamp = () => { if (!clampQueued && map.getZoom() > 11) { clampQueued = true; requestAnimationFrame(clampCamera); } };
   map.on('move', queueClamp);
-  map.on('idle', queueClamp); // ir kai reljefas baigia krautis (aukštis tampa žinomas)
   map.on('sourcedata', e => { if ((e as any).sourceId === 'dem' && (e as any).isSourceLoaded) queueClamp(); });
   map.on('zoom', () => {
     const z = map.getZoom();
-    // žemiau z7 tolygiai atleidžiam pitch, kad kamera nežiūrėtų į tirštą horizonto rūką
-    const cap = z < 7 ? Math.max(0, (z - 4) / 3) * 55 : (map.getTerrain() && z > 15.5 ? 72 : 80);
-    map.setMaxPitch(cap);
-    if (map.getPitch() > cap) map.setPitch(cap);
+    // žemiau z7 tolygiai atleidžiam pitch (rūkas); aukščiau – pastovus 80, be setPitch kick atleidus pirštus
+    map.setMaxPitch(z < 7 ? Math.max(0, (z - 4) / 3) * 55 : 80);
   });
+
+  // Mobilus pinch release: vienas pirštas pakyla ~30-80 ms anksčiau → MapLibre perduoda 1-piršto pan/inertia kick.
+  // 2→1 perėjimo metu trumpam išjungiam dragPan, kad atleidimas sustotų lygiai be trūktelėjimo.
+  let touchN = 0, pinchTimer: number | undefined;
+  const cc = map.getCanvasContainer();
+  cc.addEventListener('touchstart', e => { touchN = e.touches.length; }, { passive: true });
+  const onTouchEnd = (e: TouchEvent) => {
+    const prev = touchN; touchN = e.touches.length;
+    if (prev >= 2 && touchN === 1) {
+      map.dragPan.disable();
+      clearTimeout(pinchTimer);
+      pinchTimer = window.setTimeout(() => map.dragPan.enable(), 120);
+    }
+  };
+  cc.addEventListener('touchend', onTouchEnd, { passive: true });
+  cc.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
   let queued = false;
   const schedule = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; update(); }); };
