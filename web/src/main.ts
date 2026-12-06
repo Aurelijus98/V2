@@ -12,6 +12,7 @@ import { createLandmarks } from './three/landmarks';
 import { createShadows } from './globe/shadows';
 import { PHOTOREAL_KEY, enablePhotoreal } from './three/photoreal';
 import { openSheet, closeSheet, sheetHeight, toast, esc } from './ui/sheet';
+import { mountWelcome, welcomeSeen } from './pages/welcome';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const Q = new URLSearchParams(location.search);
@@ -271,3 +272,11 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) addEventListener('load
 
 // pradinis skirtukas (failo gale – visi kintamieji jau inicializuoti)
 setTab(Q.get('view') === 'feed' ? 'feed' : 'map');
+
+// ---------------- Sveikinimo puslapis (pirmas apsilankymas; vėl atveriamas paspaudus logo) ----------------
+const enterFromWelcome = (a?: 'feed' | 'add') => {
+  if (a === 'feed') setTab('feed');
+  if (a === 'add') { showMap(); $('b-add').click(); }
+};
+if (!welcomeSeen() || Q.has('welcome')) mountWelcome(enterFromWelcome);
+$('brand').addEventListener('click', () => mountWelcome(enterFromWelcome));

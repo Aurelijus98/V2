@@ -6,20 +6,20 @@
   <meta name="theme-color" content="#05070f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="description" content="Terra – a living 3D globe of photos from every corner of the world." />
+  <meta name="description" content="VeroMaps – a living 3D globe of photos and the stories of places from every corner of the world." />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="icon" href="./logo.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./logo.svg" />
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
   <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin />
   <link rel="preconnect" href="https://gibs.earthdata.nasa.gov" crossorigin />
-  <title>Terra · discover secret places & their stories</title>
+  <title>VeroMaps · discover secret places & their stories</title>
 </head>
 <body>
   <canvas id="stars"></canvas>
   <div id="map"></div>
 
-  <header id="brand"><span class="logo">◐</span> Terra <span id="count" class="pill"></span><span id="mode" class="pill warn" hidden>demo</span></header>
+  <header id="brand" title="About VeroMaps"><img class="logo-img" src="./logo.svg" alt="" /> VeroMaps <span id="count" class="pill"></span><span id="mode" class="pill warn" hidden>demo</span></header>
   <nav id="tabs" class="glass" aria-label="View"><button data-tab="map" class="on">🌍 Map</button><button data-tab="feed">▦ Feed</button></nav>
   <section id="feed" hidden aria-label="Feed"></section>
   <dialog id="namedlg" class="glass"><form method="dialog">

@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
 const target = process.env.API_URL || 'http://localhost:8080';
 const proxy = { '/api': target, '/uploads': target, '/tiles': target };
 export default defineConfig({
@@ -7,5 +8,6 @@ export default defineConfig({
   server: { proxy },
   preview: { proxy },
   build: { target: ['es2020', 'safari15'], chunkSizeWarningLimit: 1200,
-    rollupOptions: { output: { manualChunks: { maplibre: ['maplibre-gl'] } } } },
+    rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), privacy: fileURLToPath(new URL('./privacy.html', import.meta.url)) },
+      output: { manualChunks: { maplibre: ['maplibre-gl'] } } } },
 });
