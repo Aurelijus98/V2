@@ -90,12 +90,18 @@ export function createGlobe(container: string): Globe {
   // Plačiuose PC ekranuose (ypač 125–150% Windows / 1440p / 4K) ribojam drobę iki ~2.1M px (1920×1080), kad neperkrauti GPU
   const area = innerWidth * innerHeight, isDesktop = area > 1.1e6;
   const dpr = isDesktop ? Math.min(devicePixelRatio, Math.max(1, Math.min(1.5, Math.sqrt(2.1e6 / area)))) : Math.min(devicePixelRatio, 2);
+  // MapLibre Chrome/Android pagal nutylėjimą naudoja tik 1 Web Worker giją → išskaidom vektoriaus/DEM dekodavimą per 2–4 branduolius
+  const cores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
+  if (typeof (maplibregl as any).setWorkerCount === 'function')
+    (maplibregl as any).setWorkerCount(Math.min(4, Math.max(2, Math.floor(cores / 2))));
+  if (typeof (maplibregl as any).setMaxParallelImageRequests === 'function')
+    (maplibregl as any).setMaxParallelImageRequests(isDesktop ? 16 : 12);
   const map = new maplibregl.Map({
     container,
     style: basemapStyle(),
     center: [15, 25], zoom: innerWidth < 640 ? 1.1 : 1.9, maxPitch: 80, bearingSnap: 0, hash: 'at',
     attributionControl: false,
-    pixelRatio: dpr, fadeDuration: 300, maxTileCacheZoomLevels: 6,
+    pixelRatio: dpr, fadeDuration: 300, maxTileCacheZoomLevels: 6, refreshExpiredTiles: false,
     canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
   });
   map.touchZoomRotate.enableRotation();
@@ -111,6 +117,7 @@ export function createGlobe(container: string): Globe {
   let moonK = 1;
   const dnCanvas = document.createElement('canvas');
   let renderDN: ((sp: { lat: number; lon: number }) => void) | null = null;
+  let dnStarted = false;
   let lastKey = '', lastLook = '', lastBandKey = '', lastBandT = 0;
   let lastBg = '', lastDusk = -1, lastNR = -1, lastRoadNk = -1, lastNightVis = true;
   let rttStyleDirty = true, spriteDone = false;
@@ -124,10 +131,29 @@ export function createGlobe(container: string): Globe {
   let starsHidden = false;
   const syncStars = (z: number) => {
     const hide = z >= 5.2;
-    if (starsEl && hide !== starsHidden) { starsHidden = hide; starsEl.style.visibility = hide ? 'hidden' : ''; }
+    if (starsEl && hide !== starsHidden) {
+      starsHidden = hide;
+      starsEl.style.visibility = hide ? 'hidden' : '';
+      if (!hide) starsEl.dispatchEvent(new Event('show'));
+    }
+  };
+  // NASA GIBS dienos/nakties/debesų mozaika (128 plytelės, ~48 MB VRAM) kraunama tik kai matomas gaublys (z < 6.5) –
+  // atidarius nuorodą arti miesto ar kalnų neblokuoja paleidimo ir nenaudoja tinklo/RAM.
+  const ensureDayNight = () => {
+    if (dnStarted || map.getZoom() >= 6.5) return;
+    dnStarted = true;
+    createDayNight(dnCanvas).then(fn => {
+      renderDN = fn;
+      lastKey = '';
+      if (map.getLayer('daynight')) {
+        rttStyleDirty = true;
+        map.setLayoutProperty('daynight', 'visibility', 'visible');
+      }
+      update(true);
+    }).catch(e => { dnStarted = false; console.warn('day/night disabled', e); });
   };
 
-  map.on('style.load', async () => {
+  map.on('style.load', () => {
     syncStars(map.getZoom());
     map.setProjection({ type: 'globe' });
     // MapLibre v5.6 GlobeTransform.recalculateZoomAndCenter neperkelia perskaičiuoto center/zoom/elevation atgal į _helper,
@@ -260,11 +286,159 @@ export function createGlobe(container: string): Globe {
           };
         }
       }
-      // Plačiuose PC ekranuose matosi >30 reljefo plytelių → padidinam RenderPool iki 72 ir laikom 512px FBO (2.25× mažiau užpildymo PC)
-      const pool = (map as any).painter?.renderToTexture?.pool;
+      // 1) TerrainTileManager LRU kešas: MapLibre ištrina iš kadro išėjusias plyteles iškart, nors jų RTT tekstūros vis dar gyvos VRAM'e.
+      // Laikom paskutines 64 (PC) / 32 (mobilus) plyteles → slenkant atgal ar zoominant pirmyn/atgal gaunam 0ms VRAM kešo pataikymus!
+      const tm = terrain?.tileManager;
+      if (tm && !tm._lruPatched && typeof tm.update === 'function') {
+        tm._lruPatched = true;
+        const lru = new Map<string, any>();
+        const maxKeep = isDesktop ? 64 : 32;
+        const origUpd = tm.update.bind(tm);
+        const releaseTileRtt = (tile: any) => {
+          const poolObj = (map as any).painter?.renderToTexture?.pool;
+          if (poolObj && tile?.rtt?.length) {
+            for (const r of tile.rtt) {
+              const o = poolObj._objects?.[r?.id];
+              if (o && o.stamp === r.stamp) o.stamp = -1;
+            }
+          }
+        };
+        tm.update = function (transform: any, ter: any) {
+          for (const [k, tile] of lru) if (!this._tiles[k]) this._tiles[k] = tile;
+          const snap = { ...this._tiles };
+          origUpd(transform, ter);
+          for (const k of this._renderableTilesKeys) {
+            const tile = this._tiles[k];
+            if (tile) { lru.delete(k); lru.set(k, tile); }
+          }
+          for (const k in snap) {
+            if (!this._tiles[k] && snap[k]?.rtt?.length && !lru.has(k)) lru.set(k, snap[k]);
+          }
+          while (lru.size > maxKeep) {
+            const oldest = lru.keys().next().value;
+            if (oldest === undefined) break;
+            const oldTile = lru.get(oldest);
+            lru.delete(oldest);
+            if (!this._tiles[oldest]) releaseTileRtt(oldTile);
+          }
+        };
+        const origFreeRtt = tm.freeRtt.bind(tm);
+        tm.freeRtt = function (tileID?: any) {
+          for (const k in this._tiles) {
+            const tile = this._tiles[k];
+            if (!tileID || tile.tileID.equals(tileID) || tile.tileID.isChildOf(tileID) || tileID.isChildOf(tile.tileID)) releaseTileRtt(tile);
+          }
+          origFreeRtt(tileID);
+          for (const tile of lru.values()) {
+            if (!tileID || tile.tileID.equals(tileID) || tile.tileID.isChildOf(tileID) || tileID.isChildOf(tile.tileID)) {
+              releaseTileRtt(tile);
+              tile.rtt = [];
+            }
+          }
+        };
+      }
+      // 2) Pusės raiškos reljefo gylio FBO (4× mažiau pikselių kas kadrą Android ir PC) + visiškas praleidimas plokščiame/gaublio vaizde.
+      // u_depth shaderis skaito normalizuotomis UV (frag.xy*0.5+0.5), o skirtas tik simbolių paslėpimui už kalnų → vizualiai 100% identiška.
+      const painter = (map as any).painter;
+      if (terrain && painter?.drawFunctions?.terrainDepth && !painter._halfDepthPatched) {
+        painter._halfDepthPatched = true;
+        const origDepth = painter.drawFunctions.terrainDepth;
+        const origGetFbo = terrain.getFramebuffer;
+        const origDestroy = terrain.destroy;
+        let inHalfDepth = false, depthCleared = false;
+        terrain.destroy = function () {
+          this._halfDepthFbo?.destroy();
+          this._halfDepthTex?.destroy();
+          this._halfDepthFbo = this._halfDepthTex = null;
+          return origDestroy?.call(this);
+        };
+        terrain.getFramebuffer = function (type: string) {
+          if (type === 'depth' && inHalfDepth) {
+            const dw = Math.max(1, Math.round(painter.width / devicePixelRatio));
+            const dh = Math.max(1, Math.round(painter.height / devicePixelRatio));
+            if (this._halfDepthFbo && (this._halfDepthFbo.width !== dw || this._halfDepthFbo.height !== dh)) {
+              this._halfDepthFbo.destroy();
+              this._halfDepthTex?.destroy();
+              this._halfDepthFbo = this._halfDepthTex = null;
+            }
+            if (!this._halfDepthFbo || this._fboDepthTexture !== this._halfDepthTex) {
+              const ctx = painter.context, gl = ctx.gl;
+              if (!this._halfDepthFbo) {
+                const tex = gl.createTexture();
+                ctx.activeTexture.set(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D, tex);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, dw, dh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+                const fbo = ctx.createFramebuffer(dw, dh, true, false);
+                fbo.depthAttachment.set(ctx.createRenderbuffer(gl.DEPTH_COMPONENT16, dw, dh));
+                fbo.colorAttachment.set(tex);
+                this._halfDepthTex = { texture: tex, destroy() { gl.deleteTexture(tex); } };
+                this._halfDepthFbo = fbo;
+              }
+              this._fboDepthTexture = this._halfDepthTex;
+            }
+            return this._halfDepthFbo;
+          }
+          return origGetFbo.call(this, type);
+        };
+        painter.drawFunctions.terrainDepth = function (p: any, ter: any) {
+          if (ter !== terrain) return origDepth(p, ter);
+          const tr = p.transform;
+          const ow = p.width, oh = p.height;
+          if (tr.pitch < 10 || tr.isGlobeRendering) {
+            if (!depthCleared) {
+              inHalfDepth = true;
+              p.width = Math.max(1, Math.round(ow * 0.5));
+              p.height = Math.max(1, Math.round(oh * 0.5));
+              try {
+                const fbo = ter.getFramebuffer('depth');
+                p.context.bindFramebuffer.set(fbo.framebuffer);
+                p.context.viewport.set([0, 0, fbo.width, fbo.height]);
+                p.context.clear({ color: { r: 1, g: 1, b: 1, a: 1 }, depth: 1 });
+                depthCleared = true;
+              } finally {
+                inHalfDepth = false;
+                p.width = ow; p.height = oh;
+                p.context.bindFramebuffer.set(null);
+                p.context.viewport.set([0, 0, ow, oh]);
+              }
+            }
+            return;
+          }
+          depthCleared = false;
+          inHalfDepth = true;
+          p.width = Math.max(1, Math.round(ow * 0.5));
+          p.height = Math.max(1, Math.round(oh * 0.5));
+          try { return origDepth(p, ter); }
+          finally {
+            inHalfDepth = false;
+            p.width = ow; p.height = oh;
+            p.context.viewport.set([0, 0, ow, oh]);
+          }
+        };
+      }
+      // 3) RenderPool: PC 64×512px, mobilus 32×640px; pernaudojam jau išvalytus (stamp<0) FBO, tada auginam iki _size,
+      // ir tik užpildžius išstumiam seniausią LRU → 0 bereikalingų FBO alokacijų ir realūs 0ms VRAM pataikymai!
+      const pool = painter?.renderToTexture?.pool;
       if (pool) {
-        pool._size = 72;
-        if (!pool._objects?.length) pool._tileSize = isDesktop ? 512 : Math.round(512 * Math.min(dpr, 1.5));
+        pool._size = isDesktop ? 64 : 32;
+        if (!pool._objects?.length) pool._tileSize = isDesktop ? 512 : Math.round(512 * Math.min(dpr, 1.25));
+        if (!pool._lruGrow && typeof pool._createObject === 'function') {
+          pool._lruGrow = true;
+          pool.getOrCreateFreeObject = function () {
+            for (const o of this._objects) if (!o.inUse && o.stamp < 0) return o;
+            if (this._objects.length < this._size) {
+              const obj = this._createObject(this._objects.length);
+              this._objects.push(obj);
+              return obj;
+            }
+            for (const id of this._recentlyUsed) if (!this._objects[id].inUse) return this._objects[id];
+            throw new Error('No free RenderPool available, call freeAllObjects() required!');
+          };
+        }
       }
       // MapLibre _terrainDataCallback valo RTT kešą dėl KIEKVIENO style/source įvykio – net simbolių (spots), dem, setLight/setSky/addImage!
       // Pakeičiam išmaniu filtru: RTT valom TIK kai pasikeičia realūs RTT sluoksniai ar jų šaltiniai.
@@ -332,13 +506,10 @@ export function createGlobe(container: string): Globe {
     }
     for (const l of curLayers) if (l.type === 'symbol' && /country|continent|ocean|sea|state|region|place_city|capital|places_locality|places_country|places_region/.test(l.id)) map.moveLayer(l.id);
 
-    try {
-      renderDN = await createDayNight(dnCanvas);
-      rttStyleDirty = true;
-      map.setLayoutProperty('daynight', 'visibility', 'visible');
-    } catch (e) { console.warn('day/night disabled', e); }
+    // Neblokuojam paleidimo NASA mozaika – žemėlapis paruoštas akimirksniu, o daynight kraunasi fone tik kai z < 6.5
     update(true);
     resolveReady();
+    ensureDayNight();
   });
 
   // Pastatų spalva tolygiai pagal Saulės aukštį – ta pati kreivė kaip žemėlapio naktinės juostos,
@@ -493,11 +664,12 @@ export function createGlobe(container: string): Globe {
   map.on('zoom', () => {
     const z = map.getZoom();
     syncStars(z);
+    if (z < 6.5) ensureDayNight();
     // žemiau z7 tolygiai atleidžiam pitch (rūkas); aukščiau – pastovus 80, be setPitch kick atleidus pirštus
     map.setMaxPitch(z < 7 ? Math.max(0, (z - 4) / 3) * 55 : 80);
     freeRtt(false);
   });
-  map.on('zoomend', () => { const z = map.getZoom(); syncStars(z); if (inFadeBand(z) || inFadeBand(lastRttZ)) freeRtt(true); });
+  map.on('zoomend', () => { const z = map.getZoom(); syncStars(z); if (z < 6.5) ensureDayNight(); if (inFadeBand(z) || inFadeBand(lastRttZ)) freeRtt(true); });
 
   // Mobilus pinch release: vienas pirštas pakyla ~30-80 ms anksčiau → MapLibre perduoda 1-piršto pan/inertia kick.
   // 2→1 perėjimo metu trumpam išjungiam dragPan, kad atleidimas sustotų lygiai be trūktelėjimo.

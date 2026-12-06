@@ -20,11 +20,22 @@ async function pickCloudDate(): Promise<string> {
 async function mosaic(fn: UrlFn): Promise<HTMLCanvasElement> {
   const c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d')!;
-  const jobs: Promise<void>[] = [];
-  for (let x = 0; x < N; x++) for (let y = 0; y < N; y++)
-    jobs.push(fetch(fn(Z, x, y)).then(r => (r.ok ? r.blob() : null)).then(b => (b ? createImageBitmap(b) : null))
-      .then(img => { if (img) { g.drawImage(img, x * T, y * T); img.close(); } }).catch(() => {}));
-  await Promise.all(jobs);
+  const queue: [number, number][] = [];
+  for (let x = 0; x < N; x++) for (let y = 0; y < N; y++) queue.push([x, y]);
+  // Ribojam lygiagrečius NASA GIBS užklausų srautus (6/mozaikai), kad neužkimštų Esri/vektoriaus tinklo ir Android RAM
+  const worker = async () => {
+    for (let item = queue.pop(); item; item = queue.pop()) {
+      const [x, y] = item;
+      try {
+        const r = await fetch(fn(Z, x, y));
+        if (!r.ok) continue;
+        const img = await createImageBitmap(await r.blob());
+        g.drawImage(img, x * T, y * T);
+        img.close();
+      } catch {}
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
   return c;
 }
 

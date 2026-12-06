@@ -159,6 +159,7 @@ class OfflineStore implements Store {
 }
 
 export async function connectStore(): Promise<Store> {
+  if (location.hostname.endsWith('.github.io')) return new OfflineStore();
   try {
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 2500);
     const r = await fetch('./api/health', { signal: ctl.signal }); clearTimeout(t);

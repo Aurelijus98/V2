@@ -38,30 +38,57 @@ function program(gl: WebGL2RenderingContext, vs: string, fs: string) {
 
 export function createShadows(map: MLMap) {
   let sun = { az: 180, alt: 45 }, lastKey = '', timer: number | undefined;
-  let bldgSource = '';
+  let bldgSource = '', srcDirty = true;
   let gl: WebGL2RenderingContext | null = null;
   let maskProg: WebGLProgram | null = null, quadProg: WebGLProgram | null = null;
   let uMatrix: WebGLUniformLocation | null = null, uColor: WebGLUniformLocation | null = null;
-  let vbo: WebGLBuffer | null = null, quadVbo: WebGLBuffer | null = null;
-  let pending: Float32Array | null = null, vertCount = 0;
+  let vbo: WebGLBuffer | null = null, ibo: WebGLBuffer | null = null, quadVbo: WebGLBuffer | null = null;
+  // Pakartotinai naudojami typed buferiai (jokio GC per rebuild) ir indeksuotas piešimas (3.75× mažiau viršūnių)
+  let vBuf = new Float32Array(24576), iBuf = new Uint32Array(32768);
+  let pendingV: Float32Array | null = null, pendingI: Uint32Array | null = null, idxCount = 0;
+  let builtBox: { w: number; e: number; s: number; n: number; sunKey: string; z: number } | null = null;
   // RTC: koordinatės reliatyvios centrui – fp32 pasaulinė matrica z17+ dreba judinant
   let originX = 0, originY = 0;
   const projMat = new Float32Array(16);
+  // Pakartotinai naudojami laikini masyvai (vietoj ~24k naujų JS masyvų alokacijų per rebuild)
+  const polyLon: number[] = [], polyLat: number[] = [], clippedG: number[] = [], gElev: number[] = [], flat: number[] = [];
+
+  const ensureV = (need: number) => {
+    if (need <= vBuf.length) return;
+    let cap = vBuf.length; while (cap < need) cap <<= 1;
+    const next = new Float32Array(cap); next.set(vBuf); vBuf = next;
+  };
+  const ensureI = (need: number) => {
+    if (need <= iBuf.length) return;
+    let cap = iBuf.length; while (cap < need) cap <<= 1;
+    const next = new Uint32Array(cap); next.set(iBuf); iBuf = next;
+  };
 
   function rebuild() {
     if (map.isMoving() || map.isZooming()) { schedule(180); return; }
     const z = map.getZoom();
     if (z < MIN_ZOOM || sun.alt <= 0.3) {
-      if (map.getLayer('building-shadows')) { pending = new Float32Array(0); map.triggerRepaint(); }
+      builtBox = null;
+      if (map.getLayer('building-shadows') && idxCount > 0) {
+        pendingV = vBuf.subarray(0, 0); pendingI = iBuf.subarray(0, 0);
+        map.triggerRepaint();
+      }
       return;
     }
     if (!ensureLayer() || !gl) return;
     const ext = map.getStyle()?.layers.find(l => l.type === 'fill-extrusion') as any;
     if (!ext) return;
     bldgSource = ext.source;
-    const feats = map.querySourceFeatures(ext.source, { sourceLayer: ext['source-layer'], filter: ext.filter });
     const bnd = map.getBounds();
-    const padLon = (bnd.getEast() - bnd.getWest()) * 0.15, padLat = (bnd.getNorth() - bnd.getSouth()) * 0.15;
+    const sunKey = Math.round(sun.az) + ':' + Math.round(sun.alt * 2);
+    // Jei kamera sukiojosi/zoomino jau paruoštos zonos viduje ir nebuvo naujų plytelių – 0ms perskaičiavimas!
+    if (!srcDirty && builtBox && builtBox.sunKey === sunKey && Math.abs(z - builtBox.z) < 1.5 &&
+        bnd.getWest() >= builtBox.w && bnd.getEast() <= builtBox.e &&
+        bnd.getSouth() >= builtBox.s && bnd.getNorth() <= builtBox.n) return;
+
+    srcDirty = false;
+    const feats = map.querySourceFeatures(ext.source, { sourceLayer: ext['source-layer'], filter: ext.filter });
+    const padLon = (bnd.getEast() - bnd.getWest()) * 0.25, padLat = (bnd.getNorth() - bnd.getSouth()) * 0.25;
     const minLon = bnd.getWest() - padLon, maxLon = bnd.getEast() + padLon;
     const minLat = bnd.getSouth() - padLat, maxLat = bnd.getNorth() + padLat;
     const R = Math.PI / 180;
@@ -71,8 +98,8 @@ export function createShadows(map: MLMap) {
     originX = mercX(ctr.lng); originY = mercY(ctr.lat);
     const sZ = 1 / (40075016.686 * Math.cos(ctr.lat * R)); // tiksliai atitinka MapLibre mainMatrix Z skalę (pagal centro platumą)
     const hasTerrain = !!map.getTerrain();
-    const verts: number[] = [];
-    let n = 0;
+    let vLen = 0, iLen = 0, n = 0;
+
     for (const f of feats) {
       if (n >= MAX_FEATURES) break;
       const p = f.properties as any;
@@ -91,7 +118,7 @@ export function createShadows(map: MLMap) {
         const s = 1 / (40075016.686 * cosLat);
         const kLon = ux / (111320 * cosLat), kLat = uy / 110540;
         const kMx = ux * s, kMy = -uy * s;
-        // tas pats reach() ir h, ir h0 – gretimo aukšto apačia tiksliai sutampa su žemesnio viršūne (jokiu tarpų)
+        // tas pats reach() ir h, ir h0 – gretimo aukšto apačia tiksliai sutampa su žemesnio viršūne (jokių tarpų)
         const Lflat = Math.min(h / tanAlt, h * LEN_CAP, MAX_LEN), L0flat = Math.min(h0 / tanAlt, h0 * LEN_CAP, MAX_LEN);
 
         // MapLibre fill-extrusion stogo aukštį skaičiuoja nuo poligono centro (get_elevation(a_centroid) + height)
@@ -109,24 +136,13 @@ export function createShadows(map: MLMap) {
           if (Math.abs(e0 - bldgElev) < 1.2 && Math.abs(eB - bldgElev) < 1.2 && Math.abs(eTip - bldgElev) < 1.2) isFlat = true;
         }
 
-        let poly: [number, number][] = [];
-        const x0: number[] = [], y0: number[] = [], z0: number[] = [];
-        const x1: number[] = [], y1: number[] = [], z1: number[] = [];
-
+        polyLon.length = 0; polyLat.length = 0; clippedG.length = 0;
         if (isFlat) {
-          const flatZ = bldgElev * sZ;
-          const dx0 = L0flat * kMx, dy0 = L0flat * kMy, dx1 = Lflat * kMx, dy1 = Lflat * kMy;
-          for (let i = 0; i < m; i++) {
-            const [lon, lat] = ring[i];
-            poly.push([lon, lat]);
-            const bx = mercX(lon) - originX, by = mercY(lat) - originY;
-            x0.push(bx + dx0); y0.push(by + dy0); z0.push(flatZ);
-            x1.push(bx + dx1); y1.push(by + dy1); z1.push(flatZ);
-          }
+          for (let i = 0; i < m; i++) { polyLon.push(ring[i][0]); polyLat.push(ring[i][1]); }
         } else {
           // Kalnuotas šlaitas: nukerpam po šlaitu panirusią pastato dalį (roofAlt <= ground), kad šešėlis niekada nekiltų virš stogo
-          const roofAlt = bldgElev + h, baseAlt = bldgElev + h0;
-          const gElev: number[] = [];
+          const roofAlt = bldgElev + h;
+          gElev.length = 0;
           let anyAbove = false, allAbove = true;
           for (let i = 0; i < m; i++) {
             const ev = map.queryTerrainElevation([ring[i][0], ring[i][1]]) ?? bldgElev;
@@ -134,24 +150,42 @@ export function createShadows(map: MLMap) {
             if (roofAlt > ev + 0.1) anyAbove = true; else allAbove = false;
           }
           if (!anyAbove) continue;
-          const clippedG: number[] = [];
           if (allAbove) {
-            for (let i = 0; i < m; i++) { poly.push([ring[i][0], ring[i][1]]); clippedG.push(gElev[i]); }
+            for (let i = 0; i < m; i++) { polyLon.push(ring[i][0]); polyLat.push(ring[i][1]); clippedG.push(gElev[i]); }
           } else {
             // Sutherland–Hodgman kirpimas ties lygmeniu roofAlt - gElev == 0 (tik virš žemės išlindusi pastato dalis)
             for (let i = 0; i < m; i++) {
               const j = (i + 1) % m;
               const di = roofAlt - gElev[i], dj = roofAlt - gElev[j];
-              if (di > 0) { poly.push([ring[i][0], ring[i][1]]); clippedG.push(gElev[i]); }
+              if (di > 0) { polyLon.push(ring[i][0]); polyLat.push(ring[i][1]); clippedG.push(gElev[i]); }
               if ((di > 0) !== (dj > 0)) {
                 const u = di / (di - dj);
-                poly.push([ring[i][0] + (ring[j][0] - ring[i][0]) * u, ring[i][1] + (ring[j][1] - ring[i][1]) * u]);
+                polyLon.push(ring[i][0] + (ring[j][0] - ring[i][0]) * u);
+                polyLat.push(ring[i][1] + (ring[j][1] - ring[i][1]) * u);
                 clippedG.push(roofAlt);
               }
             }
           }
-          if (poly.length < 3) continue;
+        }
 
+        const pm = polyLon.length;
+        if (pm < 3) continue;
+
+        // Įrašom tik 2·pm viršūnių (pado žiedas + stogo projekcijos žiedas), o trikampius aprašom indeksais
+        const baseV = vLen / 3, roofV = baseV + pm;
+        ensureV(vLen + pm * 6);
+        if (isFlat) {
+          const flatZ = bldgElev * sZ;
+          const dx0 = L0flat * kMx, dy0 = L0flat * kMy, dx1 = Lflat * kMx, dy1 = Lflat * kMy;
+          let vb = vLen, vr = vLen + pm * 3;
+          for (let i = 0; i < pm; i++) {
+            const bx = mercX(polyLon[i]) - originX, by = mercY(polyLat[i]) - originY;
+            vBuf[vb++] = bx + dx0; vBuf[vb++] = by + dy0; vBuf[vb++] = flatZ;
+            vBuf[vr++] = bx + dx1; vBuf[vr++] = by + dy1; vBuf[vr++] = flatZ;
+          }
+        } else {
+          const roofAlt = bldgElev + h, baseAlt = bldgElev + h0;
+          const cap1 = Math.min(h * LEN_CAP * 1.4, MAX_LEN), cap0 = Math.min(h0 * LEN_CAP * 1.4, MAX_LEN);
           const projectAlt = (lon: number, lat: number, topAlt: number, gStart: number, cap: number): [number, number] => {
             const dh = topAlt - gStart;
             if (dh <= 0.05) return [0, gStart];
@@ -165,37 +199,38 @@ export function createShadows(map: MLMap) {
             gv = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? gv;
             return [t, gv];
           };
-          const cap1 = Math.min(h * LEN_CAP * 1.4, MAX_LEN), cap0 = Math.min(h0 * LEN_CAP * 1.4, MAX_LEN);
-          for (let i = 0; i < poly.length; i++) {
-            const [lon, lat] = poly[i], g0 = clippedG[i];
+          let vb = vLen, vr = vLen + pm * 3;
+          for (let i = 0; i < pm; i++) {
+            const lon = polyLon[i], lat = polyLat[i], g0 = clippedG[i];
             const bx = mercX(lon) - originX, by = mercY(lat) - originY;
             const [t0, e0] = h0 > 0 ? projectAlt(lon, lat, baseAlt, g0, cap0) : [0, g0];
             const [t1, e1] = projectAlt(lon, lat, roofAlt, g0, cap1);
-            x0.push(bx + t0 * kMx); y0.push(by + t0 * kMy); z0.push(e0 * sZ);
-            x1.push(bx + t1 * kMx); y1.push(by + t1 * kMy); z1.push(e1 * sZ);
+            vBuf[vb++] = bx + t0 * kMx; vBuf[vb++] = by + t0 * kMy; vBuf[vb++] = e0 * sZ;
+            vBuf[vr++] = bx + t1 * kMx; vBuf[vr++] = by + t1 * kMy; vBuf[vr++] = e1 * sZ;
           }
         }
+        vLen += pm * 6;
 
-        const pm = poly.length;
-        const flat: number[] = [];
-        for (let i = 0; i < pm; i++) flat.push(poly[i][0], poly[i][1]);
+        flat.length = 0;
+        for (let i = 0; i < pm; i++) flat.push(polyLon[i], polyLat[i]);
         const idx = earcut(flat);
+        ensureI(iLen + idx.length * (h0 > 0 ? 2 : 1) + pm * 6);
         for (let i = 0; i < idx.length; i += 3) {
           const a = idx[i], b = idx[i + 1], c = idx[i + 2];
           // stogo šešėlis (ir apatinio pado projekcija tik pakeltoms building:part dalims – ant žemės stovintis padas slepiasi po pačiu pastatu)
-          if (h0 > 0) verts.push(x0[a], y0[a], z0[a], x0[b], y0[b], z0[b], x0[c], y0[c], z0[c]);
-          verts.push(x1[a], y1[a], z1[a], x1[b], y1[b], z1[b], x1[c], y1[c], z1[c]);
+          if (h0 > 0) { iBuf[iLen++] = baseV + a; iBuf[iLen++] = baseV + b; iBuf[iLen++] = baseV + c; }
+          iBuf[iLen++] = roofV + a; iBuf[iLen++] = roofV + b; iBuf[iLen++] = roofV + c;
         }
         for (let i = 0; i < pm; i++) {
           const j = (i + 1) % pm;
-          verts.push(
-            x0[i], y0[i], z0[i], x0[j], y0[j], z0[j], x1[j], y1[j], z1[j],
-            x0[i], y0[i], z0[i], x1[j], y1[j], z1[j], x1[i], y1[i], z1[i],
-          );
+          iBuf[iLen++] = baseV + i; iBuf[iLen++] = baseV + j; iBuf[iLen++] = roofV + j;
+          iBuf[iLen++] = baseV + i; iBuf[iLen++] = roofV + j; iBuf[iLen++] = roofV + i;
         }
       }
     }
-    pending = new Float32Array(verts);
+    builtBox = { w: minLon, e: maxLon, s: minLat, n: maxLat, sunKey, z };
+    pendingV = vBuf.subarray(0, vLen);
+    pendingI = iBuf.subarray(0, iLen);
     map.triggerRepaint();
   }
 
@@ -215,6 +250,7 @@ export function createShadows(map: MLMap) {
       uMatrix = gl.getUniformLocation(maskProg, 'u_matrix');
       uColor = gl.getUniformLocation(quadProg, 'u_color');
       vbo = gl.createBuffer();
+      ibo = gl.createBuffer();
       quadVbo = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -223,14 +259,18 @@ export function createShadows(map: MLMap) {
     render(_ctx, args: CustomRenderMethodInput) {
       const g = gl;
       if (!g || !maskProg || !quadProg) return;
-      if (pending) {
+      if (pendingV && pendingI) {
+        g.bindVertexArray?.(null);
         g.bindBuffer(g.ARRAY_BUFFER, vbo);
-        g.bufferData(g.ARRAY_BUFFER, pending, g.DYNAMIC_DRAW);
-        vertCount = pending.length / 3;
-        pending = null;
+        g.bufferData(g.ARRAY_BUFFER, pendingV, g.DYNAMIC_DRAW);
+        g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, ibo);
+        g.bufferData(g.ELEMENT_ARRAY_BUFFER, pendingI, g.DYNAMIC_DRAW);
+        g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, null);
+        idxCount = pendingI.length;
+        pendingV = pendingI = null;
       }
       const op = opacity(map.getZoom());
-      if (!vertCount || op < 0.004) return;
+      if (!idxCount || op < 0.004) return;
       // Nenaudojam jokių sinchroninių gl.getParameter() / gl.isEnabled() (PC Chrome GPU proceso IPC stabdis) –
       // MapLibre drawCustom pats iškart po render() iškviečia context.setDirty() + painter.setBaseState().
       // 1 žingsnis: rašom šešėlių siluetą į stencil buferį su 3D reljefo DEPTH_TEST (kalnai užstoja už jų esančius šešėlius)
@@ -261,9 +301,11 @@ export function createShadows(map: MLMap) {
       projMat[15] = m[15] + m[3] * originX + m[7] * originY;
       g.uniformMatrix4fv(uMatrix, false, projMat);
       g.bindBuffer(g.ARRAY_BUFFER, vbo);
+      g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, ibo);
       g.enableVertexAttribArray(0);
       g.vertexAttribPointer(0, 3, g.FLOAT, false, 0, 0);
-      g.drawArrays(g.TRIANGLES, 0, vertCount);
+      g.drawElements(g.TRIANGLES, idxCount, g.UNSIGNED_INT, 0);
+      g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, null);
 
       // 2 žingsnis: uždažom šešėlio spalvą tik kur stencil == 1 ir iškart išvalom stencil atgal į 0
       g.disable(g.DEPTH_TEST);
@@ -299,16 +341,18 @@ export function createShadows(map: MLMap) {
   map.on('zoomend', () => schedule(120));
   map.on('sourcedata', e => {
     const ev = e as any;
-    if (ev.isSourceLoaded && ev.sourceDataType !== 'metadata' && map.getZoom() >= MIN_ZOOM && (ev.sourceId === 'dem' || !bldgSource || ev.sourceId === bldgSource))
+    if (ev.isSourceLoaded && ev.sourceDataType !== 'metadata' && map.getZoom() >= MIN_ZOOM && (ev.sourceId === 'dem' || !bldgSource || ev.sourceId === bldgSource)) {
+      srcDirty = true;
       schedule(450);
+    }
   });
-  map.on('style.load', () => { lastKey = ''; bldgSource = ''; schedule(500); });
+  map.on('style.load', () => { lastKey = ''; bldgSource = ''; builtBox = null; srcDirty = true; schedule(500); });
 
   return {
     setSun(l: LightState) {
       sun = { az: l.sunAz, alt: l.sunAlt };
       const key = Math.round(l.sunAz) + ':' + Math.round(l.sunAlt * 2);
-      if (key !== lastKey) { lastKey = key; map.triggerRepaint(); schedule(120); }
+      if (key !== lastKey) { lastKey = key; srcDirty = true; map.triggerRepaint(); schedule(120); }
     },
   };
 }

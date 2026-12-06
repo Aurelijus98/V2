@@ -1,11 +1,11 @@
 // Terra service worker: app shell + žemėlapio plytelių kešas (offline / greitesnis pakartotinis atidarymas)
-const V = 'terra-v3', TILES = 'terra-tiles-v1', MAX_TILES = 1500;
+const V = 'terra-v4', TILES = 'terra-tiles-v1', MAX_TILES = 2000;
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html']))); });
 self.addEventListener('activate', e => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (![V, TILES].includes(k)) await caches.delete(k);
   await self.clients.claim();
 })()));
-const isTile = u => /tiles\.openfreemap\.org|arcgisonline\.com|gibs\.earthdata|elevation-tiles|upload\.wikimedia\.org/.test(u);
+const isTile = u => /api\.protomaps\.com\/tiles\/v4\/|protomaps\.github\.io\/basemaps-assets\/|tiles\.openfreemap\.org|arcgisonline\.com|gibs\.earthdata|elevation-tiles|upload\.wikimedia\.org/.test(u);
 let trimTimer;
 self.addEventListener('fetch', e => {
   const req = e.request; if (req.method !== 'GET') return;

@@ -16,10 +16,9 @@ import { mountWelcome, welcomeSeen } from './pages/welcome';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const Q = new URLSearchParams(location.search);
-initStars($('stars') as HTMLCanvasElement);
-
 const globe = createGlobe('map');
 const { map } = globe;
+initStars($('stars') as HTMLCanvasElement);
 const markers = createMarkers(map);
 const landmarks = createLandmarks(map);
 const shadows = createShadows(map);
