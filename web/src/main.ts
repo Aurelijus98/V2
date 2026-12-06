@@ -235,6 +235,8 @@ document.querySelectorAll<HTMLButtonElement>('#tabs [data-tab]').forEach(b => b.
 // ---------------- Laikas: visada tikras (pasaulinis laikas + reali Saulės padėtis) ----------------
 // Etiketė – vietinis laikas žemėlapio centre (tz-lookup kraunamas tingiai); kol neįkelta – Saulės laikas
 let tzLookup: ((lat: number, lon: number) => string) | null = null, tzKey = '', tzName = '';
+const tzFmt = new Map<string, Intl.DateTimeFormat>();
+let offCacheKey = '', offCacheVal = 0, lastLabel = '', lastTitle = '';
 import('tz-lookup').then(mod => { tzLookup = (mod as any).default ?? mod; globe.setTime(globe.getTime()); }).catch(() => {});
 function offMin(d: Date = globe.getTime()) {
   const c = map.getCenter();
@@ -243,17 +245,26 @@ function offMin(d: Date = globe.getTime()) {
   // žemiau z5 (gaublys) užšaldom laiko juostą – kitaip zoom-out metu centras kerta juostas ir laikrodis šoka
   if (k !== tzKey && map.getZoom() >= 5) { tzKey = k; try { tzName = tzLookup(c.lat, c.lng); } catch { tzName = ''; } }
   if (!tzName) return Math.round(c.lng * 4);
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tzName, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-    .formatToParts(d).map(x => [x.type, x.value]));
-  return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - (d.getTime() - d.getUTCSeconds() * 1000 - d.getUTCMilliseconds())) / 60000);
+  const minKey = tzName + '|' + Math.floor(d.getTime() / 60000);
+  if (minKey === offCacheKey) return offCacheVal;
+  let fmt = tzFmt.get(tzName);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', { timeZone: tzName, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    tzFmt.set(tzName, fmt);
+  }
+  const p = Object.fromEntries(fmt.formatToParts(d).map(x => [x.type, x.value]));
+  offCacheKey = minKey;
+  return (offCacheVal = Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - (d.getTime() - d.getUTCSeconds() * 1000 - d.getUTCMilliseconds())) / 60000));
 }
 const localMin = (d: Date) => (((d.getUTCHours() * 60 + d.getUTCMinutes() + offMin(d)) % 1440) + 1440) % 1440;
 globe.onTime((d, alt, light) => {
   landmarks.setLight(light);
   shadows.setSun(light);
   const m = localMin(d);
-  $('t-label').textContent = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') + (alt > 0 ? ' ☀' : ' ☾');
-  $('t-label').title = tzName ? 'Local time · ' + tzName : 'Local solar time';
+  const txt = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') + (alt > 0 ? ' ☀' : ' ☾');
+  const title = tzName ? 'Local time · ' + tzName : 'Local solar time';
+  if (txt !== lastLabel) { lastLabel = txt; $('t-label').textContent = txt; }
+  if (title !== lastTitle) { lastTitle = title; $('t-label').title = title; }
 });
 setInterval(() => globe.setTime(new Date()), 60000);
 

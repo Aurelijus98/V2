@@ -1,5 +1,5 @@
 // Terra service worker: app shell + žemėlapio plytelių kešas (offline / greitesnis pakartotinis atidarymas)
-const V = 'terra-v2', TILES = 'terra-tiles-v1', MAX_TILES = 1500;
+const V = 'terra-v3', TILES = 'terra-tiles-v1', MAX_TILES = 1500;
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html']))); });
 self.addEventListener('activate', e => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (![V, TILES].includes(k)) await caches.delete(k);

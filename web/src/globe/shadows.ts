@@ -49,6 +49,7 @@ export function createShadows(map: MLMap) {
   const projMat = new Float32Array(16);
 
   function rebuild() {
+    if (map.isMoving() || map.isZooming()) { schedule(180); return; }
     const z = map.getZoom();
     if (z < MIN_ZOOM || sun.alt <= 0.3) {
       if (map.getLayer('building-shadows')) { pending = new Float32Array(0); map.triggerRepaint(); }
@@ -59,6 +60,10 @@ export function createShadows(map: MLMap) {
     if (!ext) return;
     bldgSource = ext.source;
     const feats = map.querySourceFeatures(ext.source, { sourceLayer: ext['source-layer'], filter: ext.filter });
+    const bnd = map.getBounds();
+    const padLon = (bnd.getEast() - bnd.getWest()) * 0.15, padLat = (bnd.getNorth() - bnd.getSouth()) * 0.15;
+    const minLon = bnd.getWest() - padLon, maxLon = bnd.getEast() + padLon;
+    const minLat = bnd.getSouth() - padLat, maxLat = bnd.getNorth() + padLat;
     const R = Math.PI / 180;
     const tanAlt = Math.tan(Math.max(sun.alt, 0.5) * R);
     const ux = -Math.sin(sun.az * R), uy = -Math.cos(sun.az * R);
@@ -69,7 +74,7 @@ export function createShadows(map: MLMap) {
     const verts: number[] = [];
     let n = 0;
     for (const f of feats) {
-      if (n++ >= MAX_FEATURES) break;
+      if (n >= MAX_FEATURES) break;
       const p = f.properties as any;
       // ~0.15 m persidengimas su žemesniu aukštu – jokių subpikselinių plyšių tarp building:part jungčių
       const h = +(p.height ?? p.render_height ?? 8), h0 = Math.max(0, +(p.min_height ?? p.render_min_height ?? 0) - 0.15);
@@ -78,6 +83,9 @@ export function createShadows(map: MLMap) {
       const rings: number[][][] = g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((c: any) => c[0]) : [];
       for (const ring of rings) {
         if (ring.length < 4) continue;
+        const p0 = ring[0];
+        if (p0[0] < minLon || p0[0] > maxLon || p0[1] < minLat || p0[1] > maxLat) continue;
+        n++;
         const m = ring.length - 1;
         const cosLat = Math.cos(ring[0][1] * R);
         const s = 1 / (40075016.686 * cosLat);

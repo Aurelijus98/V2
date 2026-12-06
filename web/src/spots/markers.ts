@@ -147,15 +147,21 @@ export function createMarkers(map: MLMap): MarkerLayer {
     };
     map.on('click', 'spot-clusters', expand);
     map.on('click', 'spot-cluster-badge', expand);
-    for (const id of ['spot-points', 'spot-clusters', 'spot-cluster-badge', 'spot-selected']) {
-      map.on('mouseenter', id, () => (map.getCanvas().style.cursor = 'pointer'));
-      map.on('mouseleave', id, () => (map.getCanvas().style.cursor = ''));
-    }
+    const hitLayers = ['spot-points', 'spot-clusters', 'spot-cluster-badge', 'spot-selected'];
+    let hoverT = 0, hovered = false;
+    map.on('mousemove', e => {
+      if (map.isMoving() || map.isZooming() || e.originalEvent.buttons) return;
+      const now = performance.now();
+      if (now - hoverT < 80) return;
+      hoverT = now;
+      const hit = map.queryRenderedFeatures(e.point, { layers: hitLayers }).length > 0;
+      if (hit !== hovered) { hovered = hit; map.getCanvas().style.cursor = hit ? 'pointer' : ''; }
+    });
     recluster(true);
   };
   if (map.isStyleLoaded()) addLayers(); else map.once('style.load', addLayers);
   map.on('style.load', addLayers);
-  map.on('zoom', () => recluster());
+  map.on('zoomend', () => recluster());
 
   return {
     setData(fc) { data = fc; for (const f of fc.features) registry.set(f.properties.n, f.properties); recluster(true); },
