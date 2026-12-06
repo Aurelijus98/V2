@@ -34,11 +34,11 @@ function basemapStyle(): StyleSpecification | string {
     sprite: 'https://protomaps.github.io/basemaps-assets/sprites/v4/light',
     sources: { protomaps: { type: 'vector', url, attribution: '<a href="https://protomaps.com">Protomaps</a> © <a href="https://openstreetmap.org">OpenStreetMap</a>' } },
     layers: [
-      { id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 14,
+      { id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 13.5,
         // be „building:part=no“ kontūrų (pvz. Eifelio bokšto 330 m dėžė virš tikrų dalių) ir adresų taškų
         filter: ['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get', 'kind'], 'address'], ['!=', ['coalesce', ['get', 'kind_detail'], ''], 'no']],
-        paint: { 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, ['coalesce', ['get', 'height'], 8]],
-          'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-color': '#e6e3dc' } },
+        paint: { 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.5, ['coalesce', ['get', 'height'], 8]],
+          'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.5, ['coalesce', ['get', 'min_height'], 0]], 'fill-extrusion-color': '#e6e3dc' } },
       ...keep,
     ],
   };
@@ -139,9 +139,9 @@ export function createGlobe(container: string): Globe {
     map.addSource('sat', { type: 'raster', tileSize: 256, maxzoom: 19,
       tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'] });
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat',
-      maxzoom: 14.5, // arti palydovo nebereikia – netinka prie pastatų
+      maxzoom: 15, // palydovas išlieka kol 3D pastatai išauga – tolygus perėjimas
       paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.06, 'raster-fade-duration': 200,
-        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 12, 1, 14, 0] } }, firstSymbol);
+        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 12, 1, 13.6, 0.9, 14.6, 0] } }, firstSymbol);
 
     // 3D reljefas (AWS Terrarium, nemokamas) + subtilus šešėliavimas vektoriniam žemėlapiui
     const demTiles = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
@@ -163,7 +163,7 @@ export function createGlobe(container: string): Globe {
     // Pastatai VIRŠ gatvių pavadinimų / POI (kitaip tekstai matosi kiaurai pastatus),
     // virš pastatų lieka tik miestų/šalių pavadinimai ir mūsų nuotraukų markeriai.
     for (const l of layers) if (l.type === 'fill-extrusion') {
-      map.setPaintProperty(l.id, 'fill-extrusion-opacity', 1);
+      map.setPaintProperty(l.id, 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.3, 1]);
       map.setPaintProperty(l.id, 'fill-extrusion-vertical-gradient', true);
       map.moveLayer(l.id); // į viršų
     }
@@ -172,7 +172,7 @@ export function createGlobe(container: string): Globe {
     try {
       renderDN = await createDayNight(dnCanvas);
       map.setLayoutProperty('daynight', 'visibility', 'visible');
-      map.setLayerZoomRange('sat', 3, 14.5); // žemiau – kompozitas; arti – vektorinis žemėlapis
+      map.setLayerZoomRange('sat', 3, 15); // žemiau – kompozitas; arti – vektorinis žemėlapis
     } catch (e) { console.warn('day/night disabled', e); }
     update(true);
     resolveReady();
