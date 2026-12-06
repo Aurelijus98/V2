@@ -223,20 +223,22 @@ export function createGlobe(container: string): Globe {
         'raster-brightness-max': ['interpolate', ['linear'], ['zoom'], 0, 0.92, 6, 1],
         'raster-opacity': ['interpolate', ['linear'], ['zoom'], 13, 1, 14.3, 0] } }, firstSymbol);
 
-    // 3D reljefas (AWS Terrarium, nemokamas) + subtilus šešėliavimas vektoriniam žemėlapiui
-    const demTiles = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
-    // abu šaltiniai maxzoom=12 → tie patys URL dalinasi naršyklės/SW kešu (16× mažiau prepareHillshade FBO ir freeRtt)
-    map.addSource('dem', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 256, maxzoom: 12 });
-    map.addSource('dem-hs', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 256, maxzoom: 12 });
+    // 3D reljefas (Mapterhorn: Copernicus GLO-30 + nacionaliniai LiDAR DTM, 512px WebP) + subtilus šešėliavimas vektoriniam žemėlapiui
+    const demTiles = ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'];
+    const demAttr = '<a href="https://mapterhorn.com/attribution">© Mapterhorn</a>';
+    // abu šaltiniai maxzoom=12, tileSize=512 → tie patys URL dalinasi naršyklės/SW kešu (4× mažiau užklausų nei 256px PNG, 2× ryškiau ir be dirbtinių SRTM „kalvų“ ant pastatų)
+    map.addSource('dem', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 512, maxzoom: 12, attribution: demAttr });
+    map.addSource('dem-hs', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 512, maxzoom: 12, attribution: demAttr });
     map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'dem-hs', minzoom: 11,
       paint: { 'hillshade-exaggeration': ['interpolate', ['linear'], ['zoom'], 11, 0, 12.5, 0.35],
         'hillshade-shadow-color': '#4a4a5a', 'hillshade-highlight-color': '#ffffff' } }, firstSymbol);
     if (!new URLSearchParams(location.search).has('noterrain')) {
-      map.setTerrain({ source: 'dem', exaggeration: 1.15 });
+      // exaggeration=1 (realus 1:1 aukštis): kalnai išlieka tikroviški, o lygumose/miestuose nebeišpučiami maži šlaitai ar krantai
+      map.setTerrain({ source: 'dem', exaggeration: 1 });
       const terrain = (map as any).terrain;
       if (terrain) {
-        // dem maxzoom=12 → meshSize=32 duoda 2.3× mažiau trikampių (drawTerrain + drawDepth) be jokio kalnų detalumo praradimo
-        terrain.meshSize = 32;
+        // 512px DEM (maxzoom=12): PC 64 (4× mažiau trikampių nei 128, aštrios kalnų briaunos), mobilus 32
+        terrain.meshSize = isDesktop ? 64 : 32;
         // Protomaps maxzoom=15, DEM maxzoom=12 → virš z17 nebėra naujų duomenų, o RTT kitu atveju perpiešia 20 FBO ties z18/z19/z20
         if (terrain.tileManager) terrain.tileManager.maxzoom = 17;
         // PC pelės judėjimas/drag/wheel: nenaudojam GPU drawCoords + gl.readPixels() (stabdo GPU konvejerį 20–80ms);
