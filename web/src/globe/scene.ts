@@ -5,6 +5,7 @@ import * as SunCalc from 'suncalc';
 import type { LightState } from '../three/landmarks';
 import { subsolarPoint, sunAltAz } from './sun';
 import { createDayNight } from './daynight';
+import { createNightStyle, type NightStyle } from './nightstyle';
 
 const WORLD: [[number, number], [number, number], [number, number], [number, number]] =
   [[-180, 85.0511], [180, 85.0511], [180, -85.0511], [-180, -85.0511]];
@@ -44,6 +45,8 @@ function basemapStyle(): StyleSpecification | string {
     ],
   };
 }
+
+const nightBandsOpacity = (k: number): any => ['interpolate', ['linear'], ['zoom'], 3.5, 0, 5.5, ['*', k, ['get', 'o']], 13, ['*', k, ['get', 'o']], 14.3, 0];
 
 // Naktinės juostos: geografiškai fiksuotas terminatorius (kelios minkštos juostos pagal saulės aukštį)
 const BANDS = Array.from({ length: 16 }, (_, i) => 6 - i * 1.5); // +6° … -16.5° (žemė ima vėsti jau prieš saulėlydį)
@@ -133,10 +136,10 @@ export function createGlobe(container: string): Globe {
   let renderDN: ((sp: { lat: number; lon: number }) => void) | null = null;
   let dnStarted = false;
   let lastKey = '', lastLook = '', lastBandKey = '', lastBandT = 0;
-  let lastBg = '', lastDusk = -1, lastNR = -1, lastRoadNk = -1, lastNightVis = true;
+  let lastBg = '', lastDusk = -1, lastNR = -1, lastNightVis = true;
   let rttStyleDirty = true, spriteDone = false;
   const rttSources = new Set<string>();
-  let roadLabels: { id: string; color: string }[] = [];
+  let nightStyle: NightStyle | null = null;
   let bgId = '';
   let resolveReady!: () => void;
   const ready = new Promise<void>(r => (resolveReady = r));
@@ -226,6 +229,15 @@ export function createGlobe(container: string): Globe {
           map.setFilter(l.id, ['step', ['zoom'],
             ['all', ...(l.filter ? [l.filter] : []), ['!', ['match', ['get', 'kind'], MINOR_POI, true, false]]],
             18.5, l.filter ?? true] as any);
+        }
+        const lay = (l.layout ?? {}) as any;
+        if (lay['symbol-placement'] === 'line' || lay['symbol-placement'] === 'line-center') {
+          // pakreiptame 3D vaizde gatvių pavadinimai seka gatvę, bet lieka stati ir neišsikraipę (nebeguli plokščiai ant žemės)
+          map.setLayoutProperty(l.id, 'text-pitch-alignment', 'viewport');
+          map.setLayoutProperty(l.id, 'text-max-angle', 30);
+          map.setLayoutProperty(l.id, 'symbol-spacing', 420); // pakreipus tas pats pavadinimas nesikartoja kas kelis pastatus
+        } else if (lay['text-field'] !== undefined && !/poi/.test(l.id)) {
+          map.setLayoutProperty(l.id, 'text-padding', 4); // rajonų/vietovių užrašai nesigrūda vienas ant kito pakreipus
         }
         // toli (ant palydovo) – šviesus tekstas, arti (ant vektorinio žemėlapio) – originalios stiliaus spalvos
         if (!/road|street|poi|housenumber/.test(l.id)) {
@@ -534,7 +546,8 @@ export function createGlobe(container: string): Globe {
     const RTT_SRC_MINZ = 19 - 13;
     map.addSource('night', { type: 'geojson', data: nightBands(subsolarPoint(time)), tolerance: 1, maxzoom: RTT_SRC_MINZ });
     map.addLayer({ id: 'night-bands', type: 'fill', source: 'night', minzoom: 3,
-      paint: { 'fill-color': '#040a26', 'fill-antialias': false, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 0, 5.5, ['get', 'o']] } }, firstSymbol);
+      // virš z13 (palydovas išnyksta) tamsumą perima vektorinio žemėlapio naktinė paletė – be uždangos keliai ir užrašai išlieka kontrastingi
+      paint: { 'fill-color': '#040a26', 'fill-antialias': false, 'fill-opacity': nightBandsOpacity(1) } }, firstSymbol);
 
     // šiltas auksinės valandos atspalvis visam žemėlapiui (parkai/vanduo/keliai) ir naktinis kelių švytėjimas
     map.addSource('dusk', { type: 'geojson', maxzoom: RTT_SRC_MINZ, data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...WORLD, WORLD[0]]] } } as any });
@@ -552,21 +565,19 @@ export function createGlobe(container: string): Globe {
       if (RTT_TYPES.has(l.type) && 'source' in l && typeof l.source === 'string') rttSources.add(l.source);
     }
 
-    roadLabels = [];
-    for (const l of curLayers) if (l.type === 'symbol' && /roads_labels/.test(l.id)) {
-      const tc = (l.paint as any)?.['text-color'];
-      if (typeof tc === 'string' && tc.startsWith('#')) roadLabels.push({ id: l.id, color: tc });
-    }
-
-    // Pastatai VIRŠ gatvių pavadinimų / POI (kitaip tekstai matosi kiaurai pastatus),
-    // virš pastatų lieka tik miestų/šalių pavadinimai ir mūsų nuotraukų markeriai.
+    // Visi užrašai VIRŠ 3D pastatų (kaip Google/Apple 3D): po pastatais pakreiptame vaizde gatvių ir rajonų pavadinimus
+    // dalinai uždengdavo priekiniai pastatai („Gl…uss…aat“), o POI taškas guli pastato viduje ir būdavo visai nematomas.
     // Opacity=1 (vieno praėjimo piešimas vietoje dviejų per z13.5–14.5 – aukštis ir taip tolygiai išauga nuo 0)
     for (const l of curLayers) if (l.type === 'fill-extrusion') {
       map.setPaintProperty(l.id, 'fill-extrusion-opacity', 1);
       map.setPaintProperty(l.id, 'fill-extrusion-vertical-gradient', true);
       map.moveLayer(l.id); // į viršų
     }
-    for (const l of curLayers) if (l.type === 'symbol' && /country|continent|ocean|sea|state|region|place_city|capital|places_locality|places_country|places_region/.test(l.id)) map.moveLayer(l.id);
+    for (const l of curLayers) if (l.type === 'symbol') map.moveLayer(l.id);
+    for (const l of curLayers) if (l.type === 'symbol' && /country|continent|ocean|sea|state|region|place_city|capital|label_city|places_locality|places_country|places_region/.test(l.id)) map.moveLayer(l.id);
+
+    // Naktinė paletė: dienos spalvos užfiksuojamos dabar (po visų pakeitimų aukščiau), naktį maišomos su tamsia kontrastinga palete
+    nightStyle = createNightStyle(map, curLayers);
 
     // Neblokuojam paleidimo NASA mozaika – žemėlapis paruoštas akimirksniu, o daynight kraunasi fone tik kai z < 6.5
     update(true);
@@ -574,21 +585,20 @@ export function createGlobe(container: string): Globe {
     ensureDayNight();
   });
 
-  // Pastatų spalva tolygiai pagal Saulės aukštį – ta pati kreivė kaip žemėlapio naktinės juostos,
-  // su šilta/prislopinta prieblandos spalva ir šiltais „langais“ tik giliai sutemus.
+  // Pastatų spalva tolygiai pagal Saulės aukštį – ta pati kreivė kaip žemėlapio naktinės juostos, su šilta prieblandos spalva.
+  // Naktį – tamsus „slate“, aukštesni pastatai šiek tiek šviesesni (kvartalai nesilieja į vieną siluetą); stogus išryškina mėnulio šviesa.
+  // (Anksčiau ~10 % žemų pastatų atsitiktinai gaudavo rudą „langų“ spalvą – atrodė kaip klaida, pašalinta.)
   const darkness = (alt: number) => clamp01(Math.pow(clamp01(((3 - alt) / 1.5 + 1) / 14), 1.1)); // 0 diena … 1 naktis (kaip juostos)
   let lastPalette = '';
   function setBuildings(alt: number) {
     const d = darkness(alt), tw = Math.max(0, 1 - Math.abs(alt + 1) / 7) * (1 - d * 0.6); // prieblanda ~ +6…-8°
     const g0 = clamp01(1 - Math.abs(alt - 4.5) / 8);                                     // auksinė valanda – švelni smoothstep kreivė
     const gold = g0 * g0 * (3 - 2 * g0) * (1 - d);
-    const tint = (c: number[]) => hex(mix(mix(mix(c, [230, 176, 132], gold * 0.28), [222, 168, 128], tw * 0.4), [52, 56, 70], d * 0.8)); // diena → prislopinta terakota → prieblanda → šiferis
+    const tint = (c: number[], n: number[]) => hex(mix(mix(mix(c, [230, 176, 132], gold * 0.28), [222, 168, 128], tw * 0.4), n, d)); // diena → auksinė valanda → prieblanda → naktis
     const key = d.toFixed(2) + tw.toFixed(2) + gold.toFixed(2); if (key === lastPalette) return; lastPalette = key;
     const h: any = ['coalesce', ['get', 'height'], ['get', 'render_height'], 8];
-    const base: any = ['interpolate', ['linear'], h, 0, tint([236, 233, 226]), 30, tint([220, 220, 224]), 80, tint([196, 202, 214]), 200, tint([168, 178, 196])];
-    // naktį dalis žemų pastatų gauna prislopintą gintaro „langų“ atspalvį; pakeltos dalys (bokštai, landmarkai) – ne
-    const win = d > 0.55 ? hex(mix([128, 106, 78], [150, 124, 88], (d - 0.55) / 0.45)) : null;
-    const c = win ? ['case', ['all', ['<', ['%', ['*', h, 7.31], 9], 0.9], ['<', h, 100], ['==', ['coalesce', ['get', 'min_height'], 0], 0]], win, base] : base;
+    const c: any = ['interpolate', ['linear'], h, 0, tint([236, 233, 226], [36, 43, 60]), 30, tint([220, 220, 224], [43, 51, 71]),
+      80, tint([196, 202, 214], [53, 62, 85]), 200, tint([168, 178, 196], [66, 78, 104])];
     for (const l of map.getStyle().layers) if (l.type === 'fill-extrusion') map.setPaintProperty(l.id, 'fill-extrusion-color', c);
   }
 
@@ -638,17 +648,12 @@ export function createGlobe(container: string): Globe {
         map.setLayoutProperty('night-roads', 'visibility', nrV > 0 ? 'visible' : 'none');
         if (nrV > 0) map.setPaintProperty('night-roads', 'line-opacity', ['interpolate', ['linear'], ['zoom'], 5, 0, 7, 0.38 * nrV, 11, 0.5 * nrV, 13, 0]);
       }
-      if (nrV !== lastRoadNk && roadLabels.length) {
-        lastRoadNk = nrV;
-        const rgb = (s: string) => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
-        for (const rl of roadLabels) {
-          map.setPaintProperty(rl.id, 'text-color', hex(mix(rgb(rl.color), [159, 176, 199], nrV)));
-          map.setPaintProperty(rl.id, 'text-halo-color', hex(mix([255, 255, 255], [10, 14, 26], nrV)));
-        }
-      }
+      // vektorinio žemėlapio naktinė paletė (keliai su kraštais, vanduo, parkai, ryškūs užrašai su tamsiu kontūru)
+      if (nightStyle?.apply(clamp01((d - 0.2) / 0.6))) rttStyleDirty = true;
       // mažame mastelyje – tikra Saulės kryptis atmosferai; dideliame – vietinė (pastatų apšvietimui)
-      map.setLight({ anchor: 'map', position: lowZoom ? globeLightPosition(sp) : alt > 0 ? [1.5, az, Math.min(88, Math.max(20, 90 - alt))] : [1.5, (az + 180) % 360, 35], // naktį – „mėnulio“ šviesa iš viršaus
-        color: hex(mix(mix([176, 186, 214], [255, 255, 255], day), [255, 158, 96], golden)), intensity: 0.5 + 0.05 * day + 0.1 * golden });
+      map.setLight({ anchor: 'map', position: lowZoom ? globeLightPosition(sp) : alt > 0 ? [1.5, az, Math.min(88, Math.max(20, 90 - alt))] : [1.5, (az + 180) % 360, 28], // naktį – „mėnulio“ šviesa iš viršaus
+        // naktį šiek tiek stipresnė, labiau iš viršaus krentanti šviesa: stogai šviesesni už sienas → aiškios pastatų briaunos
+        color: hex(mix(mix([176, 190, 224], [255, 255, 255], day), [255, 158, 96], golden)), intensity: 0.5 + 0.05 * day + 0.1 * golden + 0.14 * (1 - day) });
       map.setSky({
         'sky-color': hex(mix(mix([5, 10, 30], [96, 160, 235], day), [70, 90, 170], golden * 0.4)),
         'horizon-color': hex(mix(mix([20, 30, 60], [220, 235, 255], day), [240, 140, 90], golden * 0.7)),
@@ -664,7 +669,7 @@ export function createGlobe(container: string): Globe {
     const moonAlt = mp.altitude * 180 / Math.PI, moonAz = (mp.azimuth * 180 / Math.PI + 180 + 360) % 360;
     const moonLight = moonAlt > 0 ? mi.fraction : 0;
     const k = Math.round((1 - 0.22 * moonLight) * 20) / 20;
-    if (k !== moonK && map.getLayer('night-bands')) { moonK = k; rttStyleDirty = true; map.setPaintProperty('night-bands', 'fill-opacity', ['interpolate', ['linear'], ['zoom'], 3.5, 0, 5.5, ['*', k, ['get', 'o']]]); }
+    if (k !== moonK && map.getLayer('night-bands')) { moonK = k; rttStyleDirty = true; map.setPaintProperty('night-bands', 'fill-opacity', nightBandsOpacity(k)); }
     const ls: LightState = { sunAz: az, sunAlt: alt, day: clamp01((alt + 6) / 14), moonAz, moonAlt, moonLight };
     listeners.forEach(l => l(time, alt, ls));
   }
