@@ -277,29 +277,32 @@ export function createGlobe(container: string): Globe {
     listeners.forEach(l => l(time, alt, ls));
   }
 
-  // --- Kamera niekada po žeme: jei kameros aukštis < reljefas + 35 m, mažinam pasvirimą (ir max pitch arti žemės) ---
+  // --- Kamera niekada po žeme: saugom tik nuo tikro kalno šlaito, bet leidžiam pilną 80° tilt arti žemės ---
   map.setCenterClampedToGround(true);
   let clampQueued = false;
   function clampCamera() {
     clampQueued = false;
-    if (!map.getTerrain()) return;
+    const p = map.getPitch();
+    if (!map.getTerrain() || p <= 0) return;
     // kameros padėtis apskaičiuojama patiems (globe transform getCameraAltitude grąžina NaN)
-    const tr: any = (map as any).transform, c = map.getCenter(), p = map.getPitch(), R = Math.PI / 180;
+    const tr: any = (map as any).transform, c = map.getCenter(), R = Math.PI / 180;
     const mPerPx = 40075016.686 * Math.cos(c.lat * R) / (512 * Math.pow(2, map.getZoom()));
     const dist = tr.cameraToCenterDistance * mPerPx;                       // metrai nuo kameros iki centro
+    if (!(dist > 0)) return;
     const centerElev = map.queryTerrainElevation(c) ?? 0;
     const horiz = dist * Math.sin(p * R), camAlt = centerElev + dist * Math.cos(p * R);
     const back = (map.getBearing() + 180) * R;                               // kamera už centro
     const camLL: [number, number] = [c.lng + (horiz * Math.sin(back)) / (111320 * Math.cos(c.lat * R)), c.lat + (horiz * Math.cos(back)) / 110540];
-    // tikrinam ir kelis taškus tarp kameros ir centro (kalno šlaitas regėjimo linijoje)
-    let ground = map.queryTerrainElevation(camLL) ?? 0;
-    for (const f of [0.25, 0.5, 0.75]) {
+    // atstumas nuo žemės skalėja su dist (≤ 0.06·dist < dist·cos(80°)), todėl lygioje vietoje net z20+ leidžia pilną 80° pasvirimą
+    const clearance = Math.min(12, Math.max(1, dist * 0.06));
+    let reqAlt = (map.queryTerrainElevation(camLL) ?? 0) + clearance;
+    for (const f of [0.3, 0.6]) {
       const q: [number, number] = [camLL[0] + (c.lng - camLL[0]) * f, camLL[1] + (c.lat - camLL[1]) * f];
-      const lineAlt = camAlt + (centerElev - camAlt) * f;                    // regėjimo linijos aukštis tame taške
-      ground = Math.max(ground, (map.queryTerrainElevation(q) ?? 0) - (lineAlt - camAlt));
+      const elevQ = map.queryTerrainElevation(q) ?? 0;
+      reqAlt = Math.max(reqAlt, centerElev + (elevQ - centerElev) / (1 - f) + clearance);
     }
-    const margin = 40;
-    if (camAlt < ground + margin && p > 0) map.setPitch(Math.max(0, p - Math.min(10, 2 + (ground + margin - camAlt) / 8)));
+    const need = reqAlt - camAlt;
+    if (need > 0) map.setPitch(Math.max(0, p - Math.min(8, 1.5 + need / 10)));
   }
   const queueClamp = () => { if (!clampQueued && map.getZoom() > 11) { clampQueued = true; requestAnimationFrame(clampCamera); } };
   map.on('move', queueClamp);
