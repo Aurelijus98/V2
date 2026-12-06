@@ -118,11 +118,11 @@ export function createGlobe(container: string): Globe {
     // Palydovinis režimas: vektoriniai plotai paslepiami, keliai subtilūs, žymės tik reikalingos
     for (const l of layers) {
       if (l.type === 'background' || (l.type === 'fill' && /building/.test(l.id))) map.setLayoutProperty(l.id, 'visibility', 'none');
-      else if (l.type === 'fill') map.setLayerZoomRange(l.id, Math.max(l.minzoom ?? 0, 11.5), l.maxzoom ?? 24); // vektorinė žemė tik arti
+      else if (l.type === 'fill') map.setLayerZoomRange(l.id, l.minzoom ?? 0, l.maxzoom ?? 24); // vektorinis pagrindas aktyvus nuo žemo zoom – tėvinės plytelės cached po palydovu, jokių skylių
       if (l.type === 'line') {
         if (/road|highway|street|bridge|tunnel|rail|path|transit/.test(l.id))
           map.setPaintProperty(l.id, 'line-opacity', ['interpolate', ['linear'], ['zoom'], 10, 0, 12, 0.5, 14, 1]);
-        else if (/water/.test(l.id)) map.setLayerZoomRange(l.id, 11.5, 24);
+        else if (/water/.test(l.id)) map.setLayerZoomRange(l.id, l.minzoom ?? 0, 24);
         else if (/boundary/.test(l.id)) map.setPaintProperty(l.id, 'line-opacity', 0.35);
       }
       if (l.type === 'symbol') {
@@ -149,8 +149,8 @@ export function createGlobe(container: string): Globe {
       tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'] });
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat',
       maxzoom: 15, // palydovas išlieka kol 3D pastatai išauga – tolygus perėjimas
-      paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.06, 'raster-fade-duration': 200,
-        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 12, 1, 13.5, 0.9, 14.3, 0] } }, firstSymbol);
+      paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.06, 'raster-fade-duration': 300,
+        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 12.5, 1, 14.2, 0] } }, firstSymbol);
 
     // 3D reljefas (AWS Terrarium, nemokamas) + subtilus šešėliavimas vektoriniam žemėlapiui
     const demTiles = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
@@ -234,11 +234,12 @@ export function createGlobe(container: string): Globe {
     }
     const c = map.getCenter();
     const { alt, az } = sunAltAz(c.lat, c.lng, sp);
-    const lowZ = map.getZoom() < 6; // gaublio vaizde dangus nepriklauso nuo centro – kitaip „šešėlis“ šokinėja
-    const g0 = lowZ ? 0 : clamp01(1 - Math.abs(alt - 5) / 9);
-    const day = lowZ ? 1 : clamp01((alt + 6) / 14), golden = g0 * g0 * (3 - 2 * g0);
-    const lowZoom = map.getZoom() < 8;
-    const look = (lowZoom ? 'g' + key : alt.toFixed(1) + '|' + Math.round(az / 2)) + '|' + Math.round(map.getZoom());
+    const zz = map.getZoom();
+    const gk = clamp01((8 - zz) / 2); // tolygus perėjimas į gaublį (z8→6), be spalvos šuolio
+    const g0 = clamp01(1 - Math.abs(alt - 5) / 9) * (1 - gk);
+    const day = clamp01((alt + 6) / 14) * (1 - gk) + gk, golden = g0 * g0 * (3 - 2 * g0);
+    const lowZoom = zz < 8;
+    const look = (lowZoom ? 'g' + key : alt.toFixed(1) + '|' + Math.round(az / 2)) + '|' + zz.toFixed(1);
     if (force || look !== lastLook) {
       lastLook = look;
       setBuildings(alt);
@@ -256,9 +257,11 @@ export function createGlobe(container: string): Globe {
       map.setSky({
         'sky-color': hex(mix(mix([5, 10, 30], [96, 160, 235], day), [70, 90, 170], golden * 0.4)),
         'horizon-color': hex(mix(mix([20, 30, 60], [220, 235, 255], day), [240, 140, 90], golden * 0.7)),
-        'fog-color': hex(mix([15, 20, 40], [235, 240, 250], day)),
-        'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.35,
-        'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 9, 0],
+        'fog-color': hex(mix([15, 20, 40], [190, 205, 228], day)),
+        'sky-horizon-blend': 0.6,
+        'horizon-fog-blend': ['interpolate', ['linear'], ['zoom'], 4, 0.2, 7, 0.45, 9, 0.7],
+        'fog-ground-blend': ['interpolate', ['linear'], ['zoom'], 4, 0.08, 7, 0.22, 9, 0.35],
+        'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 4, 0.7, 7, 0.12, 9, 0],
       });
     }
     // Mėnulis (SunCalc): kryptis + apšviesta dalis → naktinis apšvietimas ir šiek tiek šviesesnė naktis per pilnatį
@@ -299,7 +302,13 @@ export function createGlobe(container: string): Globe {
   map.on('move', queueClamp);
   map.on('idle', queueClamp); // ir kai reljefas baigia krautis (aukštis tampa žinomas)
   map.on('sourcedata', e => { if ((e as any).sourceId === 'dem' && (e as any).isSourceLoaded) queueClamp(); });
-  map.on('zoomend', () => map.setMaxPitch(map.getTerrain() && map.getZoom() > 15.5 ? 72 : 80));
+  map.on('zoom', () => {
+    const z = map.getZoom();
+    // žemiau z7 tolygiai atleidžiam pitch, kad kamera nežiūrėtų į tirštą horizonto rūką
+    const cap = z < 7 ? Math.max(0, (z - 4) / 3) * 55 : (map.getTerrain() && z > 15.5 ? 72 : 80);
+    map.setMaxPitch(cap);
+    if (map.getPitch() > cap) map.setPitch(cap);
+  });
 
   let queued = false;
   const schedule = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; update(); }); };

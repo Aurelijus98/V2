@@ -194,7 +194,8 @@ function offMin(d: Date = globe.getTime()) {
   const c = map.getCenter();
   if (!tzLookup) return Math.round(c.lng * 4);
   const k = c.lat.toFixed(1) + ',' + c.lng.toFixed(1);
-  if (k !== tzKey) { tzKey = k; try { tzName = tzLookup(c.lat, c.lng); } catch { tzName = ''; } }
+  // žemiau z5 (gaublys) užšaldom laiko juostą – kitaip zoom-out metu centras kerta juostas ir laikrodis šoka
+  if (k !== tzKey && map.getZoom() >= 5) { tzKey = k; try { tzName = tzLookup(c.lat, c.lng); } catch { tzName = ''; } }
   if (!tzName) return Math.round(c.lng * 4);
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tzName, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
     .formatToParts(d).map(x => [x.type, x.value]));
