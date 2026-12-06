@@ -51,7 +51,7 @@ map.on('zoomend', () => { if (map.getZoom() < 4) resetPadding(); });
 // ---------------- Nuotraukos peržiūra ----------------
 const fmtTaken = (s: Spot) => { const d = new Date(s.taken_at!); const solar = new Date(d.getTime() + (s.lon / 15) * 3600e3); return d.toISOString().slice(0, 10) + ' ' + solar.toISOString().slice(11, 16); };
 const fmtDate = (s: string) => { const d = new Date(s); return isNaN(+d) ? '' : d.toISOString().slice(0, 10); };
-let flyWatch: (() => void) | null = null;
+let flyWatch: (() => void) | null = null, flyingAway = false;
 function terrainRelief(lon: number, lat: number): number {
   if (!map.getTerrain()) return 0;
   const c = map.queryTerrainElevation([lon, lat]);
@@ -108,7 +108,7 @@ function flyToSpot(lon: number, lat: number, detail = true) {
 const I = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICO = {
   dir: I('<path d="M3.5 10.5 20 4l-6.5 16.5-2.2-7.3z"/>'),
-  map: I('<path d="M12 21s-7-6.1-7-11.2a7 7 0 0 1 14 0C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.8" r="2.6"/>'),
+  fly: I('<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>'),
   share: I('<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6.5"/>'),
   chat: I('<path d="M20.5 11.5a8.5 8.5 0 0 1-12.4 7.6L3.5 20.5l1.4-4.4A8.5 8.5 0 1 1 20.5 11.5z"/>'),
   pin: I('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3"/><circle cx="12" cy="12" r="1.6"/>'),
@@ -149,7 +149,7 @@ async function showSpot(id: string, fly = false, focusComments = false) {
       <p class="meta">${s.author ? `by <b>${esc(s.author)}</b> · ` : ''}${fmtWhen(s.created_at)}</p>
       <div class="acts">
         ${s.approx ? '' : `<a class="act primary" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}">${ICO.dir}<span>Directions</span></a>`}
-        <button class="act${s.approx ? ' primary' : ''}" data-a="fly">${ICO.map}<span>On map</span></button>
+        <button class="act${s.approx ? ' primary' : ''}" data-a="fly">${ICO.fly}<span>Fly there</span></button>
         <button class="act" data-a="share">${ICO.share}<span>Share</span></button>
         <button class="act" data-a="talk">${ICO.chat}<span>Comment</span></button>
       </div>
@@ -169,7 +169,8 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   img.onload = () => img.classList.add('in'); img.src = s.photo_m || s.photo;
   node.querySelector('.hero')!.addEventListener('click', () => openLightbox(full, s.title));
   const on = (a: string, f: () => void) => node.querySelector(`[data-a=${a}]`)?.addEventListener('click', f);
-  on('fly', () => { showMap(); flyToSpot(s.lon, s.lat); });
+  // Skrydis: kortelė užsidaro, kad būtų matyti visas skrydis ir nusileidimas (žymeklis lieka paryškintas – aišku, kur atskridai)
+  on('fly', () => { flyingAway = true; closeSheet(); flyingAway = false; showMap(); flyToSpot(s.lon, s.lat, false); });
   on('share', () => shareSpot(s));
   on('talk', () => { expandSheet(); setTimeout(() => { cs.scrollIntoView({ block: 'start', behavior: 'smooth' }); cs.querySelector('input')?.focus({ preventScroll: true }); }, 380); });
   on('copy', async () => { try { await navigator.clipboard.writeText(`${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`); toast('Coordinates copied'); } catch { toast(`${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`); } });
@@ -177,7 +178,10 @@ async function showSpot(id: string, fly = false, focusComments = false) {
     const reason = prompt('Why are you reporting this photo? (spam, wrong place, private property, inappropriate…)');
     if (reason) { await store.report(s.id, reason).catch(() => {}); toast('Thanks – a moderator will review it'); }
   });
-  openSheet(node, () => { markers.select(null); history.replaceState(null, '', location.pathname + location.hash); resetPadding(); });
+  openSheet(node, () => {
+    history.replaceState(null, '', location.pathname + location.hash);
+    if (!flyingAway) { markers.select(null); resetPadding(); } // resetPadding (easeTo) nutrauktų ką tik pradėtą skrydį
+  });
   // ilgą istoriją rodom 5 eilutėmis + „Read more“ (išskleidžia ir patį skydelį)
   const desc = node.querySelector<HTMLElement>('.desc'), more = node.querySelector<HTMLButtonElement>('.more');
   if (desc && more) {
@@ -188,6 +192,12 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   if (fly) requestAnimationFrame(() => flyToSpot(s.lon, s.lat));
 }
 markers.onClick((s: SpotLite) => showSpot(s.id, false));
+// po skrydžio paryškintas žymeklis nuimamas bakstelėjus tuščią žemėlapio vietą
+map.on('click', e => {
+  if (document.body.classList.contains('sheet-open')) return;
+  const layers = ['spot-selected', 'spot-local', 'spot-points', 'spot-clusters'].filter(l => map.getLayer(l));
+  if (!layers.length || !map.queryRenderedFeatures(e.point, { layers }).length) markers.select(null);
+});
 
 // ---------------- Nuotraukos įkėlimas ----------------
 const fileInput = $('file') as HTMLInputElement;
