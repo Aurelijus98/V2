@@ -1,4 +1,4 @@
-// Photo markers as GPU symbols (no DOM): round thumbnails, clusters showing the newest photo and a count.
+// Photo markers as GPU symbols (no DOM): single spots are round photo thumbnails, clusters are one bubble with the count inside.
 // Clustering never runs on the main thread:
 //  • API mode: vector tiles clustered by PostGIS (/tiles/spots/{z}/{x}/{y}); the phone loads only what is on screen.
 //  • Offline mode: MapLibre's GeoJSON clustering (Supercluster in a web worker).
@@ -30,20 +30,27 @@ function drawMarker(img: CanvasImageSource | null, color: string, selected = fal
   return g.getImageData(0, 0, s, s);
 }
 
-function drawBadge(count: number) {
-  const label = count >= 1000 ? (count / 1000).toFixed(count >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k' : String(count);
-  // sizes in css px: the drawing context below is scaled by PX, so the font must not be scaled again
-  const font = '600 11px Inter, system-ui, sans-serif';
-  const meas = document.createElement('canvas').getContext('2d')!; meas.font = font;
-  const w = Math.max(21, Math.ceil(meas.measureText(label).width + 12)), h = 21, pad = 2;
-  const c = document.createElement('canvas'); c.width = (w + pad * 2) * PX; c.height = (h + pad * 2) * PX;
-  const g = c.getContext('2d')!; g.scale(PX, PX); g.translate(pad, pad);
-  const r = h / 2;
-  g.beginPath(); g.moveTo(r, 0); g.lineTo(w - r, 0); g.arc(w - r, r, r, -Math.PI / 2, Math.PI / 2);
-  g.lineTo(r, h); g.arc(r, r, r, Math.PI / 2, Math.PI * 1.5); g.closePath();
-  g.fillStyle = '#ff4d6d'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
-  g.font = font; g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(label, w / 2, h / 2 + .5);
+// Cluster label, identical to the CLUSTER_LABEL expression below (it names the sprite image): 7 · 42 · 1.2k · 35k
+export const clusterLabel = (c: number) => c >= 10000 ? Math.round(c / 1000) + 'k' : c >= 1000 ? Math.round(c / 100) / 10 + 'k' : String(c);
+
+// One bubble with the number inside (no photo + separate badge): warm accent like the + button, size grows with the count.
+function drawCluster(label: string) {
+  const digits = label.length, d = digits <= 1 ? 34 : digits === 2 ? 38 : digits === 3 ? 44 : 50; // css px
+  const halo = 5, s = (d + halo * 2 + 6) * PX, c = document.createElement('canvas'); c.width = c.height = s;
+  const g = c.getContext('2d')!; g.scale(PX, PX);
+  const cx = s / PX / 2, cy = cx - 1, r = d / 2;
+  // soft outer ring: separates bubbles from busy satellite imagery and the night globe alike
+  g.beginPath(); g.arc(cx, cy, r + halo, 0, Math.PI * 2); g.fillStyle = 'rgba(255,170,90,.28)'; g.fill();
+  g.save();
+  g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 6; g.shadowOffsetY = 2;
+  const grad = g.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+  grad.addColorStop(0, '#ffd76e'); grad.addColorStop(1, '#ff8a5b');
+  g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fillStyle = grad; g.fill();
+  g.restore();
+  g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.95)'; g.stroke();
+  g.font = `700 ${digits >= 4 ? 13 : 15}px Inter, system-ui, sans-serif`;
+  g.fillStyle = '#1b1206'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(label, cx, cy + 0.5);
   return g.getImageData(0, 0, c.width, c.height);
 }
 
@@ -58,6 +65,10 @@ const COUNT: ExpressionSpecification = ['coalesce', ['get', 'count'], ['get', 'p
 const IMG = (pre: string): ExpressionSpecification =>
   ['concat', pre, ['to-string', ['get', 'n']], '|', ['coalesce', ['get', 'color'], ''], '|', ['coalesce', ['get', 'thumb'], '']];
 const imgId = (pre: string, p: any) => `${pre}${p.n}|${p.color ?? ''}|${p.thumb ?? ''}`;
+const CLUSTER_LABEL: ExpressionSpecification = ['case',
+  ['>=', COUNT, 10000], ['concat', ['to-string', ['round', ['/', COUNT, 1000]]], 'k'],
+  ['>=', COUNT, 1000], ['concat', ['to-string', ['/', ['round', ['/', COUNT, 100]], 10]], 'k'],
+  ['to-string', COUNT]];
 const countOf = (p: any) => +(p.count ?? p.point_count ?? 1);
 const fc = (features: Feature<Point>[] = []): FeatureCollection<Point> => ({ type: 'FeatureCollection', features });
 
@@ -71,7 +82,6 @@ export interface MarkerLayer {
 export function createMarkers(map: MLMap): MarkerLayer {
   let source: MapSource | null = null;
   let clickCb: (s: SpotLite, ll: [number, number]) => void = () => {};
-  const offlineThumbs = new Map<number, { thumb: string; color: string }>(); // offline clusters only carry `n`
   const local: Feature<Point>[] = [];   // spots added in this session (tiles are cached for up to a minute)
   let selected: Feature<Point> | null = null;
   const images = new Map<string, number>(); // our sprite images → last time they were requested (LRU)
@@ -79,12 +89,11 @@ export function createMarkers(map: MLMap): MarkerLayer {
 
   map.on('styleimagemissing', e => {
     const id = e.id;
-    if (id.startsWith('cb:')) { map.addImage(id, drawBadge(+id.slice(3)), { pixelRatio: PX }); images.set(id, performance.now()); return; }
+    if (id.startsWith('cc:')) { map.addImage(id, drawCluster(id.slice(3)), { pixelRatio: PX }); images.set(id, performance.now()); return; }
     const pre = id.startsWith('ps:') ? 'ps:' : id.startsWith('p:') ? 'p:' : '';
     if (!pre || loading.has(id) || map.hasImage(id)) return;
-    const [ns, colorRaw, ...rest] = id.slice(pre.length).split('|');
-    const n = +ns, fb = offlineThumbs.get(n);
-    const thumb = rest.join('|') || fb?.thumb || '', color = colorRaw || fb?.color || '#888';
+    const [, colorRaw, ...rest] = id.slice(pre.length).split('|'); // n | colour | thumbnail URL
+    const thumb = rest.join('|'), color = colorRaw || '#556677';
     loading.add(id);
     images.set(id, performance.now());
     map.addImage(id, drawMarker(null, color, pre === 'ps:'), { pixelRatio: PX }); // colour placeholder at once
@@ -96,7 +105,7 @@ export function createMarkers(map: MLMap): MarkerLayer {
   });
 
   // Drop sprite images that are off screen once there are too many, so GPU memory stays flat however far you browse.
-  const LAYERS = ['spot-clusters', 'spot-cluster-badge', 'spot-points', 'spot-local', 'spot-selected'];
+  const LAYERS = ['spot-clusters', 'spot-points', 'spot-local', 'spot-selected'];
   let lastTrim = 0;
   map.on('idle', () => {
     if (images.size <= MAX_IMAGES || performance.now() - lastTrim < 2000) return;
@@ -104,7 +113,7 @@ export function createMarkers(map: MLMap): MarkerLayer {
     const visible = new Set<string>();
     for (const f of map.queryRenderedFeatures({ layers: LAYERS.filter(l => map.getLayer(l)) }) as MapGeoJSONFeature[]) {
       const p = f.properties, c = countOf(p);
-      if (f.layer.id === 'spot-cluster-badge') visible.add('cb:' + c);
+      if (f.layer.id === 'spot-clusters') visible.add('cc:' + clusterLabel(c));
       else visible.add(imgId(f.layer.id === 'spot-selected' ? 'ps:' : 'p:', p));
     }
     const old = [...images.entries()].filter(([id]) => !visible.has(id)).sort((a, b) => a[1] - b[1]);
@@ -121,19 +130,15 @@ export function createMarkers(map: MLMap): MarkerLayer {
     if (source.kind === 'tiles') {
       map.addSource('spots', { type: 'vector', tiles: [source.url], minzoom: 0, maxzoom: TILE_MAX_Z });
     } else {
-      for (const f of source.data.features) offlineThumbs.set(f.properties.n, { thumb: f.properties.thumb, color: f.properties.color });
-      map.addSource('spots', { type: 'geojson', data: source.data, cluster: true, clusterRadius: 56, clusterMaxZoom: 15,
-        clusterProperties: { n: ['max', ['get', 'n']] } }); // a cluster shows its newest photo
+      map.addSource('spots', { type: 'geojson', data: source.data, cluster: true, clusterRadius: 56, clusterMaxZoom: 15 });
     }
     map.addSource('spot-local', { type: 'geojson', data: fc(local) });
     map.addSource('spot-sel', { type: 'geojson', data: fc(selected ? [selected] : []) });
     const sl = source.kind === 'tiles' ? { 'source-layer': 'spots' } : {};
     map.addLayer({ id: 'spot-clusters', type: 'symbol', source: 'spots', ...sl, filter: ['>', COUNT, 1],
-      layout: { 'icon-image': IMG('p:'), 'icon-allow-overlap': true, 'icon-ignore-placement': true,
-        'icon-size': size(['interpolate', ['linear'], COUNT, 2, 1.05, 50, 1.3]) } } as any);
-    map.addLayer({ id: 'spot-cluster-badge', type: 'symbol', source: 'spots', ...sl, filter: ['>', COUNT, 1],
-      layout: { 'icon-image': ['concat', 'cb:', ['to-string', COUNT]], 'icon-offset': [17, -19],
-        'icon-allow-overlap': true, 'icon-ignore-placement': true } } as any);
+      layout: { 'icon-image': ['concat', 'cc:', CLUSTER_LABEL], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+        // numbers must stay readable on the globe, so clusters shrink less than photos when zoomed out
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 0, 0.82, 4, 0.92, 12, 1], 'symbol-sort-key': COUNT } } as any); // bigger clusters on top
     map.addLayer({ id: 'spot-points', type: 'symbol', source: 'spots', ...sl, filter: ['==', COUNT, 1],
       layout: { 'icon-image': IMG('p:'), 'icon-allow-overlap': true, 'icon-size': size(), 'icon-anchor': 'center' } } as any);
     map.addLayer({ id: 'spot-local', type: 'symbol', source: 'spot-local',
@@ -144,13 +149,13 @@ export function createMarkers(map: MLMap): MarkerLayer {
   };
 
   // One click handler for all marker layers: the topmost marker wins (no double open when a selected pin overlaps its tile copy).
-  const CLICK_ORDER = ['spot-selected', 'spot-local', 'spot-points', 'spot-cluster-badge', 'spot-clusters'];
+  const CLICK_ORDER = ['spot-selected', 'spot-local', 'spot-points', 'spot-clusters'];
   map.on('click', async e => {
     const layers = CLICK_ORDER.filter(l => map.getLayer(l));
     const f = layers.length ? map.queryRenderedFeatures(e.point, { layers })[0] : undefined;
     if (!f) return;
     const p = f.properties as any, center = (f.geometry as Point).coordinates as [number, number];
-    if (countOf(p) === 1 && f.layer.id !== 'spot-clusters' && f.layer.id !== 'spot-cluster-badge') {
+    if (countOf(p) === 1 && f.layer.id !== 'spot-clusters') {
       clickCb({ n: +p.n, id: p.id, thumb: p.thumb, color: p.color }, center);
       return;
     }
@@ -179,7 +184,6 @@ export function createMarkers(map: MLMap): MarkerLayer {
     add(s, lon, lat) {
       if (source?.kind === 'geojson') {
         source.data = { ...source.data, features: [...source.data.features, point(s, lon, lat) as Feature<Point, SpotLite>] };
-        offlineThumbs.set(s.n, { thumb: s.thumb, color: s.color });
         (map.getSource('spots') as GeoJSONSource | undefined)?.setData(source.data);
       } else {
         local.push(point({ n: s.n, id: s.id, thumb: s.thumb, color: s.color }, lon, lat));

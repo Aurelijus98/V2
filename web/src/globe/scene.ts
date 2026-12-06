@@ -151,20 +151,27 @@ export function createGlobe(container: string): Globe {
       if (!hide) starsEl.dispatchEvent(new Event('show'));
     }
   };
-  // NASA GIBS dienos/nakties/debesų mozaika (128 plytelės, ~48 MB VRAM) kraunama tik kai matomas gaublys (z < 6.5) –
-  // atidarius nuorodą arti miesto ar kalnų neblokuoja paleidimo ir nenaudoja tinklo/RAM.
+  // Dienos/nakties drobė: terminatorius piešiamas iškart, NASA GIBS mozaika (128 plytelės, ~48 MB VRAM) kraunasi fone ir tik kai
+  // matomas gaublys (z < 6.5) – atidarius nuorodą arti miesto ar kalnų neblokuoja paleidimo ir nenaudoja tinklo/RAM.
+  // Drobės šaltinis pats nepraneša apie pasikeitimą, todėl pažymim _dnDirty: jo prepare() įkelia tekstūrą ir išvalo reljefo RTT kešą
+  // (anksčiau RTT plytelės rodė seną dieną/naktį tol, kol pajudindavai žemėlapį).
+  const drawDN = (sp = subsolarPoint(time)) => {
+    if (!renderDN) return;
+    renderDN(sp);
+    const src: any = map.getSource('daynight');
+    if (src) { src._dnDirty = true; map.triggerRepaint(); }
+  };
   const ensureDayNight = () => {
     if (dnStarted || map.getZoom() >= 6.5) return;
     dnStarted = true;
-    createDayNight(dnCanvas).then(fn => {
-      renderDN = fn;
-      lastKey = '';
-      if (map.getLayer('daynight')) {
-        rttStyleDirty = true;
-        map.setLayoutProperty('daynight', 'visibility', 'visible');
-      }
-      update(true);
-    }).catch(e => { dnStarted = false; console.warn('day/night disabled', e); });
+    try { renderDN = createDayNight(dnCanvas, () => drawDN()); }
+    catch (e) { console.warn('day/night disabled', e); return; }
+    lastKey = '';
+    if (map.getLayer('daynight')) {
+      rttStyleDirty = true;
+      map.setLayoutProperty('daynight', 'visibility', 'visible');
+    }
+    update(true);
   };
 
   map.on('style.load', () => {
@@ -508,6 +515,16 @@ export function createGlobe(container: string): Globe {
     }
 
     map.addSource('daynight', { type: 'canvas', canvas: dnCanvas, coordinates: WORLD, animate: false });
+    const dnSrc: any = map.getSource('daynight');
+    if (dnSrc && typeof dnSrc.prepare === 'function') {
+      const origPrepare = dnSrc.prepare.bind(dnSrc);
+      dnSrc.prepare = function () {
+        const dirty = this._dnDirty && Object.keys(this.tiles || {}).length > 0;
+        if (dirty) this._playing = true; // MapLibre tada perkelia drobę į tekstūrą
+        origPrepare();
+        if (dirty) { this._playing = false; this._dnDirty = false; (map as any).terrain?.tileManager?.freeRtt(); }
+      };
+    }
     map.addLayer({ id: 'daynight', type: 'raster', source: 'daynight', maxzoom: 6, layout: { visibility: 'none' },
       paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 1, 5.5, 0], 'raster-fade-duration': 0 } }, firstSymbol);
 
@@ -580,10 +597,7 @@ export function createGlobe(container: string): Globe {
     const sp = subsolarPoint(time);
     // 0.1° ilgumos ≈ 24 s laiko ir < 1 ekrano px gaublyje: dienos/nakties drobė (ir visos RTT plytelės) perpiešiama kas ~24 s, ne kas 2.4 s
     const key = sp.lon.toFixed(1) + sp.lat.toFixed(2);
-    if (renderDN && (force || key !== lastKey)) {
-      lastKey = key; renderDN(sp);
-      const src: any = map.getSource('daynight'); src?.play(); src?.pause();
-    }
+    if (renderDN && (force || key !== lastKey)) { lastKey = key; drawDN(sp); }
     if (force || key !== lastBandKey) {
       const now = performance.now();
       if (force || now - lastBandT > 120) { lastBandKey = key; lastBandT = now; (map.getSource('night') as any)?.setData(nightBands(sp)); }

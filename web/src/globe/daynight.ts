@@ -78,12 +78,12 @@ void main(){
   gl_FragColor = vec4(rgb * a, a);
 }`;
 
-export async function createDayNight(canvas: HTMLCanvasElement): Promise<(sp: LatLon) => void> {
+// Terminatorius piešiamas IŠKART (tuščios 1×1 tekstūros = tamsi naktis be šviesų/debesų), o NASA mozaikos kraunasi fone:
+// pirma miestų šviesos, tada debesys; kiekvienai atėjus kviečiamas onTextures() → perpiešti. Anksčiau 5–10 s globusas rodė dieną visur.
+export function createDayNight(canvas: HTMLCanvasElement, onTextures: () => void): (sp: LatLon) => void {
   canvas.width = canvas.height = S;
   const gl = canvas.getContext('webgl', { preserveDrawingBuffer: true, antialias: false, alpha: true, premultipliedAlpha: true });
   if (!gl) throw new Error('WebGL unavailable');
-  const cDate = await pickCloudDate();
-  const [night, cloud] = await Promise.all([mosaic(nightUrl), mosaic(cloudUrl(cDate))]);
   const sh = (type: number, src: string) => {
     const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader');
@@ -95,18 +95,30 @@ export async function createDayNight(canvas: HTMLCanvasElement): Promise<(sp: La
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  ([['uNight', night], ['uCloud', cloud]] as const).forEach(([name, img], i) => {
-    gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  const tex = (['uNight', 'uCloud'] as const).map((name, i) => {
+    const t = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(3));
     gl.uniform1i(gl.getUniformLocation(pr, name), i);
-    img.width = img.height = 0;
+    return t;
   });
+  const upload = (i: number, img: HTMLCanvasElement) => {
+    gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex[i]);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+    img.width = img.height = 0; // atlaisvinam 16 MB 2D drobę
+    onTextures();
+  };
   gl.uniform2f(gl.getUniformLocation(pr, 'uTx'), 1 / S, 1 / S);
   const uSun = gl.getUniformLocation(pr, 'uSun');
   gl.viewport(0, 0, S, S);
+  (async () => {
+    const cDate = pickCloudDate();
+    upload(0, await mosaic(nightUrl));
+    upload(1, await mosaic(cloudUrl(await cDate)));
+  })().catch(e => console.warn('day/night imagery unavailable', e));
   return sp => {
     const d = sp.lat * R, l = sp.lon * R;
     gl.uniform3f(uSun, Math.cos(d) * Math.cos(l), Math.cos(d) * Math.sin(l), Math.sin(d));

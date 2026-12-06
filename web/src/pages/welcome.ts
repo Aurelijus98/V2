@@ -126,15 +126,16 @@ const cityBand = () => {
 };
 
 // ---------- hero prints (real places from our seed) ----------
-type Seed = { title: string; lat: number; lon: number; image: string; description?: string };
+type Seed = { title: string; lat: number; lon: number; image: string; image_m?: string; thumb?: string; description?: string };
 let seedsP: Promise<Seed[]> | null = null;
 const seeds = () => (seedsP ||= fetch('./seed-spots.json').then(r => r.json()).catch(() => []));
-const thumb = (url: string, px: number) => url.replace(/\/\d+px-/, `/${px}px-`);
+// seed nuotraukos: 320 / 640 / 1080 px WebP pačioje svetainėje
+const thumb = (s: Seed, px: number) => (px <= 320 ? s.thumb : px <= 640 ? s.image_m : null) || s.image;
 const coordLabel = (lat: number, lon: number) =>
   `${Math.abs(lat).toFixed(3)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lon).toFixed(3)}°${lon >= 0 ? 'E' : 'W'}`;
 const printHtml = (s: Seed, i: number) => `
 <button class="wl-print wl-print-${i}" data-fly="${s.lon},${s.lat}" aria-label="${s.title}">
-  <span class="wl-print-photo"><img src="${thumb(s.image, 640)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"/></span>
+  <span class="wl-print-photo"><img src="${thumb(s, 640)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"/></span>
   <span class="wl-print-meta"><b>${s.title}</b><span class="wl-print-where">${coordLabel(s.lat, s.lon)}</span></span>
 </button>`;
 
@@ -315,10 +316,10 @@ export function mountWelcome(onEnter: WelcomeEnter) {
       fill('[data-prints="final"]', finalNames);
       const feedImg = root.querySelector('.wl-scene-feed img') as HTMLImageElement | null;
       const eiffel = byTitle('Eiffel Tower');
-      if (feedImg && eiffel) feedImg.src = thumb(eiffel.image, 320);
+      if (feedImg && eiffel) feedImg.src = thumb(eiffel, 320);
       root.querySelectorAll('.wl-panel .wl-scene-feed img').forEach(img => {
         const petra = byTitle('Petra');
-        if (petra) (img as HTMLImageElement).src = thumb(petra.image, 320);
+        if (petra) (img as HTMLImageElement).src = thumb(petra, 320);
       });
     });
 

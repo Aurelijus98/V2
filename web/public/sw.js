@@ -8,7 +8,7 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
   await self.clients.claim();
 })()));
 const isTile = u => /api\.protomaps\.com\/tiles\/v4\/|protomaps\.github\.io\/basemaps-assets\/|tiles\.mapterhorn\.com|tiles\.openfreemap\.org|arcgisonline\.com|gibs\.earthdata/.test(u);
-const isImg = u => /\/uploads\/|upload\.wikimedia\.org/.test(u);
+const isImg = u => /\/uploads\/|\/seed\/|upload\.wikimedia\.org/.test(u);
 const trimTimers = {};
 self.addEventListener('fetch', e => {
   const req = e.request; if (req.method !== 'GET') return;

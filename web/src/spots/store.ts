@@ -125,7 +125,8 @@ class OfflineStore implements Store {
     this.spots = seed.map((s: any, i: number) => {
       const base = 4 + ((s.title.length * 37 + i * 13) % 60); // pavyzdiniai balsai, kad offline feed nebūtų tuščias
       const day = new Date(Date.UTC(2025, 0, 1) + ((i * 7919) % 300) * 864e5).toISOString();
-      return { ...s, n: i + 1, id: 'seed-' + (i + 1), color: '#556677', photo: s.image, thumb: s.image.replace('/1280px-', '/250px-'),
+      // nuotraukos laikomos pačioje svetainėje (public/seed): Wikimedia tiesioginiams įkėlimams grąžina 429 → būdavo pilki žymekliai
+      return { ...s, n: i + 1, id: 'seed-' + (i + 1), color: s.color || '#556677', photo: s.image, thumb: s.thumb || s.image,
         created_at: day, score: base, comments_count: 0, my_vote: 0, category: s.category || 'other' } as Spot;
     });
     const local: any[] = await tx('readonly', s => s.getAll()).catch(() => []);

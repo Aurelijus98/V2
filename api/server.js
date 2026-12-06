@@ -322,7 +322,14 @@ async function seed() {
   }
   for (const s of list) {
     try {
-      const r = await fetch(s.image, { headers: { 'User-Agent': 'TerraGlobe/1.0 (seed)' } });
+      // Wikimedia riboja greitį (429): siunčiam po vieną ir laukiam kiek prašo (Retry-After) arba vis ilgiau
+      const url = s.image.replace('//thumb.wikimedia.org/', '//upload.wikimedia.org/');
+      let r;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        r = await fetch(url, { headers: { 'User-Agent': 'TerraGlobe/1.0 (seed)' } });
+        if (r.status !== 429) break;
+        await new Promise(res => setTimeout(res, (+r.headers.get('retry-after') || 8 * 2 ** attempt) * 1000));
+      }
       if (!r.ok) throw new Error(r.status);
       await insertSpot(s, await processImage(Buffer.from(await r.arrayBuffer())));
       app.log.info('seeded ' + s.title);
