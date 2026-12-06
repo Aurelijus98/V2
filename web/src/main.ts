@@ -373,6 +373,27 @@ if (PHOTOREAL_KEY) {
   $('fabs').prepend(b);
 }
 
+// ---------------- WebGL konteksto praradimas ----------------
+// Telefonas, perjungus programą ar užrakinus ekraną, gali atimti iš naršyklės GPU atmintį (webglcontextlost). Grąžinus
+// MapLibre bando atkurti stilių pats, bet mūsų reljefo RTT, naktis, 3D modeliai ir žymekliai to neišgyvena – likdavo tik žvaigždės.
+// Patikimiausia: kai puslapis vėl matomas, jis tyliai persikrauna (vieta išlieka adrese: #at=…, ?spot=…).
+{
+  let lost = false;
+  const KEY = 'vm-ctx-reload';
+  const recover = () => {
+    if (!lost || document.hidden) return;
+    // pradėtos pildyti įkėlimo formos neprarandam – perkraunam, kai ji uždaroma
+    if (document.querySelector('#sheet.open form.add')) { setTimeout(recover, 1000); return; }
+    let last = 0; try { last = +(sessionStorage.getItem(KEY) || 0); } catch { /* */ }
+    if (Date.now() - last < 15000) { toast('3D graphics were reset by the browser – reload the page', 8000); lost = false; return; } // jokių ciklų
+    try { sessionStorage.setItem(KEY, String(Date.now())); } catch { /* */ }
+    location.reload();
+  };
+  map.on('webglcontextlost', () => { lost = true; spinning = false; });
+  map.on('webglcontextrestored', recover);
+  document.addEventListener('visibilitychange', recover);
+}
+
 // ---------------- PWA ----------------
 if ('serviceWorker' in navigator && import.meta.env.PROD) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 
