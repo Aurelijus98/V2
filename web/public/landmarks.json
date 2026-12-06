@@ -1,0 +1,15 @@
+{
+  "$comment": "3D modelių registras. lon/lat – modelio pagrindo centras; scale – metrai per modelio vienetą; rotation – laipsniai nuo šiaurės; minzoom – nuo kada rodyti (LOD). Pridėkite eilutę ir .glb į public/models – kodas nesikeičia.",
+  "landmarks": [
+    {
+      "id": "stonehenge",
+      "name": "Stonehenge",
+      "lon": -1.82621,
+      "lat": 51.17886,
+      "model": "models/stonehenge.glb",
+      "scale": 1,
+      "rotation": 0,
+      "minzoom": 14.5
+    }
+  ]
+}

@@ -5,7 +5,9 @@ import { initStars } from './globe/stars';
 import { createGlobe } from './globe/scene';
 import { connectStore, type Spot, type SpotLite } from './spots/store';
 import { createMarkers } from './spots/markers';
-import { readGps, preparePhoto } from './spots/image';
+import { readGps, readTakenAt, preparePhoto } from './spots/image';
+import { createLandmarks } from './three/landmarks';
+import { PHOTOREAL_KEY, enablePhotoreal } from './three/photoreal';
 import { openSheet, closeSheet, sheetHeight, toast, esc } from './ui/sheet';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -16,7 +18,8 @@ const globe = createGlobe('map');
 const { map } = globe;
 if (Q.get('t')) globe.setTime(new Date(Q.get('t')!));
 const markers = createMarkers(map);
-(window as any).__terra = { map, globe }; // derinimui konsolėje
+const landmarks = createLandmarks(map);
+(window as any).__terra = { map, globe, landmarks }; // derinimui konsolėje
 const storeP = connectStore();
 
 // ---------------- Duomenys ----------------
@@ -39,6 +42,7 @@ function resetPadding() { const p = map.getPadding(); if (p.top || p.bottom || p
 map.on('zoomend', () => { if (map.getZoom() < 4) resetPadding(); });
 
 // ---------------- Nuotraukos peržiūra ----------------
+const fmtTaken = (s: Spot) => { const d = new Date(s.taken_at!); const solar = new Date(d.getTime() + (s.lon / 15) * 3600e3); return d.toISOString().slice(0, 10) + ' ' + solar.toISOString().slice(11, 16); };
 const fmtDate = (s: string) => { const d = new Date(s); return isNaN(+d) ? '' : d.toISOString().slice(0, 10); };
 function flyToSpot(lon: number, lat: number, detail = true) {
   const z = Math.max(map.getZoom(), 14.5);
@@ -62,6 +66,7 @@ async function showSpot(id: string, fly = false) {
     <h2>${esc(s.title)}</h2>
     <p class="meta">${s.author ? '📷 ' + esc(s.author) + ' · ' : ''}${fmtDate(s.created_at)} · ${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</p>
     ${s.description ? `<p class="desc">${esc(s.description)}</p>` : ''}
+    ${s.taken_at ? `<button class="chip phototime" data-a="time">🕐 See the light as when taken · ${fmtTaken(s)}</button>` : ''}
     <div class="actions">
       <button class="btn" data-a="fly">✈ Fly there</button>
       <button class="btn ghost" data-a="share">↗ Share</button>
@@ -70,11 +75,13 @@ async function showSpot(id: string, fly = false) {
   const img = node.querySelector('img')!;
   img.onload = () => img.classList.add('in'); img.src = s.photo;
   node.querySelector('[data-a=fly]')!.addEventListener('click', () => flyToSpot(s.lon, s.lat));
+  node.querySelector('[data-a=time]')?.addEventListener('click', () => { live = false; globe.setTime(new Date(s.taken_at!)); flyToSpot(s.lon, s.lat); toast('Time set to when the photo was taken'); });
+  setPhotoTick(s.taken_at ? new Date(s.taken_at) : null);
   node.querySelector('[data-a=share]')!.addEventListener('click', async () => {
     const url = location.origin + location.pathname + '?spot=' + encodeURIComponent(s.id);
     try { if (navigator.share) await navigator.share({ title: s.title, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch { /* atšaukta */ }
   });
-  openSheet(node, () => { markers.select(null); history.replaceState(null, '', location.pathname + location.hash); resetPadding(); });
+  openSheet(node, () => { setPhotoTick(null); markers.select(null); history.replaceState(null, '', location.pathname + location.hash); resetPadding(); });
   if (fly) requestAnimationFrame(() => flyToSpot(s.lon, s.lat));
 }
 markers.onClick((s: SpotLite) => showSpot(s.id, false));
@@ -87,7 +94,7 @@ let placeMarker: maplibregl.Marker | null = null;
 fileInput.addEventListener('change', async () => {
   const file = fileInput.files?.[0]; if (!file) return;
   if (!file.type.startsWith('image/')) return toast('Please choose an image');
-  const [pos, prep] = await Promise.all([readGps(file), preparePhoto(file).catch(() => null)]);
+  const [pos, takenAt, prep] = await Promise.all([readGps(file), readTakenAt(file), preparePhoto(file).catch(() => null)]);
   if (!prep) return toast('This image format is not supported');
   let loc = pos;
   const form = document.createElement('form'); form.className = 'add';
@@ -133,7 +140,7 @@ fileInput.addEventListener('change', async () => {
     try {
       const store = await storeP;
       const s = await store.create({ title: String(fd.get('title')), description: String(fd.get('description') || ''),
-        author: String(fd.get('author') || ''), lat: loc.lat, lon: loc.lon, ...prep });
+        author: String(fd.get('author') || ''), lat: loc.lat, lon: loc.lon, taken_at: takenAt, ...prep });
       placeMarker?.remove(); placeMarker = null;
       markers.add({ n: s.n, id: s.id, title: s.title, thumb: s.thumb, color: s.color }, s.lon, s.lat);
       $('count').textContent = (parseInt($('count').textContent || '0') + 1) + ' photos';
@@ -147,22 +154,31 @@ fileInput.addEventListener('change', async () => {
 
 // ---------------- Laikas (diena/naktis) ----------------
 const slider = $('t-slider') as HTMLInputElement;
-let playing = false, last = 0;
-globe.onTime((d, alt) => {
+let playing = false, last = 0, live = !Q.get('t');
+// nuotraukos laiko žymė ant laiko juostos
+const tick = document.createElement('i'); tick.className = 'photo-tick'; tick.hidden = true; slider.parentElement!.insertBefore(tick, slider.nextSibling);
+function setPhotoTick(d: Date | null) {
+  if (!d) { tick.hidden = true; return; }
+  const m = d.getUTCHours() * 60 + d.getUTCMinutes();
+  tick.hidden = false; tick.style.left = `calc(${slider.offsetLeft}px + ${(m / 1439) * slider.offsetWidth}px)`;
+  tick.title = 'Photo taken ' + d.toISOString().slice(11, 16) + ' UTC';
+}
+globe.onTime((d, alt, light) => {
+  landmarks.setLight(light);
   const m = d.getUTCHours() * 60 + d.getUTCMinutes();
   if (document.activeElement !== slider) slider.value = String(m);
   const c = map.getCenter(), solar = new Date(d.getTime() + (c.lng / 15) * 3600e3);
   $('t-label').textContent = solar.toISOString().slice(11, 16) + (alt > 0 ? ' ☀' : ' ☾');
 });
-slider.addEventListener('input', () => { const d = new Date(globe.getTime()); d.setUTCHours(0, +slider.value, 0, 0); globe.setTime(d); });
-$('t-now').addEventListener('click', () => globe.setTime(new Date()));
-$('t-play').addEventListener('click', () => { playing = !playing; $('t-play').textContent = playing ? '❚❚' : '▶'; last = 0; if (playing) requestAnimationFrame(tick); });
-function tick(t: number) {
+slider.addEventListener('input', () => { live = false; const d = new Date(globe.getTime()); d.setUTCHours(0, +slider.value, 0, 0); globe.setTime(d); });
+$('t-now').addEventListener('click', () => { live = true; globe.setTime(new Date()); });
+$('t-play').addEventListener('click', () => { playing = !playing; live = false; $('t-play').textContent = playing ? '❚❚' : '▶'; last = 0; if (playing) requestAnimationFrame(step); });
+function step(t: number) {
   if (!playing) return;
   if (last) globe.setTime(new Date(globe.getTime().getTime() + (t - last) * 3600)); // 1 val./s
-  last = t; requestAnimationFrame(tick);
+  last = t; requestAnimationFrame(step);
 }
-setInterval(() => { if (!playing && !Q.get('t')) globe.setTime(new Date()); }, 60000);
+setInterval(() => { if (!playing && live) globe.setTime(new Date()); }, 60000);
 
 // ---------------- Navigacija ----------------
 $('b-globe').addEventListener('click', () => { closeSheet(); map.flyTo({ center: [map.getCenter().lng, 20], zoom: innerWidth < 640 ? 1.1 : 1.9, pitch: 0, bearing: 0, padding: NO_PAD, duration: 3500 }); });
@@ -181,6 +197,13 @@ map.on('moveend', () => { if (spinning) startSpin(); });
 const stopSpin = () => { spinning = false; clearTimeout(idleTimer); if (!Q.has('nospin')) idleTimer = window.setTimeout(() => { spinning = true; startSpin(); }, 25000); };
 for (const ev of ['pointerdown', 'wheel', 'touchstart']) map.getCanvasContainer().addEventListener(ev, stopSpin, { passive: true });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) startSpin(); });
+
+// ---------------- Photorealistic 3D (neprivaloma) ----------------
+if (PHOTOREAL_KEY) {
+  const b = document.createElement('button'); b.className = 'fab sm glass'; b.textContent = '3D'; b.title = 'Photorealistic 3D';
+  let on = false; b.onclick = async () => { on = !on; b.classList.toggle('on', on); await enablePhotoreal(map, on); };
+  $('fabs').prepend(b);
+}
 
 // ---------------- PWA ----------------
 if ('serviceWorker' in navigator && import.meta.env.PROD) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));

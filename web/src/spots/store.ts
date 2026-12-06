@@ -4,9 +4,9 @@ import type { FeatureCollection, Point } from 'geojson';
 export interface SpotLite { n: number; id: string; title: string; thumb: string; color: string }
 export interface Spot extends SpotLite {
   description: string; author: string; photo: string; width?: number; height?: number;
-  created_at: string; lon: number; lat: number; local?: boolean;
+  created_at: string; taken_at?: string | null; lon: number; lat: number; local?: boolean;
 }
-export interface NewSpot { title: string; description: string; author: string; lat: number; lon: number; photo: Blob; thumb: Blob; color: string; width: number; height: number }
+export interface NewSpot { title: string; description: string; author: string; lat: number; lon: number; taken_at?: string | null; photo: Blob; thumb: Blob; color: string; width: number; height: number }
 export interface Store {
   mode: 'api' | 'demo';
   list(): Promise<FeatureCollection<Point, SpotLite>>;
@@ -27,6 +27,7 @@ class ApiStore implements Store {
   async create(s: NewSpot) {
     const fd = new FormData();
     for (const k of ['title', 'description', 'author', 'lat', 'lon'] as const) fd.append(k, String(s[k]));
+    if (s.taken_at) fd.append('taken_at', s.taken_at);
     fd.append('photo', s.photo, 'photo.jpg');
     const r = await fetch('./api/spots', { method: 'POST', body: fd });
     const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Upload failed'); return j;
@@ -64,7 +65,7 @@ class DemoStore implements Store {
   async create(s: NewSpot) {
     const n = 100000 + Date.now() % 1e8;
     const rec = { id: crypto.randomUUID?.() ?? String(n), n, title: s.title, description: s.description, author: s.author,
-      lat: s.lat, lon: s.lon, color: s.color, width: s.width, height: s.height, created_at: new Date().toISOString(),
+      lat: s.lat, lon: s.lon, taken_at: s.taken_at ?? null, color: s.color, width: s.width, height: s.height, created_at: new Date().toISOString(),
       photoBlob: s.photo, thumbBlob: s.thumb };
     await tx('readwrite', st => st.put(rec));
     const spot = this.hydrate(rec); this.spots.push(spot); return spot;

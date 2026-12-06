@@ -30,6 +30,7 @@ async function processImage(buf) {
   return { photo: `${PUBLIC_UPLOAD_URL}/${id}.webp`, thumb: `${PUBLIC_UPLOAD_URL}/${id}_t.webp`, width: full.info.width, height: full.info.height, color: hex };
 }
 
+const takenAt = v => { const d = new Date(String(v ?? '')); return isNaN(+d) || +d > Date.now() + 864e5 || d.getUTCFullYear() < 1990 ? null : d.toISOString(); };
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 
 async function insertSpot(f, img) {
@@ -37,10 +38,10 @@ async function insertSpot(f, img) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) throw new Error('Bad coordinates');
   const title = clean(f.title, 120); if (!title) throw new Error('Title required');
   const { rows } = await db.query(
-    `INSERT INTO spots (title, description, author, geom, photo, thumb, width, height, color)
-     VALUES ($1,$2,$3, ST_SetSRID(ST_MakePoint($4,$5),4326), $6,$7,$8,$9,$10)
-     RETURNING id, n::int AS n, title, description, author, photo, thumb, width, height, color, created_at, ST_X(geom) lon, ST_Y(geom) lat`,
-    [title, clean(f.description, 2000), clean(f.author, 60), lon, lat, img.photo, img.thumb, img.width, img.height, img.color]);
+    `INSERT INTO spots (title, description, author, geom, photo, thumb, width, height, color, taken_at)
+     VALUES ($1,$2,$3, ST_SetSRID(ST_MakePoint($4,$5),4326), $6,$7,$8,$9,$10,$11)
+     RETURNING id, n::int AS n, title, description, author, photo, thumb, width, height, color, created_at, taken_at, ST_X(geom) lon, ST_Y(geom) lat`,
+    [title, clean(f.description, 2000), clean(f.author, 60), lon, lat, img.photo, img.thumb, img.width, img.height, img.color, takenAt(f.taken_at)]);
   bumpVersion();
   return rows[0];
 }
@@ -75,7 +76,7 @@ app.get('/api/spots', async (req, reply) => {
 
 app.get('/api/spots/:id', async (req, reply) => {
   if (!/^[0-9a-f-]{36}$/.test(req.params.id)) return reply.code(400).send({ error: 'bad id' });
-  const { rows } = await db.query(`SELECT id, n::int AS n, title, description, author, photo, thumb, width, height, color, created_at,
+  const { rows } = await db.query(`SELECT id, n::int AS n, title, description, author, photo, thumb, width, height, color, created_at, taken_at,
     ST_X(geom) lon, ST_Y(geom) lat FROM spots WHERE id = $1 AND NOT hidden`, [req.params.id]);
   if (!rows[0]) return reply.code(404).send({ error: 'not found' });
   return rows[0];

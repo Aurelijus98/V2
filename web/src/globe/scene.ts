@@ -1,6 +1,8 @@
 import maplibregl, { type Map as MLMap, type LayerSpecification, type StyleSpecification } from 'maplibre-gl';
 import { layers as pmLayers, namedFlavor } from '@protomaps/basemaps';
 import { Protocol } from 'pmtiles';
+import * as SunCalc from 'suncalc';
+import type { LightState } from '../three/landmarks';
 import { subsolarPoint, sunAltAz } from './sun';
 import { createDayNight } from './daynight';
 
@@ -80,7 +82,7 @@ export interface Globe {
   ready: Promise<void>;
   getTime(): Date;
   setTime(d: Date): void;
-  onTime(cb: (d: Date, alt: number) => void): void;
+  onTime(cb: (d: Date, alt: number, light: LightState) => void): void;
 }
 
 export function createGlobe(container: string): Globe {
@@ -98,7 +100,8 @@ export function createGlobe(container: string): Globe {
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showZoom: innerWidth >= 640 }), 'top-right');
 
   let time = new Date();
-  const listeners: ((d: Date, alt: number) => void)[] = [];
+  const listeners: ((d: Date, alt: number, light: LightState) => void)[] = [];
+  let moonK = 1;
   const dnCanvas = document.createElement('canvas');
   let renderDN: ((sp: { lat: number; lon: number }) => void) | null = null;
   let lastKey = '', lastLook = '', lastNight = -1, lastBandKey = '', lastBandT = 0;
@@ -215,7 +218,14 @@ export function createGlobe(container: string): Globe {
         'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 9, 0],
       });
     }
-    listeners.forEach(l => l(time, alt));
+    // Mėnulis (SunCalc): kryptis + apšviesta dalis → naktinis apšvietimas ir šiek tiek šviesesnė naktis per pilnatį
+    const mp = SunCalc.getMoonPosition(time, c.lat, c.lng), mi = SunCalc.getMoonIllumination(time);
+    const moonAlt = mp.altitude * 180 / Math.PI, moonAz = (mp.azimuth * 180 / Math.PI + 180 + 360) % 360;
+    const moonLight = moonAlt > 0 ? mi.fraction : 0;
+    const k = Math.round((1 - 0.22 * moonLight) * 20) / 20;
+    if (k !== moonK && map.getLayer('night-bands')) { moonK = k; map.setPaintProperty('night-bands', 'fill-opacity', ['interpolate', ['linear'], ['zoom'], 3.5, 0, 4.5, ['*', k, ['get', 'o']]]); }
+    const ls: LightState = { sunAz: az, sunAlt: alt, day: clamp01((alt + 6) / 14), moonAz, moonAlt, moonLight };
+    listeners.forEach(l => l(time, alt, ls));
   }
 
   let queued = false;

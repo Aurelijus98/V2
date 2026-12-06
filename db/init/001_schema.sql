@@ -13,8 +13,10 @@ CREATE TABLE IF NOT EXISTS spots (
   width       int, height int,
   color       text NOT NULL DEFAULT '#888888',        -- dominuojanti spalva (placeholder)
   hidden      boolean NOT NULL DEFAULT false,         -- moderavimui
+  taken_at    timestamptz,                            -- EXIF fotografavimo laikas (laiko juostai)
   created_at  timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE spots ADD COLUMN IF NOT EXISTS taken_at timestamptz;
 CREATE INDEX IF NOT EXISTS spots_geom_idx ON spots USING gist (geom);
 CREATE INDEX IF NOT EXISTS spots_created_idx ON spots (created_at DESC);
 

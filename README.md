@@ -23,6 +23,19 @@ Labels, roads and 3D buildings come from **Protomaps** (OSM; buildings use `heig
 - `VITE_PROTOMAPS_TILEJSON`: e.g. Martin serving a PMTiles file (`/tiles/<name>`).
 With none of these set, OpenFreeMap is used as a fallback so the site never breaks.
 
+## 3D landmarks and objects (scalable)
+- **Registry:** `web/public/landmarks.json`. Each entry is `{id, name, lon, lat, model, scale, rotation, minzoom}`. To add a landmark, add a line and put the `.glb` file in `web/public/models/`; no code changes are needed.
+- **Loader** (`src/three/landmarks.ts`, three.js MapLibre custom layer):
+  - Only models inside the camera bounds and at zoom ≥ `minzoom` are loaded (LOD); they fade in over 0.8 zoom levels.
+  - At most 6 models are held in memory (LRU + `dispose`).
+  - three.js is downloaded only when the first model enters the view, so the globe view pays nothing for it.
+  - Lighting follows the time slider: Sun from our own sun calculation, Moon (direction and phase) from SunCalc.
+- **Example model:** `scripts/make-stonehenge.mjs` generates a low-poly Stonehenge (CC0, 1 draw call).
+- **Photorealistic (every city and landmark in the world):** set `VITE_GOOGLE_MAPS_KEY` (Google Map Tiles API). A **3D** button appears; deck.gl Tile3DLayer is loaded only when that button is turned on, and the regular extrusions are hidden while it is on.
+- OSM 3D buildings (Protomaps) cover the rest; `building:part=no` outlines are filtered out, so the Eiffel Tower appears as its parts instead of a box.
+- Photo pins use MapLibre's native clustering (Supercluster in a web worker) with GPU symbols.
+- Photos store `taken_at` (EXIF). The time slider shows a mark for the photo's capture time, and **🕐** sets the sun to that moment.
+
 ## Run (everything in Docker)
 ```bash
 docker compose up -d --build      # http://localhost:8080

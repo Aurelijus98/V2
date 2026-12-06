@@ -75,3 +75,20 @@ button{font:inherit;color:inherit;cursor:pointer}
 .maplibregl-ctrl-attrib-button{filter:invert(1)}
 .maplibregl-ctrl-bottom-left{bottom:var(--sab)}
 @media (max-width:759px){.maplibregl-ctrl-bottom-left{bottom:calc(74px + var(--sab))}}
+
+/* --- HUD vientisumas --- */
+#timebar{position:fixed}
+.photo-tick{position:absolute;top:6px;bottom:6px;width:3px;margin-left:-1px;border-radius:2px;background:var(--acc2);box-shadow:0 0 8px var(--acc2);pointer-events:none}
+.chip.phototime{display:block;margin:0 0 14px;padding:8px 12px;font-size:13px;background:rgba(255,207,90,.14);border-color:rgba(255,207,90,.4);color:var(--acc)}
+.fab.on{background:linear-gradient(135deg,#ffd76e,#ff8a5b);color:#1b1206}
+.fab.sm{font-weight:700;font-size:15px}
+.maplibregl-ctrl-group{border-radius:14px!important;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.4)!important}
+.maplibregl-ctrl-group button{width:40px;height:40px}
+@media (max-width:759px){
+  #brand{font-size:17px;padding:5px 10px 5px 8px}
+  #timebar{padding:6px 8px;gap:6px;bottom:calc(14px + var(--sab))}
+  #fabs{right:12px;bottom:calc(14px + var(--sab));gap:8px}
+  .fab.sm{width:42px;height:42px}
+  .fab.primary{width:56px;height:56px}
+  .maplibregl-ctrl-top-right{right:2px}
+}

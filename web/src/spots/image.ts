@@ -1,5 +1,17 @@
 // Kliento pusės paruošimas: GPS iš EXIF, sumažinimas (greitas įkėlimas mobiliu internetu), miniatiūra, spalva
 
+// Fotografavimo laikas (EXIF DateTimeOriginal + OffsetTimeOriginal, jei yra) → ISO UTC
+export async function readTakenAt(file: File): Promise<string | null> {
+  try {
+    const { parse } = await import('exifr');
+    const x = await parse(file, ['DateTimeOriginal', 'OffsetTimeOriginal']);
+    const d: Date | undefined = x?.DateTimeOriginal; if (!d || isNaN(+d)) return null;
+    // exifr interpretuoja be zonos kaip vietinį naršyklės laiką; jei yra offset – perskaičiuojam tiksliai
+    if (x.OffsetTimeOriginal) { const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19); return new Date(local + x.OffsetTimeOriginal).toISOString(); }
+    return d.toISOString();
+  } catch { return null; }
+}
+
 export async function readGps(file: File): Promise<{ lat: number; lon: number } | null> {
   try { const { gps } = await import('exifr'); const g = await gps(file); return g && Number.isFinite(g.latitude) ? { lat: g.latitude, lon: g.longitude } : null; }
   catch { return null; }
