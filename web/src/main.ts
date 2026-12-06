@@ -48,11 +48,57 @@ map.on('zoomend', () => { if (map.getZoom() < 4) resetPadding(); });
 // ---------------- Nuotraukos peržiūra ----------------
 const fmtTaken = (s: Spot) => { const d = new Date(s.taken_at!); const solar = new Date(d.getTime() + (s.lon / 15) * 3600e3); return d.toISOString().slice(0, 10) + ' ' + solar.toISOString().slice(11, 16); };
 const fmtDate = (s: string) => { const d = new Date(s); return isNaN(+d) ? '' : d.toISOString().slice(0, 10); };
+let flyWatch: (() => void) | null = null;
+function terrainRelief(lon: number, lat: number): number {
+  if (!map.getTerrain()) return 0;
+  const c = map.queryTerrainElevation([lon, lat]);
+  if (c == null) return -1;
+  const dLat = 0.0036, dLon = dLat / Math.max(0.2, Math.cos(lat * Math.PI / 180));
+  let lo = c, hi = c;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) {
+    const e = map.queryTerrainElevation([lon + dx * dLon, lat + dy * dLat]);
+    if (e != null) { if (e < lo) lo = e; if (e > hi) hi = e; }
+  }
+  return hi - lo;
+}
 function flyToSpot(lon: number, lat: number, detail = true) {
-  const z = Math.max(map.getZoom(), 14.5);
-  map.flyTo({ center: [lon, lat], zoom: z, pitch: 55, bearing: map.getBearing(), essential: true,
-    padding: { bottom: detail ? sheetHeight() * 0.9 : 0, right: detail && innerWidth >= 760 ? 420 : 0, top: 0, left: 0 },
+  flyWatch?.(); flyWatch = null;
+  const pad = { bottom: detail ? sheetHeight() * 0.9 : 0, right: detail && innerWidth >= 760 ? 420 : 0, top: 0, left: 0 };
+  const targetFor = (rel: number) => {
+    const k = Math.min(1, Math.max(0, (rel - 60) / 340));
+    return { z: 14.5 - k * 1.8, p: 55 - k * 11 }; // 14.5/55° lygumoje → 12.7/44° stačiuose kalnuose
+  };
+  const rel0 = terrainRelief(lon, lat);
+  const near = map.getCenter().distanceTo(new maplibregl.LngLat(lon, lat)) < 600;
+  const base = rel0 >= 0 ? targetFor(rel0) : { z: 14.3, p: 52 };
+  const z = near ? Math.min(Math.max(map.getZoom(), base.z), base.z + 1) : base.z;
+  map.flyTo({ center: [lon, lat], zoom: z, pitch: base.p, bearing: map.getBearing(), essential: true, padding: pad,
     duration: Math.min(6000, 1500 + map.getCenter().distanceTo(new maplibregl.LngLat(lon, lat)) / 2500) });
+
+  // Jei skrendant iš toli DEM dar nebuvo įkeltas – vos gavus reljefą (skrydžio metu arba nusileidus) kalnuose atitraukiam
+  if (rel0 < 0) {
+    let settled = false;
+    const cancel = () => {
+      if (flyWatch === cancel) flyWatch = null;
+      map.off('moveend', onEnd); map.off('sourcedata', onDem);
+      for (const ev of ['pointerdown', 'wheel', 'touchstart']) map.getCanvasContainer().removeEventListener(ev, cancel);
+    };
+    const adjust = () => {
+      if (!settled && (map.getZoom() < 11 || map.getCenter().distanceTo(new maplibregl.LngLat(lon, lat)) > 5000)) return;
+      const r = terrainRelief(lon, lat);
+      if (r < 0) return;
+      cancel();
+      const t = targetFor(r);
+      if (r > 90 && (settled ? map.getZoom() > t.z + 0.2 : true))
+        map.easeTo({ center: [lon, lat], zoom: t.z, pitch: t.p, padding: pad, duration: settled ? 700 : 1200 });
+    };
+    const onEnd = () => { settled = true; adjust(); };
+    const onDem = (e: any) => { if (e.sourceId === 'dem' && e.isSourceLoaded) adjust(); };
+    flyWatch = cancel;
+    map.on('moveend', onEnd);
+    map.on('sourcedata', onDem);
+    for (const ev of ['pointerdown', 'wheel', 'touchstart']) map.getCanvasContainer().addEventListener(ev, cancel, { passive: true });
+  }
 }
 
 async function showSpot(id: string, fly = false, focusComments = false) {

@@ -312,13 +312,16 @@ export function createGlobe(container: string): Globe {
     const horiz = dist * Math.sin(p * R), camAlt = centerElev + dist * Math.cos(p * R);
     const back = (map.getBearing() + 180) * R;                               // kamera už centro
     const camLL: [number, number] = [c.lng + (horiz * Math.sin(back)) / (111320 * Math.cos(c.lat * R)), c.lat + (horiz * Math.cos(back)) / 110540];
-    // atstumas nuo žemės skalėja su dist (≤ 0.06·dist < dist·cos(80°)), todėl lygioje vietoje net z20+ leidžia pilną 80° pasvirimą
+    // atstumas nuo žemės skalėja su dist (≤ 0.06·dist < dist·cos(80°)), todėl lygioje vietoje net z20+ leidžia pilną 80° pasvirimą;
+    // jei už centro kyla tikras kalno šlaitas, pridedam papildomą near-plane atsargą, kad kamera nekirptų kiaurai šlaito
     const clearance = Math.min(12, Math.max(1, dist * 0.06));
-    let reqAlt = (map.queryTerrainElevation(camLL) ?? 0) + clearance;
+    const camG = map.queryTerrainElevation(camLL) ?? 0;
+    const slopeBuf = (e: number) => Math.min(45, Math.max(0, e - centerElev) * 0.25);
+    let reqAlt = camG + clearance + slopeBuf(camG);
     for (const f of [0.3, 0.6]) {
       const q: [number, number] = [camLL[0] + (c.lng - camLL[0]) * f, camLL[1] + (c.lat - camLL[1]) * f];
       const elevQ = map.queryTerrainElevation(q) ?? 0;
-      reqAlt = Math.max(reqAlt, centerElev + (elevQ - centerElev) / (1 - f) + clearance);
+      reqAlt = Math.max(reqAlt, centerElev + (elevQ - centerElev) / (1 - f) + clearance + slopeBuf(elevQ));
     }
     const need = reqAlt - camAlt;
     if (need > 0) map.setPitch(Math.max(0, p - Math.min(8, 1.5 + need / 10)));
