@@ -10,14 +10,10 @@ const mercY = (lat: number) => (180 - (180 / Math.PI) * Math.log(Math.tan(Math.P
 const MASK_VS = `attribute vec3 a_pos; uniform mat4 u_matrix;
 void main() { gl_Position = u_matrix * vec4(a_pos, 1.0); }`;
 const MASK_FS = `precision mediump float; void main() { gl_FragColor = vec4(1.0); }`;
-const QUAD_VS = `attribute vec2 a_pos; varying vec2 v_uv;
-void main() { v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
-const QUAD_FS = `precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_color; uniform vec2 u_texel;
-void main() {
-  vec2 o = u_texel * 0.5;
-  float a = (texture2D(u_tex, v_uv - o).a + texture2D(u_tex, v_uv + vec2(o.x, -o.y)).a + texture2D(u_tex, v_uv + vec2(-o.x, o.y)).a + texture2D(u_tex, v_uv + o).a) * 0.25;
-  gl_FragColor = vec4(u_color.rgb, u_color.a * a);
-}`;
+const QUAD_VS = `attribute vec2 a_pos;
+void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+const QUAD_FS = `precision mediump float; uniform vec4 u_color;
+void main() { gl_FragColor = u_color; }`;
 
 function program(gl: WebGL2RenderingContext, vs: string, fs: string) {
   const compile = (type: number, src: string) => {
@@ -39,9 +35,8 @@ export function createShadows(map: MLMap) {
   let sun = { az: 180, alt: 45 }, lastKey = '', timer: number | undefined;
   let gl: WebGL2RenderingContext | null = null;
   let maskProg: WebGLProgram | null = null, quadProg: WebGLProgram | null = null;
-  let uMatrix: WebGLUniformLocation | null = null, uTex: WebGLUniformLocation | null = null, uColor: WebGLUniformLocation | null = null, uTexel: WebGLUniformLocation | null = null;
+  let uMatrix: WebGLUniformLocation | null = null, uColor: WebGLUniformLocation | null = null;
   let vbo: WebGLBuffer | null = null, quadVbo: WebGLBuffer | null = null;
-  let fbo: WebGLFramebuffer | null = null, maskTex: WebGLTexture | null = null, fw = 0, fh = 0;
   let pending: Float32Array | null = null, vertCount = 0;
   // RTC: koordinatės reliatyvios centrui – fp32 pasaulinė matrica z17+ dreba judinant
   let originX = 0, originY = 0;
@@ -62,6 +57,8 @@ export function createShadows(map: MLMap) {
     const ux = -Math.sin(sun.az * R), uy = -Math.cos(sun.az * R);
     const ctr = map.getCenter();
     originX = mercX(ctr.lng); originY = mercY(ctr.lat);
+    const sZ = 1 / (40075016.686 * Math.cos(ctr.lat * R)); // tiksliai atitinka MapLibre mainMatrix Z skalę (pagal centro platumą)
+    const hasTerrain = !!map.getTerrain();
     const verts: number[] = [];
     let n = 0;
     for (const f of feats) {
@@ -74,29 +71,67 @@ export function createShadows(map: MLMap) {
       const rings: number[][][] = g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((c: any) => c[0]) : [];
       for (const ring of rings) {
         if (ring.length < 4) continue;
-        const s = 1 / (40075016.686 * Math.cos(ring[0][1] * R));
+        const cosLat = Math.cos(ring[0][1] * R);
+        const s = 1 / (40075016.686 * cosLat);
+        const kLon = ux / (111320 * cosLat), kLat = uy / 110540;
+        const kMx = ux * s, kMy = -uy * s;
         // tas pats reach() ir h, ir h0 – gretimo aukšto apačia tiksliai sutampa su žemesnio viršūne (jokiu tarpų)
-        const L = Math.min(h / tanAlt, h * LEN_CAP, MAX_LEN), L0 = Math.min(h0 / tanAlt, h0 * LEN_CAP, MAX_LEN);
-        const dx = ux * L * s, dy = -uy * L * s, dx0 = ux * L0 * s, dy0 = -uy * L0 * s;
-        const mx: number[] = [], my: number[] = [];
-        for (const [lon, lat] of ring) { mx.push(mercX(lon)); my.push(mercY(lat)); }
-        const elev = map.queryTerrainElevation([ring[0][0], ring[0][1]]) ?? 0;
-        // queryTerrainElevation jau grąžina exaggeration-pritaikytą aukštį – papildomas exag duodavo dvigubą kilstelėjimą
-        const zz = elev * s;
+        const Lflat = Math.min(h / tanAlt, h * LEN_CAP, MAX_LEN), L0flat = Math.min(h0 / tanAlt, h0 * LEN_CAP, MAX_LEN);
+        const x0: number[] = [], y0: number[] = [], z0: number[] = [];
+        const x1: number[] = [], y1: number[] = [], z1: number[] = [];
+        const perVert = hasTerrain && ring.length <= 16;
+        let bldgElev = 0;
+        if (hasTerrain) {
+          bldgElev = -1e9;
+          for (const [lon, lat] of ring) bldgElev = Math.max(bldgElev, map.queryTerrainElevation([lon, lat]) ?? 0);
+        }
+        // Saulės spindulio sankirta su 3D reljefu: ant stataus kalno šešėlis gula ant šlaito, o ne kybo horizontaliai ore
+        const projectOnSlope = (lon: number, lat: number, hRel: number, lFlat: number): [number, number] => {
+          if (!hasTerrain) return [lFlat, 0];
+          if (hRel <= 0) return [0, (map.queryTerrainElevation([lon, lat]) ?? bldgElev) + 0.8];
+          const topElev = bldgElev + hRel;
+          const cap = Math.min(hRel * LEN_CAP * 1.4, MAX_LEN);
+          let t = Math.min(lFlat, cap), g = bldgElev;
+          for (let k = 0; k < 3; k++) {
+            g = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? bldgElev;
+            const nt = Math.max(0, Math.min(cap, (topElev - g) / tanAlt));
+            if (Math.abs(nt - t) < 0.4) { t = nt; break; }
+            t += (nt - t) * 0.6;
+          }
+          g = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? g;
+          return [t, g + 0.8];
+        };
+        const [defT0] = perVert ? [0] : projectOnSlope(ring[0][0], ring[0][1], h0, L0flat);
+        const [defT1] = perVert ? [0] : projectOnSlope(ring[0][0], ring[0][1], h, Lflat);
+        for (const [lon, lat] of ring) {
+          const bx = mercX(lon) - originX, by = mercY(lat) - originY;
+          let t0: number, e0: number, t1: number, e1: number;
+          if (perVert) {
+            [t0, e0] = projectOnSlope(lon, lat, h0, L0flat);
+            [t1, e1] = projectOnSlope(lon, lat, h, Lflat);
+          } else {
+            t0 = defT0; t1 = defT1;
+            e0 = hasTerrain ? (map.queryTerrainElevation([lon + t0 * kLon, lat + t0 * kLat]) ?? bldgElev) + 0.8 : 0;
+            e1 = hasTerrain ? (map.queryTerrainElevation([lon + t1 * kLon, lat + t1 * kLat]) ?? bldgElev) + 0.8 : 0;
+          }
+          x0.push(bx + t0 * kMx); y0.push(by + t0 * kMy); z0.push(e0 * sZ);
+          x1.push(bx + t1 * kMx); y1.push(by + t1 * kMy); z1.push(e1 * sZ);
+        }
         const flat: number[] = [];
         for (let i = 0; i < ring.length - 1; i++) flat.push(ring[i][0], ring[i][1]);
         const idx = earcut(flat);
         for (let i = 0; i < idx.length; i += 3) {
           const a = idx[i], b = idx[i + 1], c = idx[i + 2];
           // abu pėdsakai ant žemės: apatinis ties min_height projekcija, viršutinis ties height projekcija
-          verts.push(mx[a] + dx0 - originX, my[a] + dy0 - originY, zz, mx[b] + dx0 - originX, my[b] + dy0 - originY, zz, mx[c] + dx0 - originX, my[c] + dy0 - originY, zz);
-          verts.push(mx[a] + dx - originX, my[a] + dy - originY, zz, mx[b] + dx - originX, my[b] + dy - originY, zz, mx[c] + dx - originX, my[c] + dy - originY, zz);
+          verts.push(x0[a], y0[a], z0[a], x0[b], y0[b], z0[b], x0[c], y0[c], z0[c]);
+          verts.push(x1[a], y1[a], z1[a], x1[b], y1[b], z1[b], x1[c], y1[c], z1[c]);
         }
         for (let i = 0; i < ring.length - 1; i++) {
           const j = i + 1;
-          const ax = mx[i] + dx0 - originX, ay = my[i] + dy0 - originY, bx = mx[j] + dx0 - originX, by = my[j] + dy0 - originY;
-          const cx = mx[j] + dx - originX, cy = my[j] + dy - originY, ex = mx[i] + dx - originX, ey = my[i] + dy - originY;
-          verts.push(ax, ay, zz, bx, by, zz, cx, cy, zz, ax, ay, zz, cx, cy, zz, ex, ey, zz);
+          verts.push(
+            x0[i], y0[i], z0[i], x0[j], y0[j], z0[j], x1[j], y1[j], z1[j],
+            x0[i], y0[i], z0[i], x1[j], y1[j], z1[j], x1[i], y1[i], z1[i],
+          );
         }
       }
     }
@@ -111,23 +146,6 @@ export function createShadows(map: MLMap) {
     return 0.27 * fadeIn * (1 - 0.3 * golden) * clamp01((z - MIN_ZOOM) / 1.0);
   }
 
-  function ensureFbo(g: WebGL2RenderingContext, prevFb: WebGLFramebuffer | null) {
-    const k = Math.min(1, 2048 / Math.max(g.drawingBufferWidth, g.drawingBufferHeight));
-    const w = Math.max(1, Math.ceil(g.drawingBufferWidth * k)), h = Math.max(1, Math.ceil(g.drawingBufferHeight * k));
-    if (fbo && fw === w && fh === h) return;
-    if (!fbo) { fbo = g.createFramebuffer(); maskTex = g.createTexture(); }
-    g.bindTexture(g.TEXTURE_2D, maskTex);
-    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, w, h, 0, g.RGBA, g.UNSIGNED_BYTE, null);
-    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR);
-    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
-    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE);
-    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
-    g.bindFramebuffer(g.FRAMEBUFFER, fbo);
-    g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, maskTex, 0);
-    g.bindFramebuffer(g.FRAMEBUFFER, prevFb);
-    fw = w; fh = h;
-  }
-
   const layer: CustomLayerInterface = {
     id: 'building-shadows', type: 'custom', renderingMode: '3d',
     onAdd(_m, ctx) {
@@ -135,35 +153,31 @@ export function createShadows(map: MLMap) {
       maskProg = program(gl, MASK_VS, MASK_FS);
       quadProg = program(gl, QUAD_VS, QUAD_FS);
       uMatrix = gl.getUniformLocation(maskProg, 'u_matrix');
-      uTex = gl.getUniformLocation(quadProg, 'u_tex');
       uColor = gl.getUniformLocation(quadProg, 'u_color');
-      uTexel = gl.getUniformLocation(quadProg, 'u_texel');
       vbo = gl.createBuffer();
       quadVbo = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
       schedule(200);
     },
-    render(ctx, args: CustomRenderMethodInput) {
+    render(_ctx, args: CustomRenderMethodInput) {
       const g = gl;
       if (!g || !maskProg || !quadProg) return;
       if (!pending && (!vertCount || opacity(map.getZoom()) < 0.004)) return;
-      const prevFb = g.getParameter(g.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-      const vp = g.getParameter(g.VIEWPORT) as Int32Array;
       const prevProg = g.getParameter(g.CURRENT_PROGRAM) as WebGLProgram | null;
       const prevAb = g.getParameter(g.ARRAY_BUFFER_BINDING) as WebGLBuffer | null;
-      const prevTex = g.getParameter(g.TEXTURE_BINDING_2D) as WebGLTexture | null;
-      const prevActive = g.getParameter(g.ACTIVE_TEXTURE) as number;
       const prevBlend = g.isEnabled(g.BLEND);
       const prevDepth = g.isEnabled(g.DEPTH_TEST);
+      const prevDepthFunc = g.getParameter(g.DEPTH_FUNC) as number;
       const prevDepthMask = g.getParameter(g.DEPTH_WRITEMASK) as boolean;
+      const prevStencil = g.isEnabled(g.STENCIL_TEST);
       const prevColorMask = g.getParameter(g.COLOR_WRITEMASK) as boolean[];
       const prevSrcRGB = g.getParameter(g.BLEND_SRC_RGB) as number, prevDstRGB = g.getParameter(g.BLEND_DST_RGB) as number;
       const prevSrcA = g.getParameter(g.BLEND_SRC_ALPHA) as number, prevDstA = g.getParameter(g.BLEND_DST_ALPHA) as number;
       const prevEqRGB = g.getParameter(g.BLEND_EQUATION_RGB) as number, prevEqA = g.getParameter(g.BLEND_EQUATION_ALPHA) as number;
-      const prevClear = g.getParameter(g.COLOR_CLEAR_VALUE) as Float32Array;
       const prevScissor = g.isEnabled(g.SCISSOR_TEST);
       const prevCull = g.isEnabled(g.CULL_FACE);
+      const prevPolyOffset = g.isEnabled(g.POLYGON_OFFSET_FILL);
 
       if (pending) {
         g.bindBuffer(g.ARRAY_BUFFER, vbo);
@@ -173,18 +187,26 @@ export function createShadows(map: MLMap) {
       }
       const op = opacity(map.getZoom());
       if (vertCount && op >= 0.004) {
-        ensureFbo(g, prevFb);
-        g.bindFramebuffer(g.FRAMEBUFFER, fbo);
-        g.viewport(0, 0, fw, fh);
-        g.disable(g.DEPTH_TEST);
+        // 1 žingsnis: rašom šešėlių siluetą į stencil buferį su 3D reljefo DEPTH_TEST (kalnai užstoja už jų esančius šešėlius, o persidengimai nesudvigubėja)
         g.disable(g.SCISSOR_TEST);
         g.disable(g.CULL_FACE);
+        g.disable(g.BLEND);
         g.depthMask(false);
-        g.colorMask(true, true, true, true);
-        g.clearColor(0, 0, 0, 0);
-        g.clear(g.COLOR_BUFFER_BIT);
-        g.enable(g.BLEND);
-        g.blendEquation(g.MAX);
+        g.colorMask(false, false, false, false);
+        g.clearStencil(0);
+        g.stencilMask(0xFF);
+        g.clear(g.STENCIL_BUFFER_BIT);
+        g.enable(g.STENCIL_TEST);
+        g.stencilFunc(g.ALWAYS, 1, 0xFF);
+        g.stencilOp(g.KEEP, g.KEEP, g.REPLACE);
+        if (map.getTerrain()) {
+          g.enable(g.DEPTH_TEST);
+          g.depthFunc(g.LEQUAL);
+          g.enable(g.POLYGON_OFFSET_FILL);
+          g.polygonOffset(-2, -2);
+        } else {
+          g.disable(g.DEPTH_TEST);
+        }
         g.useProgram(maskProg);
         // RTC: transliacija sulankstoma float64 tikslumu – shaderis dauginasi tik mažas koordinates (be drebėjimo)
         const m = args.defaultProjectionData.mainMatrix as unknown as number[];
@@ -199,35 +221,34 @@ export function createShadows(map: MLMap) {
         g.vertexAttribPointer(0, 3, g.FLOAT, false, 0, 0);
         g.drawArrays(g.TRIANGLES, 0, vertCount);
 
-        g.bindFramebuffer(g.FRAMEBUFFER, prevFb);
-        g.viewport(vp[0], vp[1], vp[2], vp[3]);
+        // 2 žingsnis: uždažom šešėlio spalvą tik kur stencil == 1 ir iškart išvalom stencil atgal į 0
+        g.disable(g.POLYGON_OFFSET_FILL);
+        g.disable(g.DEPTH_TEST);
+        g.colorMask(true, true, true, true);
+        g.enable(g.BLEND);
         g.blendEquation(g.FUNC_ADD);
         g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
+        g.stencilFunc(g.EQUAL, 1, 0xFF);
+        g.stencilOp(g.ZERO, g.ZERO, g.ZERO);
         g.useProgram(quadProg);
-        g.activeTexture(g.TEXTURE0);
-        g.bindTexture(g.TEXTURE_2D, maskTex);
-        g.uniform1i(uTex, 0);
         g.uniform4f(uColor, 0.075, 0.095, 0.17, op);
-        g.uniform2f(uTexel, 1 / fw, 1 / fh);
         g.bindBuffer(g.ARRAY_BUFFER, quadVbo);
         g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
         g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
         g.disableVertexAttribArray(0);
       }
 
-      g.activeTexture(prevActive);
-      g.bindTexture(g.TEXTURE_2D, prevTex);
       g.useProgram(prevProg);
       g.bindBuffer(g.ARRAY_BUFFER, prevAb);
-      g.bindFramebuffer(g.FRAMEBUFFER, prevFb);
-      g.viewport(vp[0], vp[1], vp[2], vp[3]);
       g.colorMask(prevColorMask[0], prevColorMask[1], prevColorMask[2], prevColorMask[3]);
       g.depthMask(prevDepthMask);
+      g.depthFunc(prevDepthFunc);
       if (prevDepth) g.enable(g.DEPTH_TEST); else g.disable(g.DEPTH_TEST);
+      if (prevStencil) g.enable(g.STENCIL_TEST); else g.disable(g.STENCIL_TEST);
+      if (prevPolyOffset) g.enable(g.POLYGON_OFFSET_FILL); else g.disable(g.POLYGON_OFFSET_FILL);
       if (prevBlend) g.enable(g.BLEND); else g.disable(g.BLEND);
       g.blendFuncSeparate(prevSrcRGB, prevDstRGB, prevSrcA, prevDstA);
       g.blendEquationSeparate(prevEqRGB, prevEqA);
-      g.clearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3]);
       if (prevScissor) g.enable(g.SCISSOR_TEST); else g.disable(g.SCISSOR_TEST);
       if (prevCull) g.enable(g.CULL_FACE); else g.disable(g.CULL_FACE);
     },

@@ -92,7 +92,7 @@ export function createGlobe(container: string): Globe {
     style: basemapStyle(),
     center: [15, 25], zoom: innerWidth < 640 ? 1.1 : 1.9, maxPitch: 80, bearingSnap: 0, hash: 'at',
     attributionControl: false,
-    pixelRatio: Math.min(devicePixelRatio, 2), fadeDuration: 300, maxTileCacheZoomLevels: 3,
+    pixelRatio: Math.min(devicePixelRatio, 2), fadeDuration: 300, maxTileCacheZoomLevels: 6,
     canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
   });
   map.touchZoomRotate.enableRotation();
@@ -169,9 +169,9 @@ export function createGlobe(container: string): Globe {
       tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'] });
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat',
       maxzoom: 15, // palydovas išlieka kol 3D pastatai išauga – tolygus perėjimas
-      paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.04, 'raster-fade-duration': 300,
+      paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.04, 'raster-fade-duration': 0,
         'raster-brightness-max': ['interpolate', ['linear'], ['zoom'], 0, 0.92, 6, 1],
-        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 13, 1, 14.2, 0] } }, firstSymbol);
+        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 13, 1, 14.3, 0] } }, firstSymbol);
 
     // 3D reljefas (AWS Terrarium, nemokamas) + subtilus šešėliavimas vektoriniam žemėlapiui
     const demTiles = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
@@ -179,7 +179,8 @@ export function createGlobe(container: string): Globe {
     map.addSource('dem', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 256, maxzoom: 12 });
     map.addSource('dem-hs', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 256, maxzoom: 14 });
     map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'dem-hs', minzoom: 11,
-      paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#4a4a5a', 'hillshade-highlight-color': '#ffffff' } }, firstSymbol);
+      paint: { 'hillshade-exaggeration': ['interpolate', ['linear'], ['zoom'], 11, 0, 12.5, 0.35],
+        'hillshade-shadow-color': '#4a4a5a', 'hillshade-highlight-color': '#ffffff' } }, firstSymbol);
     if (!new URLSearchParams(location.search).has('noterrain')) map.setTerrain({ source: 'dem', exaggeration: 1.15 });
 
     map.addSource('daynight', { type: 'canvas', canvas: dnCanvas, coordinates: WORLD, animate: false });
@@ -325,11 +326,15 @@ export function createGlobe(container: string): Globe {
   const queueClamp = () => { if (!clampQueued && map.getZoom() > 11) { clampQueued = true; requestAnimationFrame(clampCamera); } };
   map.on('move', queueClamp);
   map.on('sourcedata', e => { if ((e as any).sourceId === 'dem' && (e as any).isSourceLoaded) queueClamp(); });
+  const freeRtt = () => (map as any).terrain?.tileManager?.freeRtt?.();
   map.on('zoom', () => {
     const z = map.getZoom();
     // žemiau z7 tolygiai atleidžiam pitch (rūkas); aukščiau – pastovus 80, be setPitch kick atleidus pirštus
     map.setMaxPitch(z < 7 ? Math.max(0, (z - 4) / 3) * 55 : 80);
+    // MapLibre RenderToTexture neatsižvelgia į zoom pokytį – be freeRtt() gretimos plytelės užstringa su skirtingu sat/vector skaidrumu
+    freeRtt();
   });
+  map.on('zoomend', freeRtt);
 
   // Mobilus pinch release: vienas pirštas pakyla ~30-80 ms anksčiau → MapLibre perduoda 1-piršto pan/inertia kick.
   // 2→1 perėjimo metu trumpam išjungiam dragPan, kad atleidimas sustotų lygiai be trūktelėjimo.
