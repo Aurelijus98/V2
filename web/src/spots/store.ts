@@ -21,7 +21,9 @@ export interface Spot extends SpotLite {
 export interface Comment { id: string; body: string; author: string; created_at: string; mine?: boolean }
 export interface NewSpot { title: string; description: string; author: string; lat: number; lon: number; taken_at?: string | null;
   category: string; approx: boolean; photo: Blob; thumb: Blob; color: string; width: number; height: number }
-export type Sort = 'hot' | 'new' | 'top' | 'near';
+export type Sort = 'foryou' | 'hot' | 'new' | 'top' | 'near';
+/** Ką žmogus darė su vieta – rekomendacijoms (Gorse). read: matė sraute (value – sekundės ekrane). */
+export type FeedEvent = { type: 'read' | 'open' | 'share' | 'navigate' | 'like' | 'comment'; id: string; value?: number };
 export interface FeedQuery { sort: Sort; category?: string; lat?: number; lon?: number; cursor?: string | null; limit?: number }
 export interface Store {
   mode: 'api' | 'offline';
@@ -29,6 +31,8 @@ export interface Store {
   mapSource(): Promise<MapSource>;
   count(): Promise<number>;
   feed(q: FeedQuery): Promise<{ items: Spot[]; next: string | null }>;
+  /** Veiksmai „For you“ srautui: serveryje → Gorse; be serverio – rikiavimas telefone. */
+  track(e: FeedEvent): void;
   /** My votes for a page of spots (API: the feed itself is public and cached, so votes come separately). */
   myVotes?(ids: string[]): Promise<Record<string, number>>;
   get(id: string): Promise<Spot>;
@@ -63,6 +67,16 @@ const hav = (a: number, b: number, c: number, d: number) => {
   return 12742000 * Math.asin(Math.sqrt(x));
 };
 
+// ---- „For you“: šios sesijos / telefono veiksmai (anonimui – sesijos rekomendacijoms, offline – rikiavimui) ----
+const SESSION = 'vm-feed-session';
+type Logged = FeedEvent & { t: number };
+const sessionLog = (): Logged[] => { try { return JSON.parse(localStorage.getItem(SESSION) || '[]'); } catch { return []; } };
+function logEvent(e: FeedEvent) {
+  if (e.type === 'read' && (e.value ?? 0) < 6) return; // trumpas žvilgsnis – ne signalas „patinka“
+  const l = sessionLog().filter(x => !(x.id === e.id && x.type === e.type)); l.push({ ...e, t: Date.now() });
+  try { localStorage.setItem(SESSION, JSON.stringify(l.slice(-60))); } catch { /* */ }
+}
+
 // ================= API =================
 class ApiStore implements Store {
   mode = 'api' as const;
@@ -95,7 +109,25 @@ class ApiStore implements Store {
     return { kind: 'tiles', url: new URL('./tiles/spots/', location.href).href + '{z}/{x}/{y}' };
   }
   async count() { return (await this.req('/stats')).spots as number; }
+  private evq: FeedEvent[] = []; private evT = 0;
+  track(e: FeedEvent) {
+    logEvent(e);
+    if (!this.token || e.type === 'like' || e.type === 'comment') return; // balsai ir komentarai Gorse pasiekia per serverį
+    this.evq.push(e);
+    clearTimeout(this.evT); this.evT = window.setTimeout(() => this.flushEvents(), 4000);
+  }
+  flushEvents() {
+    if (!this.evq.length || !this.token) return;
+    const events = this.evq.splice(0, 60);
+    fetch('./api/feed/events', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + this.token }, body: JSON.stringify({ events }) }).catch(() => {});
+  }
   async feed(q: FeedQuery) {
+    if (q.sort === 'foryou') {
+      const session = sessionLog().slice(-40).map(({ type, id }) => ({ type, id }));
+      const r = await this.req('/feed/foryou', { method: 'POST', body: JSON.stringify({ cursor: q.cursor || '', limit: q.limit ?? 8, category: q.category || undefined, session }) }) as { items: Spot[]; next: string | null };
+      for (const s of r.items) s.my_vote = 0;
+      return r;
+    }
     const p = new URLSearchParams({ sort: q.sort, limit: String(q.limit ?? 8) });
     if (q.cursor) p.set('cursor', q.cursor);
     if (q.category) p.set('category', q.category);
@@ -162,9 +194,32 @@ class OfflineStore implements Store {
   }
   async mapSource(): Promise<MapSource> { await this.load(); return { kind: 'geojson', data: toFC(this.spots) }; }
   async count() { await this.load(); return this.spots.length; }
+  track(e: FeedEvent) { logEvent(e); }
+  // „For you“ be serverio: patikę / ilgai žiūrėti / atidaryti → mėgstamos kategorijos ir regionai; jau matytos – gale
+  private forYou(arr: Spot[]) {
+    const log = sessionLog(), W: Record<string, number> = { like: 3, comment: 3, share: 3, navigate: 2.5, open: 2, read: 1 };
+    const cat: Record<string, number> = {}, near: Spot[] = [], seen = new Set<string>();
+    for (const e of log) { const s = this.spots.find(x => x.id === e.id); if (!s) continue; seen.add(s.id); cat[s.category || "other"] = (cat[s.category || "other"] || 0) + (W[e.type] || 1); if (W[e.type] >= 2) near.push(s); }
+    for (const [id, v] of Object.entries(this.votes)) { const s = this.spots.find(x => x.id === id); if (s) { seen.add(id); cat[s.category || "other"] = (cat[s.category || "other"] || 0) + (v > 0 ? 3 : -3); if (v > 0) near.push(s); } }
+    const tot = Object.values(cat).reduce((a, b) => a + Math.max(0, b), 0) || 1, now = Date.now();
+    const day = Math.floor(now / 864e5); // stabilu per dieną, bet ne visada ta pati tvarka
+    const jitter = (id: string) => { let h = day; for (const c of id) h = (h * 31 + c.charCodeAt(0)) | 0; return ((h >>> 0) % 1000) / 1000; };
+    const score = (s: Spot) => {
+      const pop = Math.log1p(Math.max(0, s.score)) / 4, age = (now - +new Date(s.created_at)) / 864e5;
+      const pref = Math.max(0, cat[s.category || "other"] || 0) / tot * 2.2;
+      const geo = near.length ? Math.max(0, ...near.map(n => 1 - Math.min(1, hav(n.lat, n.lon, s.lat, s.lon) / 800e3))) * 0.8 : 0;
+      return pop + pref + geo + 0.3 / (1 + age / 30) + jitter(s.id) * 0.6 - (seen.has(s.id) ? 3 : 0);
+    };
+    return arr.map(s => [score(s), s] as const).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  }
   async feed(q: FeedQuery) {
     await this.load();
     let arr = this.spots.filter(s => !q.category || s.category === q.category);
+    if (q.sort === 'foryou') {
+      if (!q.cursor) (this as any)._fy = this.forYou(arr); // tvarka fiksuojama visam slinkimui
+      const list: Spot[] = (this as any)._fy || this.forYou(arr), off = Math.max(0, parseInt(q.cursor || '0') || 0), lim = q.limit ?? 8;
+      return { items: list.slice(off, off + lim), next: off + lim < list.length ? String(off + lim) : null };
+    }
     const now = Date.now(), age = (s: Spot) => (now - +new Date(s.created_at)) / 36e5;
     if (q.lat != null) for (const s of arr) s.distance = hav(q.lat, q.lon!, s.lat, s.lon);
     arr = arr.slice().sort(q.sort === 'new' ? (a, b) => +new Date(b.created_at) - +new Date(a.created_at)

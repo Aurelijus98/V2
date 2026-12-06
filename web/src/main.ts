@@ -139,6 +139,7 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   try { s = await store.get(id); } catch { toast('Photo not found'); return; }
   markers.select({ n: s.n, id: s.id, thumb: s.thumb, color: s.color, lon: s.lon, lat: s.lat });
   history.replaceState(null, '', '?spot=' + encodeURIComponent(s.id) + location.hash);
+  store.track({ type: 'open', id: s.id });
   const ratio = s.width && s.height ? s.height / s.width : 0.66, c = catOf(s.category);
   const src = s.source && /^https:\/\//.test(s.source) ? s.source : '', story = s.description ? tidy(s.description) : '';
   const node = document.createElement('article'); node.className = 'spot';
@@ -173,10 +174,10 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   node.querySelector('.hero')!.addEventListener('click', () => openLightbox(full, s.title));
   const on = (a: string, f: () => void) => node.querySelector(`[data-a=${a}]`)?.addEventListener('click', f);
   // Skrydis: kortelė užsidaro, kad būtų matyti visas skrydis ir nusileidimas (žymeklis lieka paryškintas – aišku, kur atskridai)
-  on('fly', () => { flyingAway = true; closeSheet(); flyingAway = false; showMap(); flyToSpot(s.lon, s.lat, false); });
-  on('share', () => shareSpot(s));
+  on('fly', () => { store.track({ type: 'navigate', id: s.id }); flyingAway = true; closeSheet(); flyingAway = false; showMap(); flyToSpot(s.lon, s.lat, false); });
+  on('share', () => { store.track({ type: 'share', id: s.id }); shareSpot(s); });
   // Navigacija mūsų žemėlapyje (be Google): kortelė užsidaro, maršrutas ir nurodymai – programoje
-  on('dir', () => { flyingAway = true; closeSheet(); flyingAway = false; showMap(); nav.start({ lon: s.lon, lat: s.lat, title: s.title, id: s.id }); });
+  on('dir', () => { store.track({ type: 'navigate', id: s.id }); flyingAway = true; closeSheet(); flyingAway = false; showMap(); nav.start({ lon: s.lon, lat: s.lat, title: s.title, id: s.id }); });
   on('talk', () => { expandSheet(); setTimeout(() => { cs.scrollIntoView({ block: 'start', behavior: 'smooth' }); cs.querySelector('input')?.focus({ preventScroll: true }); }, 380); });
   on('copy', async () => { try { await navigator.clipboard.writeText(`${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`); toast('Coordinates copied'); } catch { toast(`${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`); } });
   on('report', async () => {
@@ -369,7 +370,7 @@ $('b-locate').addEventListener('click', () => {
     const ll: [number, number] = [p.coords.longitude, p.coords.latitude];
     if (!meMarker) {
       const el = document.createElement('div'); el.className = 'me-dot';
-      meMarker = new maplibregl.Marker({ element: el }).setLngLat(ll).addTo(map);
+      meMarker = new maplibregl.Marker({ element: el, opacity: '1', opacityWhenCovered: '1' }).setLngLat(ll).addTo(map);
     } else meMarker.setLngLat(ll);
     map.flyTo({ center: ll, zoom: Math.max(map.getZoom(), 15), pitch: 50, duration: 4000, essential: true });
   }, () => toast('Location unavailable – check the permission'), { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
@@ -378,7 +379,7 @@ $('b-locate').addEventListener('click', () => {
 // Lėtas sukimasis, kol niekas neliečia (sustoja palietus, grįžta po 25 s)
 let spinning = !Q.has('nospin'), idleTimer: number | undefined;
 function startSpin() {
-  if (!spinning || map.getZoom() > 3.5 || document.hidden) return;
+  if (!spinning || map.getZoom() > 3.5 || document.hidden || nav.active()) return; // navigacijos metu (ir „skrisk“ lanko peržiūroje) – nesukam
   const c = map.getCenter(); c.lng -= 4;
   map.easeTo({ center: c, duration: 1500, easing: n => n });
 }

@@ -74,7 +74,8 @@ export function createNavigation(d: NavDeps): Navigation {
   document.body.append(top, panel, recenter, speedo, notice);
   const saveProfile = () => { try { localStorage.setItem(PREFS, JSON.stringify({ vehicle: prof.vehicle, bike: prof.bike, avoid: prof.avoid })); } catch { /* */ } };
   const puckEl = document.createElement('div'); puckEl.className = 'nav-me'; puckEl.innerHTML = '<i class="cone"></i><i class="dot"></i>';
-  const puck = new maplibregl.Marker({ element: puckEl, rotationAlignment: 'map', pitchAlignment: 'map' });
+  // opacityWhenCovered: savo vietos niekada neblukinam (MapLibre „uždengtumą“ skaičiuoja pagal reljefo gylio buferį, kuris pas mus gali būti pasenęs)
+  const puck = new maplibregl.Marker({ element: puckEl, rotationAlignment: 'map', pitchAlignment: 'map', opacity: '1', opacityWhenCovered: '1' });
 
   // ---------- žemėlapio sluoksniai ----------
   const SRC = 'nav-route';
@@ -133,8 +134,12 @@ export function createNavigation(d: NavDeps): Navigation {
     const now = performance.now();
     if (!force && now - lastLine < 4000) return; // GeoJSON perpjaustymas + reljefo RTT – ne dažniau nei kas 4 s
     lastLine = now;
-    const rest = state === 'nav' && along > 0 ? [snap(route, pos!, lastIdx).pt, ...route.coords.slice(lastIdx + 1)] : route.coords;
+    const sn = pos ? snap(route, pos, lastIdx) : null;
+    const rest = state === 'nav' && along > 0 && sn ? [sn.pt, ...route.coords.slice(lastIdx + 1)] : route.coords;
+    // stoviu toliau nuo kelio (namie, aikštelėje) – punktyras nuo manęs iki maršruto, kad būtų aišku, kur eiti
+    const link = pos && sn && sn.off > 15 && sn.off < 3000 ? [{ type: 'Feature', properties: { k: 'direct' }, geometry: { type: 'LineString', coordinates: [pos, sn.pt] } }] : [];
     (map.getSource(SRC) as any)?.setData({ type: 'FeatureCollection', features: [
+      ...link,
       { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: rest.length > 1 ? rest : route.coords.slice(-2) } },
       { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: route.coords[route.coords.length - 1] } }] });
   }
@@ -189,7 +194,7 @@ export function createNavigation(d: NavDeps): Navigation {
     else sum = `<div class="np-sum"><div><b>${fmtTime(route.time)}</b><small>${fmtDist(route.dist)} · arrive ${clock(route.time)}</small></div>
         <button class="np-opt" data-a="options" aria-label="Route options">${svg('<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>')}</button></div>${chips(route)}`;
     const actions = fail
-      ? `<div class="np-row">${fail.offerDrive ? `<button class="np-btn" data-a="drive">${v.icon} Try ${v.label.toLowerCase()}</button>` : ''}<button class="btn wide" data-a="fly">✈ Fly there</button></div>`
+      ? `<div class="np-row split">${fail.offerDrive ? `<button class="np-btn" data-a="drive">${v.icon} Try ${v.label.toLowerCase()}</button>` : ''}<button class="btn wide" data-a="fly">✈ Fly there</button></div>`
       : `<div class="np-row"><button class="btn wide" data-a="go" ${route && !err ? '' : 'disabled'}>Start</button></div>`;
     panel.innerHTML = head + sum + actions + (shareBtn && route && !fail ? `<div class="np-row">${shareBtn}</div>` : '');
   }
@@ -213,6 +218,8 @@ export function createNavigation(d: NavDeps): Navigation {
     if (vig.length) c.push(`<span class="chip warn">🎫 Vignette: ${vig.map(a => esc(countryName(a))).join(', ')}</span>`);
     else if (r.highways && r.mode === 'auto') c.push('<span class="chip">🛣 Motorways</span>');
     if (r.restricted) c.push('<span class="chip">⏱ Time-restricted roads</span>');
+    if (r.mode !== 'auto' && r.time > 9 * 3600) c.push(`<span class="chip">🗓 About ${Math.max(2, Math.round(r.time / (6 * 3600)))} days at 6 h a day</span>`);
+    if (r.stages > 1) c.push(`<span class="chip dim">Planned in ${r.stages} stages</span>`);
     if (r.mode === 'auto' && VEHICLES[prof.vehicle.kind].dims) { const x = prof.vehicle; c.push(`<span class="chip ok">✓ Fits ${x.height} m · ${x.weight} t · ${x.length} m${x.hazmat ? ' · hazmat' : ''}</span>`); }
     const avoided = [prof.avoid.tolls && 'tolls', prof.avoid.highways && 'motorways', prof.avoid.ferries && 'ferries', prof.avoid.unpaved && r.mode === 'auto' && 'unpaved'].filter(Boolean);
     if (avoided.length) c.push(`<span class="chip dim">Avoiding ${avoided.join(', ')}</span>`);
@@ -327,6 +334,7 @@ export function createNavigation(d: NavDeps): Navigation {
     if (!map.getLayer('nav-line')) ensureLayers();
     requestWake();
     progress(); drawRoute(true); render(); camera(true);
+    setTimeout(() => camera(true), 1300); // dar kartą, kai po nauju vaizdu įsikelia reljefas (iš toli skrendant aukštis pasikeičia)
     say(route.steps[0]?.verbal || '');
     report(true);
     loadLimits();

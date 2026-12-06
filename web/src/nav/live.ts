@@ -9,7 +9,7 @@ export function followLive(globe: Globe, gps: GpsApi, token: string, o: { toast(
   const card = Object.assign(document.createElement('div'), { id: 'live-card' });
   document.body.append(card);
   const el = document.createElement('div'); el.className = 'live-me';
-  const marker = new maplibregl.Marker({ element: el, anchor: 'center' });
+  const marker = new maplibregl.Marker({ element: el, anchor: 'center', opacity: '1', opacityWhenCovered: '1' });
   let first = true, added = false, timer = 0, last: { lat: number; lon: number; t: string } | null = null, name = '', active = true, stopped = false;
 
   const SRC = 'live-trail';

@@ -39,7 +39,7 @@ export function voteWidget(s: Spot, store: Store, vertical = false) {
     if (!(await ensureName())) return;
     const next = (s.my_vote === v ? 0 : v) as -1 | 0 | 1, prev = { score: s.score, my: s.my_vote };
     s.score += next - s.my_vote; s.my_vote = next; paint(); navigator.vibrate?.(8);
-    try { const r = await store.vote(s.id, next); s.score = r.score; s.my_vote = r.my_vote; paint(); listeners.forEach(l => l(s.id, s.score, s.my_vote)); }
+    try { const r = await store.vote(s.id, next); s.score = r.score; s.my_vote = r.my_vote; paint(); listeners.forEach(l => l(s.id, s.score, s.my_vote)); if (next === 1) store.track({ type: 'like', id: s.id }); }
     catch (e: any) { s.score = prev.score; s.my_vote = prev.my; paint(); toast(e.message); }
   };
   up.onclick = e => { e.stopPropagation(); cast(1); }; down.onclick = e => { e.stopPropagation(); cast(-1); };
@@ -72,7 +72,7 @@ export function commentsSection(s: Spot, store: Store, onCount?: (n: number) => 
     e.preventDefault(); const body = inp.value.trim(); if (!body) return;
     if (!(await ensureName())) return;
     const btn = form.querySelector('button')!; btn.disabled = true;
-    try { const c = await store.comment(s.id, body); ul.querySelector('.empty')?.remove(); ul.append(row(c)); inp.value = ''; n++; cnt.textContent = String(n); s.comments_count = n; onCount?.(n); }
+    try { const c = await store.comment(s.id, body); ul.querySelector('.empty')?.remove(); ul.append(row(c)); inp.value = ''; n++; cnt.textContent = String(n); s.comments_count = n; onCount?.(n); store.track({ type: 'comment', id: s.id }); }
     catch (er: any) { toast(er.message); } finally { btn.disabled = false; }
   };
   return el;

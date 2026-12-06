@@ -271,6 +271,7 @@ body.nav-driving #brand,body.nav-driving #tabs,body.nav-driving .maplibregl-ctrl
 .np-wait .spin{width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.2);border-top-color:var(--acc);animation:spin .9s linear infinite;flex:none}
 .np-row{display:flex;gap:8px;margin-top:12px}
 .np-row .btn.wide{margin:0;font-size:16px}
+.np-row.split>*{flex:1 1 0;min-width:0;white-space:nowrap}
 .np-btn{flex:1;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--txt);border-radius:12px;padding:11px;font-size:14px;font-weight:600}
 .np-btn.live{background:rgba(255,77,109,.16);border-color:rgba(255,77,109,.5);color:#ff8fa3}
 .np-ico{flex:none;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.1);font-size:18px}

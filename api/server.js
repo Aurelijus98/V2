@@ -7,6 +7,7 @@ import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { registerGps } from './gps.js';
+import { registerRecommend } from './recommend.js';
 
 const { DATABASE_URL, UPLOAD_DIR = './uploads', PUBLIC_UPLOAD_URL = '/uploads', PORT = 3001 } = process.env;
 const db = new pg.Pool({ connectionString: DATABASE_URL, max: +(process.env.PG_POOL_MAX || 20), idleTimeoutMillis: 30_000 });
@@ -69,6 +70,7 @@ function memo(max) {
   };
 }
 const tileCache = memo(5000), feedCache = memo(2000), statCache = memo(10);
+let rec = null; // Gorse hooks (recommend.js), set below
 
 // ---------------- Images ----------------
 // EXIF rotation applied, all metadata (GPS!) stripped. Three WebP sizes, encoded in parallel on libuv threads:
@@ -170,7 +172,9 @@ async function insertSpot(f, img, userId = null) {
      RETURNING id`,
     [title, clean(f.description, 5000), clean(f.author, 60), lon, lat, plon, plat, img.photo, img.photo_m ?? null, img.thumb, img.width, img.height, img.color,
      takenAt(f.taken_at), category, approx, userId]);
-  return getSpot(rows[0].id, userId);
+  const spot = await getSpot(rows[0].id, userId);
+  rec?.item({ ...spot, lat: plat, lon: plon, hidden: false });
+  return spot;
 }
 async function getSpot(id, uid) {
   const { rows } = await db.query(`SELECT ${SPOT_COLS('$2::uuid')} FROM spots s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = $1 AND NOT s.hidden`, [id, uid]);
@@ -213,8 +217,8 @@ app.get('/tiles/spots/:z/:x/:y', async (req, reply) => {
 // Feed: hot | new | top | near (+ category). Keyset pagination: every page is an index range scan,
 // as fast at page 500 as at page 1. The response has no per-user fields, so nginx and a CDN can cache it;
 // the client fetches its own votes for the page with /api/me/votes.
-app.get('/api/feed', async (req, reply) => {
-  const q = req.query, limit = Math.min(30, Math.max(1, +q.limit || 10));
+async function feedPage(q) {
+  const limit = Math.min(30, Math.max(1, +q.limit || 10));
   const sort = ['hot', 'new', 'top', 'near'].includes(q.sort) ? q.sort : 'hot';
   const category = CATEGORIES.includes(q.category) ? q.category : null;
   // near: position rounded to ~100 m, so nearby people share cache entries
@@ -225,7 +229,7 @@ app.get('/api/feed', async (req, reply) => {
   const cur = /^-?[\d.eE+-]+(_\d+)?$/.test(curStr) ? curStr.split('_').map(Number) : [];
   const curOk = cur.length > 0 && cur.every(Number.isFinite);
   const key = [effSort, category, hasLoc ? lat + ',' + lon : '', curOk ? curStr : '', limit].join('|');
-  const page = await feedCache(key, 5_000, async () => {
+  return feedCache(key, 5_000, async () => {
     const params = [limit];
     const p = v => { params.push(v); return '$' + params.length; };
     const where = ['NOT s.hidden'];
@@ -254,9 +258,22 @@ app.get('/api/feed', async (req, reply) => {
     for (const r of rows) delete r.hot;
     return { items: rows, next };
   });
+}
+// Feed: hot | new | top | near (+ category). Keyset pagination: every page is an index range scan,
+// as fast at page 500 as at page 1. The response has no per-user fields, so nginx and a CDN can cache it;
+// the client fetches its own votes for the page with /api/me/votes. ("For you" – personal, see recommend.js.)
+app.get('/api/feed', async (req, reply) => {
+  const page = await feedPage(req.query);
   reply.header('Cache-Control', PUBLIC);
   return page;
 });
+// Spots by id, in the given order (recommendations)
+async function spotsByIds(ids) {
+  const { rows } = await db.query(`SELECT ${PUBLIC_COLS}, ST_X(s.public_geom) AS lon, ST_Y(s.public_geom) AS lat, NULL::float8 AS distance
+    FROM spots s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = ANY($1::uuid[]) AND NOT s.hidden`, [ids]);
+  const by = new Map(rows.map(r => [r.id, r]));
+  return ids.map(id => by.get(id)).filter(Boolean);
+}
 
 app.get('/api/spots/:id', async (req, reply) => {
   if (!isId(req.params.id)) return reply.code(400).send({ error: 'bad id' });
@@ -287,6 +304,7 @@ app.post('/api/spots/:id/vote', { config: { rateLimit: { max: 300, timeWindow: '
   else if (v === 1 || v === -1) await db.query(`INSERT INTO votes (user_id, spot_id, value) VALUES ($1,$2,$3)
     ON CONFLICT (user_id, spot_id) DO UPDATE SET value = EXCLUDED.value WHERE votes.value <> EXCLUDED.value`, [req.user.id, req.params.id, v]);
   else return reply.code(400).send({ error: 'value must be -1, 0 or 1' });
+  rec?.vote(req.user.id, req.params.id, v);
   const { rows } = await db.query('SELECT score FROM spots WHERE id = $1', [req.params.id]);
   return { score: rows[0]?.score ?? 0, my_vote: v };
 });
@@ -303,6 +321,7 @@ app.post('/api/spots/:id/comments', { config: { rateLimit: { max: 60, timeWindow
   const body = clean(req.body?.body, 1000); if (!body) return reply.code(400).send({ error: 'Empty comment' });
   const { rows } = await db.query(`INSERT INTO comments (spot_id, user_id, body) VALUES ($1,$2,$3)
     RETURNING id, body, created_at, true AS mine`, [req.params.id, req.user.id, body]);
+  rec?.comment(req.user.id, req.params.id);
   return reply.code(201).send({ ...rows[0], author: req.user.display_name || 'Explorer' });
 });
 
@@ -340,6 +359,9 @@ async function seed() {
 
 // ---------------- GPS (Traccar) ----------------
 registerGps(app, db, { needUser });
+
+// ---------------- "For you" feed (Gorse recommender) ----------------
+rec = registerRecommend(app, db, { feedPage, spotsByIds });
 
 // ---------------- Start / stop ----------------
 await migrate();

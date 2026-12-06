@@ -1,0 +1,94 @@
+# Gorse (https://gorse.io) – open-source recommender for the VeroMaps feed ("For you").
+# Version 0.5.11. Stores (Postgres, own database "gorse") and API key come from the environment
+# (GORSE_DATA_STORE, GORSE_CACHE_STORE, GORSE_SERVER_API_KEY, GORSE_DASHBOARD_*), see docker-compose.yml.
+#
+# What the API sends:
+#   items    – every photo/place: categories = [category], labels.tags = [category, region cells], timestamp, comment = title
+#   feedback – like (▲ vote), comment, share, open (details opened), navigate (Directions / Fly there),
+#              read (seen in the feed; value = seconds on screen)
+
+[database]
+cache_store = "postgres://gorse:gorse@db:5432/gorse?sslmode=disable"
+data_store = "postgres://gorse:gorse@db:5432/gorse?sslmode=disable"
+
+[database.postgres]
+max_open_conns = 16
+max_idle_conns = 8
+conn_max_lifetime = "5m"
+
+[master]
+port = 8086
+host = "0.0.0.0"
+http_port = 8088
+http_host = "0.0.0.0"
+n_jobs = 2
+meta_timeout = "10s"
+
+[server]
+default_n = 20
+clock_error = "5s"
+auto_insert_user = true
+# only places that exist in VeroMaps can be recommended
+auto_insert_item = false
+cache_expire = "10s"
+
+[recommend]
+cache_size = 300
+cache_expire = "72h"
+context_size = 100
+active_user_ttl = 0
+
+[recommend.data_source]
+# watched for 6 s or more counts as "liked it" too; a short look is an implicit "not interested"
+positive_feedback_types = ["like", "comment", "share", "navigate", "open", "read>=6"]
+read_feedback_types = ["read"]
+positive_feedback_ttl = 0
+item_ttl = 0
+
+# popular in the last two weeks (likes and comments weigh more than opening)
+[[recommend.non-personalized]]
+name = "trending"
+score = "count(feedback, .FeedbackType == 'like' || .FeedbackType == 'comment' || .FeedbackType == 'share') * 2 + count(feedback, .FeedbackType == 'open' || .FeedbackType == 'navigate')"
+filter = "(now() - item.Timestamp).Hours() < 336"
+
+# places like this one: same kind of place and the same region
+[[recommend.item-to-item]]
+name = "similar"
+type = "tags"
+column = "item.Labels.tags"
+
+# people who liked the same places
+[[recommend.user-to-user]]
+name = "neighbors"
+type = "items"
+
+[recommend.collaborative]
+type = "mf"
+fit_period = "60m"
+fit_epoch = 100
+optimize_period = "360m"
+optimize_trials = 10
+
+[recommend.collaborative.early_stopping]
+patience = 10
+
+[recommend.replacement]
+enable_replacement = false
+positive_replacement_decay = 0.8
+read_replacement_decay = 0.6
+
+[recommend.ranker]
+type = "fm"
+cache_expire = "24h"
+recommenders = ["latest", "collaborative", "non-personalized/trending", "item-to-item/similar", "user-to-user/neighbors"]
+fit_period = "60m"
+fit_epoch = 100
+optimize_period = "360m"
+optimize_trials = 10
+
+[recommend.ranker.early_stopping]
+patience = 10
+
+# new people (no history yet): trending, then newest
+[recommend.fallback]
+recommenders = ["non-personalized/trending", "latest"]

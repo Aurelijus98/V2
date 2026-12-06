@@ -28,6 +28,9 @@ services:
       TRACCAR_OSMAND_URL: http://traccar:5055
       TRACCAR_USER: ${TRACCAR_USER:-api@veromaps.local}
       TRACCAR_PASSWORD: ${TRACCAR_PASSWORD:-change-me-in-dot-env}
+      # "For you" feed: our own Gorse recommender (see the gorse service). Unset GORSE_URL → the feed falls back to "hot".
+      GORSE_URL: http://gorse:8088
+      GORSE_API_KEY: ${GORSE_API_KEY:-change-me-in-dot-env}
     volumes: [uploads:/data/uploads]
     depends_on: { db: { condition: service_healthy } }
     restart: unless-stopped
@@ -61,6 +64,27 @@ services:
     volumes: [traccarlogs:/opt/traccar/logs]
     depends_on: { traccar-db: { condition: service_completed_successfully } }
     healthcheck: { test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/api/server >/dev/null"], interval: 10s, start_period: 60s, retries: 12 }
+    restart: unless-stopped
+  # ---- "For you" feed: our own Gorse recommender (https://gorse.io) ----
+  # Learns from likes, comments, shares, opens, Directions/Fly and how long a card was on screen;
+  # the API syncs places and feedback and asks it for each person's feed. Data lives in a separate "gorse" database.
+  gorse-db:   # one-shot: creates the "gorse" database if it does not exist yet
+    image: postgis/postgis:16-3.4
+    entrypoint: ["sh", "-c", "psql -h db -U terra -d terra -tAc \"SELECT 1 FROM pg_database WHERE datname='gorse'\" | grep -q 1 || psql -h db -U terra -d terra -c 'CREATE DATABASE gorse'"]
+    environment: { PGPASSWORD: terra }
+    depends_on: { db: { condition: service_healthy } }
+    restart: on-failure
+  gorse:
+    image: zhenghaoz/gorse-in-one:0.5.11
+    environment:
+      GORSE_DATA_STORE: postgres://terra:terra@db:5432/gorse?sslmode=disable
+      GORSE_CACHE_STORE: postgres://terra:terra@db:5432/gorse?sslmode=disable
+      GORSE_SERVER_API_KEY: ${GORSE_API_KEY:-change-me-in-dot-env}
+      GORSE_DASHBOARD_USER_NAME: ${GORSE_DASHBOARD_USER:-admin}
+      GORSE_DASHBOARD_PASSWORD: ${GORSE_DASHBOARD_PASSWORD:-change-me-in-dot-env}
+    volumes: [./gorse/config.toml:/etc/gorse/config.toml:ro]
+    ports: ["127.0.0.1:8088:8088"]   # Gorse dashboard (models, what it recommends) – local only (SSH tunnel)
+    depends_on: { gorse-db: { condition: service_completed_successfully } }
     restart: unless-stopped
   # ---- Own routing (Valhalla, OpenStreetMap) – optional: `docker compose --profile routing up -d` ----
   # First start downloads ROUTING_PBF and builds routing tiles (a country: minutes; a continent: hours, lots of RAM).

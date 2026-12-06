@@ -42,6 +42,7 @@ export interface Crossing { at: number; from: Admin; to: Admin } // at – koord
 export interface Route {
   coords: LngLat[]; cum: number[]; dist: number; time: number; steps: Step[]; mode: Mode; profile: Profile;
   tolls: boolean; highways: boolean; ferry: boolean; restricted: boolean; admins: Admin[]; crossings: Crossing[]; router: string;
+  stages: number; // >1 – ilga kelionė dviračiu/pėsčiomis, suplanuota etapais (serverio vienos užklausos riba)
 }
 export interface Limit { from: number; to: number; kph: number } // m nuo maršruto pradžios; kph 0 – nežinoma, 999 – be ribos
 
@@ -106,16 +107,28 @@ function costingFor(p: Profile): { costing: string; costing_options: any } {
   }
 }
 
-export async function getRoute(from: LngLat, to: LngLat, p: Profile, opts: { server: boolean; heading?: number | null; signal?: AbortSignal }): Promise<Route> {
-  const start: any = { lat: from[1], lon: from[0] };
-  if (opts.heading != null && p.mode !== 'pedestrian') { start.heading = Math.round(opts.heading); start.heading_tolerance = 60; }
-  const q = { locations: [start, { lat: to[1], lon: to[0] }], ...costingFor(p), admin_crossings: true, turn_lanes: p.mode === 'auto',
+type Opts = { server: boolean; heading?: number | null; signal?: AbortSignal };
+
+export async function getRoute(from: LngLat, to: LngLat, p: Profile, opts: Opts): Promise<Route> {
+  try { return await routeOnce([from, to], p, opts); }
+  catch (e) {
+    // Maršrutizatorius vienoje užklausoje dviračiui/pėsčiomis leidžia tik kelis šimtus km (viešame serveryje ~200–300).
+    // Žmonės tūkstančius km numina – tad planuojam etapais per kelių koridorių ir sujungiam į vieną maršrutą.
+    if (e instanceof RouteError && e.code === 154 && p.mode !== 'auto') return staged(from, to, p, opts, e);
+    throw e;
+  }
+}
+
+async function routeOnce(points: LngLat[], p: Profile, opts: Opts): Promise<Route> {
+  const locs: any[] = points.map(([lon, lat]) => ({ lat, lon }));
+  if (opts.heading != null && p.mode !== 'pedestrian') { locs[0].heading = Math.round(opts.heading); locs[0].heading_tolerance = 60; }
+  const q = { locations: locs, ...costingFor(p), admin_crossings: true, turn_lanes: p.mode === 'auto',
     directions_options: { units: 'kilometers', language: 'en-US' } };
   const qs = '?json=' + encodeURIComponent(JSON.stringify(q)); // GET – be CORS „preflight“ užklausos
   let last: Error = new RouteError('Routing service unavailable');
   for (const base of candidates(opts.server)) {
     let r: Response;
-    try { r = await fetch(base + qs, { signal: opts.signal ?? AbortSignal.timeout(20000) }); }
+    try { r = await fetch(base + qs, { signal: opts.signal ?? AbortSignal.timeout(25000) }); }
     catch (e: any) { if (e?.name === 'AbortError' && opts.signal?.aborted) throw e; last = new RouteError('Routing service unavailable'); continue; }
     const j: any = await r.json().catch(() => null);
     if (r.ok && j?.trip?.legs?.length) { preferred = base; return parse(j.trip, p, base); }
@@ -124,6 +137,55 @@ export async function getRoute(from: LngLat, to: LngLat, p: Profile, opts: { ser
     last = new RouteError(`Routing service error (${r.status})`);
   }
   throw last;
+}
+
+const MAX_STAGED = 6000e3; // tiesia linija; toliau – tikrai kitas žemynas
+async function staged(from: LngLat, to: LngLat, p: Profile, opts: Opts, e: RouteError): Promise<Route> {
+  if (dist(from, to) > MAX_STAGED) throw e;
+  // riba iš klaidos teksto („…max distance limit: 250000 meters“); jos tikrinamas atstumas – tiesiomis tarp taškų
+  const lim = +(e.message.match(/(\d+)\s*m/)?.[1] || 0) || (p.mode === 'pedestrian' ? 100e3 : 200e3);
+  const step = lim * 0.8;
+  // koridorius: automobilio maršrutas be greitkelių (panašus į dviračio/pėsčiojo kryptį); jo nėra → kelio išvis nėra
+  const corridor = await routeOnce([from, to], { ...p, mode: 'auto', vehicle: vehicleOf('car'), avoid: { ...p.avoid, highways: true, tolls: true } }, opts);
+  const total = corridor.cum[corridor.cum.length - 1], pts: LngLat[] = [from];
+  for (let d = step; d < total - step * 0.3; d += step) pts.push(pointAt(corridor, d));
+  pts.push(to);
+  if (pts.length > 40) throw e;
+  // etapai lygiagrečiai (po 2 – neapkraunam viešo serverio)
+  const legs: Route[] = new Array(pts.length - 1);
+  let next = 0;
+  await Promise.all([0, 1].map(async () => {
+    while (next < legs.length) { const i = next++; legs[i] = await routeOnce([pts[i], pts[i + 1]], p, { ...opts, heading: i === 0 ? opts.heading : null }); }
+  }));
+  return merge(legs, p);
+}
+function pointAt(r: Route, d: number): LngLat {
+  let i = 0; while (i < r.cum.length - 2 && r.cum[i + 1] < d) i++;
+  const a = r.coords[i], b = r.coords[i + 1], seg = r.cum[i + 1] - r.cum[i] || 1, t = Math.max(0, Math.min(1, (d - r.cum[i]) / seg));
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+/** Etapai → vienas maršrutas: tarpiniai „atvykote“ išmetami, kito etapo „pradėkite“ tampa „tęskite“. */
+function merge(legs: Route[], p: Profile): Route {
+  const coords: LngLat[] = [], steps: Step[] = [], admins: Admin[] = [], crossings: Crossing[] = [];
+  let time = 0, dst = 0;
+  legs.forEach((l, k) => {
+    const off = coords.length ? coords.length - 1 : 0;
+    coords.push(...(coords.length ? l.coords.slice(1) : l.coords));
+    l.steps.forEach((st, j) => {
+      const last = j === l.steps.length - 1, first = j === 0;
+      if (last && k < legs.length - 1 && st.type >= 4 && st.type <= 6) return;
+      const s2 = { ...st, at: off + st.at };
+      if (first && k > 0 && st.type >= 1 && st.type <= 3) { s2.type = 8; s2.text = s2.verbal = st.street ? `Continue on ${st.street}.` : 'Continue straight.'; }
+      steps.push(s2);
+    });
+    for (const a of l.admins) if (!admins.some(b => b.code === a.code)) admins.push(a);
+    for (const x of l.crossings) { const prev = crossings[crossings.length - 1]; if (!prev || prev.to.code !== x.to.code) crossings.push({ ...x, at: off + x.at }); } // ta pati siena dviejuose etapuose – vieną kartą
+    time += l.time; dst += l.dist;
+  });
+  const cum = [0];
+  for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + dist(coords[i - 1], coords[i]));
+  return { coords, cum, dist: dst, time, steps, mode: p.mode, profile: p, tolls: legs.some(l => l.tolls), highways: legs.some(l => l.highways), ferry: legs.some(l => l.ferry),
+    restricted: legs.some(l => l.restricted), admins, crossings, router: legs[0].router, stages: legs.length };
 }
 
 function parse(trip: any, p: Profile, router: string): Route {
@@ -151,7 +213,7 @@ function parse(trip: any, p: Profile, router: string): Route {
   const ts = trip.summary || {};
   return { coords, cum, dist: (ts.length ?? cum[cum.length - 1] / 1000) * 1000, time: ts.time ?? 0, steps, mode: p.mode, profile: p,
     tolls: tolls || !!ts.has_toll, highways: highways || !!ts.has_highway, ferry: ferry || !!ts.has_ferry, restricted: restricted || !!ts.has_time_restrictions,
-    admins, crossings, router };
+    admins, crossings, router, stages: 1 };
 }
 
 /** Kodėl maršruto nėra – žmonių kalba ir ką siūlyti (kitas žemynas, per toli pėsčiomis, šalia nėra kelių…). */
@@ -159,7 +221,6 @@ export function explain(e: RouteError, p: Profile, beeline: number): { title: st
   const far = fmtDist(beeline), drive = p.mode !== 'auto';
   switch (e.code) {
     case 154: // tam transportui per toli (viešas serveris: pėsčiomis ~250 km, dviračiu ~500 km, mašina ~5000 km)
-      if (drive) return { title: p.mode === 'pedestrian' ? 'Too far to walk' : 'Too far to cycle', text: `It's ${far} away – try driving instead.`, offerDrive: true, direct: false };
       return { title: 'Too far for road directions', text: `It's ${far} away, likely on another continent. Fly there on the globe instead.`, offerDrive: false, direct: true };
     case 170: case 442: case 443:
       return { title: 'No road leads there', text: beeline > 300e3 ? `It's ${far} away across the sea – no road connects you with this place.`
@@ -244,7 +305,11 @@ export function snap(r: Route, p: LngLat, from = 0): { i: number; off: number; a
 }
 
 export const fmtDist = (m: number) => m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : m < 9500 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000).toLocaleString('en')} km`;
-export const fmtTime = (s: number) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + ' min' : ''}`.trim(); };
+export const fmtTime = (s: number) => {
+  const m = Math.max(1, Math.round(s / 60));
+  if (m >= 48 * 60) { const h = Math.round(m / 60); return `${Math.floor(h / 24)} d ${h % 24 ? (h % 24) + ' h' : ''}`.trim(); }
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + ' min' : ''}`.trim();
+};
 
 /** Manevro rodyklės pasukimas laipsniais (0 – tiesiai), arba specialūs ženklai. */
 export function arrowFor(type: number): { rot: number; kind: 'arrow' | 'uturn' | 'flag' | 'round' | 'ferry' } {

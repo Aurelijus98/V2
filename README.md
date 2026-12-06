@@ -3,7 +3,7 @@
 People share photos of places (especially hidden ones) along with their history. Others scroll through them in a **feed** or explore them on the **3D globe**, upvote them, comment and share them.
 
 ## Social features
-- **Feed** (`?view=feed`): vertical, reels-style scrolling. Sort by 🔥 Hot / ✨ New / 🏆 Top / 📍 Near me, and filter by category (Secret, History, Nature, Viewpoint, Abandoned, Water, Urban). Loads more as you scroll; double-tap a photo to upvote ▲.
+- **Feed** (`?view=feed`): vertical, reels-style scrolling. Sort by ✨ For you (default, personal recommendations; see below) / 🔥 Hot / 🆕 New / 🏆 Top / 📍 Near me, and filter by category (Secret, History, Nature, Viewpoint, Abandoned, Water, Urban). Loads more as you scroll; double-tap a photo to upvote ▲.
 - **Votes** ▲▼ and **comments**: optimistic UI, synced between the feed and the detail panel.
 - **Secret spots** 🤫: the public sees only an approximate location (shifted 150–400 m); only the author sees the exact one, and the Directions link is hidden.
 - **Story & history**: long text (up to 5000 characters). Sample spots include Wikipedia intros.
@@ -60,7 +60,11 @@ On start the API applies any new files in `api/migrations/` (in order, once each
 **Directions** opens navigation inside the app, on our own 3D map:
 - the route is drawn on the map (dotted when walking), with walk / bike / drive and the time, distance and arrival time;
 - **Start** follows the phone's GPS: the next turn is shown at the top, with optional voice guidance; the screen stays on;
-- leaving the route recalculates it; on arrival you get a message and the place's card.
+- leaving the route recalculates it; on arrival you get a message and the place's card;
+- **vehicles**: car, motorcycle, moped, camper and truck (height, width, length, weight, axle load, hazardous goods), so low bridges, weight limits and truck bans are avoided; bike types (hybrid, road, mountain, e-bike); avoid tolls, motorways, ferries or unpaved roads;
+- the route summary shows border crossings, ferries, tolls, vignette countries, motorways and time-restricted roads; while driving: the speed limit (red when you are faster), lane arrows and a notice at each border;
+- **long walks and bike tours** (hundreds or thousands of km) are planned in stages, so the router's per-request distance limit does not block them;
+- **no route** (another continent, an island, open sea) shows why, the distance and direction in a straight line, the flight time, and **✈ Fly there** on the globe.
 
 Routes come from **Valhalla** (open source, OpenStreetMap data):
 - `docker compose --profile routing up -d` runs our own router, served at `/route`;
@@ -101,6 +105,22 @@ cd web && npm ci && API_URL=http://localhost:3001 npm run dev
 - **＋ Add a photo:** reads GPS from EXIF; without GPS you tap the globe; the pin can be dragged; the image is resized in the browser before upload (fast on mobile data).
 - Deep links: `?spot=<id>`, camera `#at=zoom/lat/lon/bearing/pitch`, time `?t=2026-06-21T20:00Z`.
 - Safe areas (notch), touch rotate/tilt, PWA install, offline tile cache.
+
+## "For you" feed (Gorse)
+**Gorse** (open-source recommender, in compose by default) picks each person's feed:
+- every place is a Gorse item with its category and region tags, so it can find similar places;
+- it learns from likes ▲, comments, shares, opening a place, Directions / Fly and how long a card stayed on screen (6 s or more counts as interest; ▼ counts as not interested);
+- signed in: personal recommendations; not signed in: recommendations from what you did in this session, kept on the phone; new and cold users get trending places;
+- on first start the API copies all places, votes and comments into Gorse (once), then keeps it in sync;
+- Gorse data is kept in its own `gorse` database on the same Postgres; its dashboard is at http://127.0.0.1:8088 on the server (SSH tunnel), log in with `GORSE_DASHBOARD_USER` / `GORSE_DASHBOARD_PASSWORD`;
+- **set `GORSE_API_KEY` and `GORSE_DASHBOARD_PASSWORD` in `.env`**; tuning lives in `gorse/config.toml`;
+- if Gorse is down, still learning or has nothing new, the feed continues with 🔥 Hot, so nobody sees an empty feed;
+- the static site (offline mode) ranks For you on the phone (popularity, categories you like, places near the ones you watched, freshness, minus what you have already seen).
+
+API:
+- `POST /api/feed/foryou {cursor, limit, category, session}` → `{items, next, source}` (`session`: recent actions of a signed-out visitor);
+- `POST /api/feed/events {events: [{type: read|open|share|navigate, id, value}]}` (signed in; `value` = seconds on screen);
+- `GET /api/feed/status` → `{gorse}`.
 
 ## API
 Public, cacheable by nginx and a CDN (no per-user data):
