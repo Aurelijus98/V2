@@ -23,14 +23,14 @@ export const welcomeCopy = {
       scenes: [
         { title: 'Scroll the stories', text: 'A feed of places, each with its photo, category and story.' },
         { title: 'Find it on the map', text: 'Every place sits on one living globe, with the ones around it.' },
-        { title: 'Watch the light change', text: 'Scrub the time slider – the sun, shadows and night lights follow.' },
+        { title: 'Watch the light change', text: 'The sun, shadows and night lights follow the real time of day – always live.' },
       ],
     },
     how: {
       title: 'How it works',
       steps: [
         'Open the globe – it shows the real time of day anywhere on Earth.',
-        'Tap a photo to read its story and history, and see the light as when it was taken.',
+        'Tap a photo to read its story and history.',
         'Add your own places, vote and comment.',
       ],
     },
@@ -38,7 +38,7 @@ export const welcomeCopy = {
       title: 'Everything an explorer needs',
       subtitle: 'A living globe, real light, stories and a community – in one app that fits in your pocket.',
       map: { icon: '🌍', title: 'One living globe', text: 'Satellite, vector streets and 3D terrain on one globe, powered by Protomaps. Zoom from space down to a single building.' },
-      light: { icon: '☀️', title: 'Real sun, real shadows', text: 'Buildings and landmarks light up with the actual sun and moon. Scrub the time slider – golden hour, night lights and shadows move with it.' },
+      light: { icon: '☀️', title: 'Real sun, real shadows', text: 'Buildings and landmarks light up with the actual sun and moon – golden hour, night lights and shadows follow the real time of day.' },
       stories: { icon: '📜', title: 'Stories behind places', text: 'Every photo carries its story and history – forgotten places, urban legends, hidden corners.' },
       secret: { icon: '🤫', title: 'Secret spots', text: 'Mark a place as secret and the public sees only an approximate location (~300 m). The exact spot stays yours.' },
       small: [
@@ -67,14 +67,14 @@ export const welcomeCopy = {
       scenes: [
         { title: 'Naršyk istorijas', text: 'Vietų srautas: kiekviena su nuotrauka, kategorija ir istorija.' },
         { title: 'Rask žemėlapyje', text: 'Visos vietos viename gyvame gaublyje, kartu su aplinkinėmis.' },
-        { title: 'Stebėk šviesą', text: 'Suk laiko slankiklį – Saulė, šešėliai ir nakties žiburiai juda kartu.' },
+        { title: 'Stebėk šviesą', text: 'Saulė, šešėliai ir nakties žiburiai seka tikrą paros laiką – visada gyvai.' },
       ],
     },
     how: {
       title: 'Kaip tai veikia',
       steps: [
         'Atverk gaublį – jis rodo tikrą paros laiką bet kurioje Žemės vietoje.',
-        'Paliesk nuotrauką – perskaityk jos istoriją ir pamatyk šviesą kaip fotografavimo metu.',
+        'Paliesk nuotrauką – perskaityk jos istoriją.',
         'Pridėk savo vietas, balsuok ir komentuok.',
       ],
     },
@@ -82,7 +82,7 @@ export const welcomeCopy = {
       title: 'Viskas, ko reikia tyrinėtojui',
       subtitle: 'Gyvas gaublys, tikra šviesa, istorijos ir bendruomenė – vienoje programėlėje, kuri telpa kišenėje.',
       map: { icon: '🌍', title: 'Vienas gyvas gaublys', text: 'Palydovas, vektorinės gatvės ir 3D reljefas viename gaublyje, paremtame Protomaps. Priartink nuo kosmoso iki vieno pastato.' },
-      light: { icon: '☀️', title: 'Tikra Saulė, tikri šešėliai', text: 'Pastatai ir paminklai apšviečiami tikros Saulės ir Mėnulio. Suk laiko slankiklį – auksinė valanda, nakties žiburiai ir šešėliai juda kartu.' },
+      light: { icon: '☀️', title: 'Tikra Saulė, tikri šešėliai', text: 'Pastatai ir paminklai apšviečiami tikros Saulės ir Mėnulio – auksinė valanda, nakties žiburiai ir šešėliai seka tikrą paros laiką.' },
       stories: { icon: '📜', title: 'Istorijos už vietų', text: 'Kiekviena nuotrauka turi savo istoriją – pamirštos vietos, miesto legendos, paslėpti kampeliai.' },
       secret: { icon: '🤫', title: 'Slaptos vietos', text: 'Pažymėk vietą kaip slaptą – viešai matoma tik apytikslė vieta (~300 m). Tiksli vieta lieka tik tau.' },
       small: [

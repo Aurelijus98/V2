@@ -97,7 +97,7 @@ const sceneNight = () => {
     ${wins}
     <rect y="424" width="200" height="6" fill="#080d18"/>
   </svg>
-  <div class="wl-night-slider"><span>21:40 ☾</span><i><b style="left:88%"></b></i></div>
+  <div class="wl-night-slider"><span>21:40 ☾</span></div>
 </div>`;
 };
 const phone = (inner: string, cls = '') => `<div class="wl-device wl-tilt ${cls}"><div class="wl-screen">${inner}</div></div>`;

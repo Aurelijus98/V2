@@ -20,7 +20,6 @@ initStars($('stars') as HTMLCanvasElement);
 
 const globe = createGlobe('map');
 const { map } = globe;
-if (Q.get('t')) globe.setTime(new Date(Q.get('t')!));
 const markers = createMarkers(map);
 const landmarks = createLandmarks(map);
 const shadows = createShadows(map);
@@ -72,7 +71,7 @@ async function showSpot(id: string, fly = false, focusComments = false) {
     <h2>${esc(s.title)}</h2>
     <p class="meta">${s.author ? '📷 ' + esc(s.author) + ' · ' : ''}${ago(s.created_at)}${s.approx ? '' : ` · ${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`}</p>
     ${s.description ? `<h3 class="sec">📜 Story & history</h3><p class="desc">${esc(s.description)}</p>` : ''}
-    ${s.taken_at ? `<button class="chip phototime" data-a="time">🕐 See the light as when taken · ${fmtTaken(s)}</button>` : ''}
+    ${s.taken_at ? `<span class="chip phototime">🕐 ${fmtTaken(s)}</span>` : ''}
     <div class="actions">
       <button class="btn" data-a="fly">✈ Fly there</button>
       <button class="btn ghost" data-a="share">↗ Share</button>
@@ -84,14 +83,12 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   const img = node.querySelector('img')!;
   img.onload = () => img.classList.add('in'); img.src = s.photo;
   node.querySelector('[data-a=fly]')!.addEventListener('click', () => { showMap(); flyToSpot(s.lon, s.lat); });
-  node.querySelector('[data-a=time]')?.addEventListener('click', () => { showMap(); live = false; globe.setTime(new Date(s.taken_at!)); flyToSpot(s.lon, s.lat); toast('Time set to when the photo was taken'); });
   node.querySelector('[data-a=share]')!.addEventListener('click', () => shareSpot(s));
   node.querySelector('[data-a=report]')!.addEventListener('click', async () => {
     const reason = prompt('Why are you reporting this photo? (spam, wrong place, private property, inappropriate…)');
     if (reason) { await store.report(s.id, reason).catch(() => {}); toast('Thanks – a moderator will review it'); }
   });
-  setPhotoTick(s.taken_at ? new Date(s.taken_at) : null);
-  openSheet(node, () => { setPhotoTick(null); markers.select(null); history.replaceState(null, '', location.pathname + location.hash); resetPadding(); });
+  openSheet(node, () => { markers.select(null); history.replaceState(null, '', location.pathname + location.hash); resetPadding(); });
   if (focusComments) requestAnimationFrame(() => cs.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   if (fly) requestAnimationFrame(() => flyToSpot(s.lon, s.lat));
 }
@@ -189,13 +186,8 @@ function setTab(t: 'map' | 'feed') {
 function showMap() { if (document.body.dataset.tab === 'feed') setTab('map'); }
 document.querySelectorAll<HTMLButtonElement>('#tabs [data-tab]').forEach(b => b.onclick = () => setTab(b.dataset.tab as any));
 
-// ---------------- Laikas (diena/naktis) ----------------
-const slider = $('t-slider') as HTMLInputElement;
-let playing = false, last = 0, live = !Q.get('t');
-// nuotraukos laiko žymė ant laiko juostos
-const tick = document.createElement('i'); tick.className = 'photo-tick'; tick.hidden = true; slider.parentElement!.insertBefore(tick, slider.nextSibling);
-// Laiko juosta ir etiketė – TA PATI zona: vietinis Saulės laikas žemėlapio centre (00:00 kairėje, 23:59 dešinėje)
-// Tikrasis vietos laikas (laiko zona pagal žemėlapio centrą, tz-lookup kraunamas tingiai); kol neįkelta – Saulės laikas
+// ---------------- Laikas: visada tikras (pasaulinis laikas + reali Saulės padėtis) ----------------
+// Etiketė – vietinis laikas žemėlapio centre (tz-lookup kraunamas tingiai); kol neįkelta – Saulės laikas
 let tzLookup: ((lat: number, lon: number) => string) | null = null, tzKey = '', tzName = '';
 import('tz-lookup').then(mod => { tzLookup = (mod as any).default ?? mod; globe.setTime(globe.getTime()); }).catch(() => {});
 function offMin(d: Date = globe.getTime()) {
@@ -209,44 +201,30 @@ function offMin(d: Date = globe.getTime()) {
   return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - (d.getTime() - d.getUTCSeconds() * 1000 - d.getUTCMilliseconds())) / 60000);
 }
 const localMin = (d: Date) => (((d.getUTCHours() * 60 + d.getUTCMinutes() + offMin(d)) % 1440) + 1440) % 1440;
-let tickDate: Date | null = null;
-function setPhotoTick(d: Date | null) {
-  tickDate = d;
-  if (!d) { tick.hidden = true; return; }
-  const m = localMin(d);
-  tick.hidden = false; tick.style.left = `calc(${slider.offsetLeft}px + ${(m / 1439) * slider.offsetWidth}px)`;
-  tick.title = 'Photo taken (local time)';
-}
 globe.onTime((d, alt, light) => {
   landmarks.setLight(light);
   shadows.setSun(light);
   const m = localMin(d);
-  if (document.activeElement !== slider) slider.value = String(m);
-  // ☀ kol Saulės centras virš horizonto (aukštis > 0°), tada ☾
   $('t-label').textContent = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') + (alt > 0 ? ' ☀' : ' ☾');
   $('t-label').title = tzName ? 'Local time · ' + tzName : 'Local solar time';
-  if (tickDate) setPhotoTick(tickDate);
 });
-slider.addEventListener('input', () => {
-  live = false;
-  // pasirinktas vietinis laikas → UTC tą pačią vietinę dieną
-  const cur = globe.getTime(), curLocal = localMin(cur), delta = +slider.value - curLocal;
-  globe.setTime(new Date(cur.getTime() + delta * 60000 - cur.getUTCSeconds() * 1000));
-});
-$('t-now').addEventListener('click', () => { live = true; globe.setTime(new Date()); });
-$('t-play').addEventListener('click', () => { playing = !playing; live = false; $('t-play').textContent = playing ? '❚❚' : '▶'; last = 0; if (playing) requestAnimationFrame(step); });
-function step(t: number) {
-  if (!playing) return;
-  if (last) globe.setTime(new Date(globe.getTime().getTime() + (t - last) * 3600)); // 1 val./s
-  last = t; requestAnimationFrame(step);
-}
-setInterval(() => { if (!playing && live) globe.setTime(new Date()); }, 60000);
+setInterval(() => globe.setTime(new Date()), 60000);
 
 // ---------------- Navigacija ----------------
 $('b-globe').addEventListener('click', () => { closeSheet(); map.flyTo({ center: [map.getCenter().lng, 20], zoom: innerWidth < 640 ? 1.1 : 1.9, pitch: 0, bearing: 0, padding: NO_PAD, duration: 3500 }); });
-$('b-locate').addEventListener('click', () => navigator.geolocation?.getCurrentPosition(
-  p => map.flyTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 13, pitch: 45, duration: 4000 }),
-  () => toast('Location unavailable'), { enableHighAccuracy: false, timeout: 8000 }));
+let meMarker: maplibregl.Marker | null = null;
+$('b-locate').addEventListener('click', () => {
+  if (!navigator.geolocation) return toast('Location unavailable');
+  toast('Finding you…');
+  navigator.geolocation.getCurrentPosition(p => {
+    const ll: [number, number] = [p.coords.longitude, p.coords.latitude];
+    if (!meMarker) {
+      const el = document.createElement('div'); el.className = 'me-dot';
+      meMarker = new maplibregl.Marker({ element: el }).setLngLat(ll).addTo(map);
+    } else meMarker.setLngLat(ll);
+    map.flyTo({ center: ll, zoom: Math.max(map.getZoom(), 15), pitch: 50, duration: 4000, essential: true });
+  }, () => toast('Location unavailable – check the permission'), { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+});
 
 // Lėtas sukimasis, kol niekas neliečia (sustoja palietus, grįžta po 25 s)
 let spinning = !Q.has('nospin'), idleTimer: number | undefined;
@@ -258,7 +236,7 @@ function startSpin() {
 map.on('moveend', () => { if (spinning) startSpin(); });
 const stopSpin = () => { spinning = false; clearTimeout(idleTimer); if (!Q.has('nospin')) idleTimer = window.setTimeout(() => { spinning = true; startSpin(); }, 25000); };
 for (const ev of ['pointerdown', 'wheel', 'touchstart']) map.getCanvasContainer().addEventListener(ev, stopSpin, { passive: true });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) startSpin(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { globe.setTime(new Date()); startSpin(); } });
 
 // ---------------- Photorealistic 3D (neprivaloma) ----------------
 if (PHOTOREAL_KEY) {

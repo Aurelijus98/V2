@@ -265,10 +265,8 @@
 .wl-night-sky i:nth-child(5) { left: 28%; top: 44%; animation-delay: -1.6s }
 @keyframes wl-twinkle { 0%, 100% { opacity: .8 } 50% { opacity: .2 } }
 .wl-moon { position: absolute; right: 16%; top: 12%; width: 22px; height: 22px; border-radius: 50%; background: #f4f1de; box-shadow: 0 0 18px 4px rgba(244, 241, 222, .35) }
-.wl-night-slider { position: absolute; left: 10px; right: 10px; bottom: 12px; padding: 6px 9px 8px; border-radius: 10px; background: rgba(10, 14, 28, .72); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border: 1px solid rgba(255, 255, 255, .12) }
+.wl-night-slider { position: absolute; left: 10px; bottom: 12px; padding: 6px 9px; border-radius: 999px; background: rgba(10, 14, 28, .72); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border: 1px solid rgba(255, 255, 255, .12) }
 .wl-night-slider span { font: 600 9px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .08em; color: #cfd6ea }
-.wl-night-slider i { position: relative; display: block; height: 3px; margin-top: 6px; border-radius: 999px; background: rgba(255, 255, 255, .22) }
-.wl-night-slider b { position: absolute; top: 50%; transform: translate(-50%, -50%); width: 10px; height: 10px; border-radius: 50%; background: #ffcf5a; box-shadow: 0 0 8px rgba(255, 207, 90, .7) }
 
 /* live demo: 12s clock, 3 scenes */
 .wl-demo { display: flex; flex-direction: column; align-items: center; gap: 2rem; padding: 2rem 1.5rem }
