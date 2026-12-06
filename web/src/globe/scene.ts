@@ -45,7 +45,7 @@ function basemapStyle(): StyleSpecification | string {
 }
 
 // Naktinės juostos: geografiškai fiksuotas terminatorius (kelios minkštos juostos pagal saulės aukštį)
-const BANDS = Array.from({ length: 14 }, (_, i) => 3 - i * 1.5); // +3° … -16.5°
+const BANDS = Array.from({ length: 16 }, (_, i) => 6 - i * 1.5); // +6° … -16.5° (žemė ima vėsti jau prieš saulėlydį)
 function nightBands(sp: { lat: number; lon: number }) {
   const R = Math.PI / 180, d = sp.lat * R, A = Math.sin(d);
   const nightPole = sp.lat >= 0 ? -85 : 85;
@@ -64,7 +64,7 @@ function nightBands(sp: { lat: number; lon: number }) {
   const lines = BANDS.map(line), N = BANDS.length;
   return { type: 'FeatureCollection' as const, features: lines.map((l, i) => {
     const ring = i < N - 1 ? [...l, ...lines[i + 1].slice().reverse(), l[0]] : [...l, [180, nightPole] as [number, number], [-180, nightPole] as [number, number], l[0]];
-    return { type: 'Feature' as const, properties: { o: 0.72 * Math.pow((i + 1) / N, 1.1) }, geometry: { type: 'Polygon' as const, coordinates: [ring] } };
+    return { type: 'Feature' as const, properties: { o: 0.82 * Math.pow((i + 1) / N, 0.75) }, geometry: { type: 'Polygon' as const, coordinates: [ring] } };
   }) };
 }
 
@@ -145,11 +145,12 @@ export function createGlobe(container: string): Globe {
 
     // 3D reljefas (AWS Terrarium, nemokamas) + subtilus šešėliavimas vektoriniam žemėlapiui
     const demTiles = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
-    map.addSource('dem', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 256, maxzoom: 14 });
+    // reljefo tinklui – z12 duomenys (tolygesnis LOD, mažiau plyšių tarp plytelių pakreiptame vaizde); šešėliavimui – detalesni
+    map.addSource('dem', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 256, maxzoom: 12 });
     map.addSource('dem-hs', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 256, maxzoom: 14 });
     map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'dem-hs', minzoom: 11,
       paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#4a4a5a', 'hillshade-highlight-color': '#ffffff' } }, firstSymbol);
-    if (!new URLSearchParams(location.search).has('noterrain')) map.setTerrain({ source: 'dem', exaggeration: 1.3 });
+    if (!new URLSearchParams(location.search).has('noterrain')) map.setTerrain({ source: 'dem', exaggeration: 1.15 });
 
     map.addSource('daynight', { type: 'canvas', canvas: dnCanvas, coordinates: WORLD, animate: false });
     map.addLayer({ id: 'daynight', type: 'raster', source: 'daynight', layout: { visibility: 'none' },
@@ -183,8 +184,9 @@ export function createGlobe(container: string): Globe {
   let lastPalette = '';
   function setBuildings(alt: number) {
     const d = darkness(alt), tw = Math.max(0, 1 - Math.abs(alt + 1) / 7) * (1 - d * 0.6); // prieblanda ~ +6…-8°
-    const tint = (c: number[]) => hex(mix(mix(c, [222, 168, 128], tw * 0.5), [52, 56, 70], d * 0.8)); // diena → šilta prieblanda → prislopintas šiferis // diena → šilta → vėsi šiferio
-    const key = d.toFixed(2) + tw.toFixed(2); if (key === lastPalette) return; lastPalette = key;
+    const gold = Math.max(0, 1 - Math.abs(alt - 5) / 8) * (1 - d);                       // auksinė valanda ~ +13…-3°
+    const tint = (c: number[]) => hex(mix(mix(mix(c, [234, 168, 118], gold * 0.34), [222, 168, 128], tw * 0.4), [52, 56, 70], d * 0.8)); // diena → terakota → prieblanda → šiferis // diena → šilta → vėsi šiferio
+    const key = d.toFixed(2) + tw.toFixed(2) + gold.toFixed(2); if (key === lastPalette) return; lastPalette = key;
     const h: any = ['coalesce', ['get', 'height'], ['get', 'render_height'], 8];
     const base: any = ['interpolate', ['linear'], h, 0, tint([236, 233, 226]), 30, tint([220, 220, 224]), 80, tint([196, 202, 214]), 200, tint([168, 178, 196])];
     // naktį dalis pastatų gauna šiltą „langų“ atspalvį (deterministinis pagal aukštį)
@@ -208,7 +210,7 @@ export function createGlobe(container: string): Globe {
     const c = map.getCenter();
     const { alt, az } = sunAltAz(c.lat, c.lng, sp);
     const lowZ = map.getZoom() < 6; // gaublio vaizde dangus nepriklauso nuo centro – kitaip „šešėlis“ šokinėja
-    const day = lowZ ? 1 : clamp01((alt + 6) / 14), golden = lowZ ? 0 : Math.max(0, 1 - Math.abs(alt - 3) / 9);
+    const day = lowZ ? 1 : clamp01((alt + 6) / 14), golden = lowZ ? 0 : Math.max(0, 1 - Math.abs(alt - 5) / 9);
     const lowZoom = map.getZoom() < 8;
     const look = (lowZoom ? 'g' + key : alt.toFixed(1) + '|' + Math.round(az / 2)) + '|' + Math.round(map.getZoom());
     if (force || look !== lastLook) {
@@ -216,7 +218,7 @@ export function createGlobe(container: string): Globe {
       setBuildings(alt);
       // mažame mastelyje – tikra Saulės kryptis atmosferai; dideliame – vietinė (pastatų apšvietimui)
       map.setLight({ anchor: 'map', position: lowZoom ? globeLightPosition(sp) : alt > 0 ? [1.5, az, Math.min(88, Math.max(20, 90 - alt))] : [1.5, (az + 180) % 360, 35], // naktį – „mėnulio“ šviesa iš viršaus
-        color: hex(mix(mix([176, 186, 214], [255, 255, 255], day), [255, 180, 130], golden * 0.8)), intensity: 0.5 + 0.05 * day });
+        color: hex(mix(mix([176, 186, 214], [255, 255, 255], day), [255, 158, 96], golden)), intensity: 0.5 + 0.05 * day + 0.1 * golden });
       map.setSky({
         'sky-color': hex(mix(mix([5, 10, 30], [96, 160, 235], day), [70, 90, 170], golden * 0.4)),
         'horizon-color': hex(mix(mix([20, 30, 60], [220, 235, 255], day), [240, 140, 90], golden * 0.7)),
@@ -234,6 +236,36 @@ export function createGlobe(container: string): Globe {
     const ls: LightState = { sunAz: az, sunAlt: alt, day: clamp01((alt + 6) / 14), moonAz, moonAlt, moonLight };
     listeners.forEach(l => l(time, alt, ls));
   }
+
+  // --- Kamera niekada po žeme: jei kameros aukštis < reljefas + 35 m, mažinam pasvirimą (ir max pitch arti žemės) ---
+  map.setCenterClampedToGround(true);
+  let clampQueued = false;
+  function clampCamera() {
+    clampQueued = false;
+    if (!map.getTerrain()) return;
+    // kameros padėtis apskaičiuojama patiems (globe transform getCameraAltitude grąžina NaN)
+    const tr: any = (map as any).transform, c = map.getCenter(), p = map.getPitch(), R = Math.PI / 180;
+    const mPerPx = 40075016.686 * Math.cos(c.lat * R) / (512 * Math.pow(2, map.getZoom()));
+    const dist = tr.cameraToCenterDistance * mPerPx;                       // metrai nuo kameros iki centro
+    const centerElev = map.queryTerrainElevation(c) ?? 0;
+    const horiz = dist * Math.sin(p * R), camAlt = centerElev + dist * Math.cos(p * R);
+    const back = (map.getBearing() + 180) * R;                               // kamera už centro
+    const camLL: [number, number] = [c.lng + (horiz * Math.sin(back)) / (111320 * Math.cos(c.lat * R)), c.lat + (horiz * Math.cos(back)) / 110540];
+    // tikrinam ir kelis taškus tarp kameros ir centro (kalno šlaitas regėjimo linijoje)
+    let ground = map.queryTerrainElevation(camLL) ?? 0;
+    for (const f of [0.25, 0.5, 0.75]) {
+      const q: [number, number] = [camLL[0] + (c.lng - camLL[0]) * f, camLL[1] + (c.lat - camLL[1]) * f];
+      const lineAlt = camAlt + (centerElev - camAlt) * f;                    // regėjimo linijos aukštis tame taške
+      ground = Math.max(ground, (map.queryTerrainElevation(q) ?? 0) - (lineAlt - camAlt));
+    }
+    const margin = 40;
+    if (camAlt < ground + margin && p > 0) map.setPitch(Math.max(0, p - Math.min(10, 2 + (ground + margin - camAlt) / 8)));
+  }
+  const queueClamp = () => { if (!clampQueued && map.getZoom() > 11) { clampQueued = true; requestAnimationFrame(clampCamera); } };
+  map.on('move', queueClamp);
+  map.on('idle', queueClamp); // ir kai reljefas baigia krautis (aukštis tampa žinomas)
+  map.on('sourcedata', e => { if ((e as any).sourceId === 'dem' && (e as any).isSourceLoaded) queueClamp(); });
+  map.on('zoomend', () => map.setMaxPitch(map.getTerrain() && map.getZoom() > 15.5 ? 72 : 80));
 
   let queued = false;
   const schedule = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; update(); }); };

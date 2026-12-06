@@ -9,6 +9,7 @@ import { createFeed } from './ui/feed';
 import { createMarkers } from './spots/markers';
 import { readGps, readTakenAt, preparePhoto } from './spots/image';
 import { createLandmarks } from './three/landmarks';
+import { createShadows } from './globe/shadows';
 import { PHOTOREAL_KEY, enablePhotoreal } from './three/photoreal';
 import { openSheet, closeSheet, sheetHeight, toast, esc } from './ui/sheet';
 
@@ -21,6 +22,7 @@ const { map } = globe;
 if (Q.get('t')) globe.setTime(new Date(Q.get('t')!));
 const markers = createMarkers(map);
 const landmarks = createLandmarks(map);
+const shadows = createShadows(map);
 (window as any).__terra = { map, globe, landmarks }; // derinimui konsolėje
 const storeP = connectStore();
 
@@ -192,21 +194,36 @@ let playing = false, last = 0, live = !Q.get('t');
 // nuotraukos laiko žymė ant laiko juostos
 const tick = document.createElement('i'); tick.className = 'photo-tick'; tick.hidden = true; slider.parentElement!.insertBefore(tick, slider.nextSibling);
 // Laiko juosta ir etiketė – TA PATI zona: vietinis Saulės laikas žemėlapio centre (00:00 kairėje, 23:59 dešinėje)
-const offMin = () => Math.round(map.getCenter().lng * 4);           // 1° = 4 min
-const localMin = (d: Date) => (((d.getUTCHours() * 60 + d.getUTCMinutes() + offMin()) % 1440) + 1440) % 1440;
+// Tikrasis vietos laikas (laiko zona pagal žemėlapio centrą, tz-lookup kraunamas tingiai); kol neįkelta – Saulės laikas
+let tzLookup: ((lat: number, lon: number) => string) | null = null, tzKey = '', tzName = '';
+import('tz-lookup').then(mod => { tzLookup = (mod as any).default ?? mod; globe.setTime(globe.getTime()); }).catch(() => {});
+function offMin(d: Date = globe.getTime()) {
+  const c = map.getCenter();
+  if (!tzLookup) return Math.round(c.lng * 4);
+  const k = c.lat.toFixed(1) + ',' + c.lng.toFixed(1);
+  if (k !== tzKey) { tzKey = k; try { tzName = tzLookup(c.lat, c.lng); } catch { tzName = ''; } }
+  if (!tzName) return Math.round(c.lng * 4);
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tzName, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    .formatToParts(d).map(x => [x.type, x.value]));
+  return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - (d.getTime() - d.getUTCSeconds() * 1000 - d.getUTCMilliseconds())) / 60000);
+}
+const localMin = (d: Date) => (((d.getUTCHours() * 60 + d.getUTCMinutes() + offMin(d)) % 1440) + 1440) % 1440;
 let tickDate: Date | null = null;
 function setPhotoTick(d: Date | null) {
   tickDate = d;
   if (!d) { tick.hidden = true; return; }
   const m = localMin(d);
   tick.hidden = false; tick.style.left = `calc(${slider.offsetLeft}px + ${(m / 1439) * slider.offsetWidth}px)`;
-  tick.title = 'Photo taken (local solar time)';
+  tick.title = 'Photo taken (local time)';
 }
 globe.onTime((d, alt, light) => {
   landmarks.setLight(light);
+  shadows.setSun(light);
   const m = localMin(d);
   if (document.activeElement !== slider) slider.value = String(m);
+  // ☀ kol Saulės centras virš horizonto (aukštis > 0°), tada ☾
   $('t-label').textContent = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') + (alt > 0 ? ' ☀' : ' ☾');
+  $('t-label').title = tzName ? 'Local time · ' + tzName : 'Local solar time';
   if (tickDate) setPhotoTick(tickDate);
 });
 slider.addEventListener('input', () => {
