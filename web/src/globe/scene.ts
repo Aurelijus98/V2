@@ -87,12 +87,13 @@ export interface Globe {
 }
 
 export function createGlobe(container: string): Globe {
+  const dpr = innerWidth * innerHeight > 1.1e6 ? Math.min(devicePixelRatio, 1.5) : Math.min(devicePixelRatio, 2);
   const map = new maplibregl.Map({
     container,
     style: basemapStyle(),
     center: [15, 25], zoom: innerWidth < 640 ? 1.1 : 1.9, maxPitch: 80, bearingSnap: 0, hash: 'at',
     attributionControl: false,
-    pixelRatio: Math.min(devicePixelRatio, 2), fadeDuration: 300, maxTileCacheZoomLevels: 6,
+    pixelRatio: dpr, fadeDuration: 300, maxTileCacheZoomLevels: 6,
     canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
   });
   map.touchZoomRotate.enableRotation();
@@ -109,6 +110,7 @@ export function createGlobe(container: string): Globe {
   const dnCanvas = document.createElement('canvas');
   let renderDN: ((sp: { lat: number; lon: number }) => void) | null = null;
   let lastKey = '', lastLook = '', lastBandKey = '', lastBandT = 0;
+  let lastBg = '', lastDusk = -1, lastNR = -1, lastRoadNk = -1;
   let roadLabels: { id: string; color: string }[] = [];
   let bgId = '';
   let resolveReady!: () => void;
@@ -134,15 +136,15 @@ export function createGlobe(container: string): Globe {
     const layers = map.getStyle().layers as LayerSpecification[];
     const firstSymbol = layers.find(l => l.type === 'symbol')?.id;
 
-    // Palydovinis režimas: vektoriniai plotai paslepiami, keliai subtilūs, žymės tik reikalingos
+    // Palydovinis režimas: vektoriniai plotai aktyvūs tik nuo z11.5 (spėja užsikrauti prieš sat fade ties z13, bet neapkrauna GPU z0–z11)
     for (const l of layers) {
       if (l.type === 'background') { map.setLayerZoomRange(l.id, 5, 24); bgId = l.id; } // nepermatomas pagrindas nuo z5 – starfield niekada neprasišviečia pro plyteles
       else if (l.type === 'fill' && /building/.test(l.id)) map.setLayoutProperty(l.id, 'visibility', 'none');
-      else if (l.type === 'fill') map.setLayerZoomRange(l.id, l.minzoom ?? 0, l.maxzoom ?? 24); // vektorinis pagrindas aktyvus nuo žemo zoom – tėvinės plytelės cached po palydovu, jokių skylių
+      else if (l.type === 'fill') map.setLayerZoomRange(l.id, Math.max(l.minzoom ?? 0, 11.5), l.maxzoom ?? 24);
       if (l.type === 'line') {
         if (/road|highway|street|bridge|tunnel|rail|path|transit/.test(l.id))
           map.setPaintProperty(l.id, 'line-opacity', ['interpolate', ['linear'], ['zoom'], 10, 0, 12, 0.5, 14, 1]);
-        else if (/water/.test(l.id)) map.setLayerZoomRange(l.id, l.minzoom ?? 0, 24);
+        else if (/water/.test(l.id)) map.setLayerZoomRange(l.id, Math.max(l.minzoom ?? 0, 11.5), 24);
         else if (/boundary/.test(l.id)) map.setPaintProperty(l.id, 'line-opacity', 0.35);
       }
       if (l.type === 'symbol') {
@@ -181,7 +183,16 @@ export function createGlobe(container: string): Globe {
     map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'dem-hs', minzoom: 11,
       paint: { 'hillshade-exaggeration': ['interpolate', ['linear'], ['zoom'], 11, 0, 12.5, 0.35],
         'hillshade-shadow-color': '#4a4a5a', 'hillshade-highlight-color': '#ffffff' } }, firstSymbol);
-    if (!new URLSearchParams(location.search).has('noterrain')) map.setTerrain({ source: 'dem', exaggeration: 1.15 });
+    if (!new URLSearchParams(location.search).has('noterrain')) {
+      map.setTerrain({ source: 'dem', exaggeration: 1.15 });
+      // Plačiuose PC ekranuose matosi >30 reljefo plytelių → numatytas RenderPool(30) trina visą kešą kas kadrą!
+      // Padidinam limitą iki 72 ir parenkam natūralią DPR raišką (be 4× perteklinio 1024px renderio 1× monitoriuose).
+      const pool = (map as any).painter?.renderToTexture?.pool;
+      if (pool) {
+        pool._size = 72;
+        if (!pool._objects?.length) pool._tileSize = Math.round(512 * Math.max(1, dpr));
+      }
+    }
 
     map.addSource('daynight', { type: 'canvas', canvas: dnCanvas, coordinates: WORLD, animate: false });
     map.addLayer({ id: 'daynight', type: 'raster', source: 'daynight', maxzoom: 6, layout: { visibility: 'none' },
@@ -260,18 +271,25 @@ export function createGlobe(container: string): Globe {
     const g0 = clamp01(1 - Math.abs(alt - 5) / 9) * (1 - gk);
     const day = clamp01((alt + 6) / 14) * (1 - gk) + gk, golden = g0 * g0 * (3 - 2 * g0);
     const lowZoom = zz < 8;
-    const look = (lowZoom ? 'g' + key : alt.toFixed(1) + '|' + Math.round(az / 2)) + '|' + zz.toFixed(1);
+    const gkStep = Math.round(gk * 20);
+    const look = (lowZoom ? 'g' + key : alt.toFixed(1) + '|' + Math.round(az / 2)) + '|' + gkStep;
     if (force || look !== lastLook) {
       lastLook = look;
       setBuildings(alt);
       const d = darkness(alt), nk = clamp01((d - 0.35) / 0.5);
-      if (bgId && map.getLayer(bgId)) map.setPaintProperty(bgId, 'background-color', hex(mix([232, 228, 220], [16, 20, 36], d))); // žemės spalvos fallback pro plytelių skyles
-      if (map.getLayer('dusk-tint')) map.setPaintProperty('dusk-tint', 'fill-opacity', ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.8, 0.085 * golden * (1 - d)]);
-      if (map.getLayer('night-roads')) map.setPaintProperty('night-roads', 'line-opacity', ['interpolate', ['linear'], ['zoom'], 5, 0, 7, 0.38 * nk, 11, 0.5 * nk, 13, 0]);
-      const rgb = (s: string) => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
-      for (const rl of roadLabels) {
-        map.setPaintProperty(rl.id, 'text-color', hex(mix(rgb(rl.color), [159, 176, 199], nk)));
-        map.setPaintProperty(rl.id, 'text-halo-color', hex(mix([255, 255, 255], [10, 14, 26], nk)));
+      const bg = hex(mix([232, 228, 220], [16, 20, 36], d));
+      if (bgId && bg !== lastBg && map.getLayer(bgId)) { lastBg = bg; map.setPaintProperty(bgId, 'background-color', bg); }
+      const duskV = Math.round(0.085 * golden * (1 - d) * 200) / 200;
+      if (duskV !== lastDusk && map.getLayer('dusk-tint')) { lastDusk = duskV; map.setPaintProperty('dusk-tint', 'fill-opacity', ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.8, duskV]); }
+      const nrV = Math.round(nk * 20) / 20;
+      if (nrV !== lastNR && map.getLayer('night-roads')) { lastNR = nrV; map.setPaintProperty('night-roads', 'line-opacity', ['interpolate', ['linear'], ['zoom'], 5, 0, 7, 0.38 * nrV, 11, 0.5 * nrV, 13, 0]); }
+      if (nrV !== lastRoadNk && roadLabels.length) {
+        lastRoadNk = nrV;
+        const rgb = (s: string) => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+        for (const rl of roadLabels) {
+          map.setPaintProperty(rl.id, 'text-color', hex(mix(rgb(rl.color), [159, 176, 199], nrV)));
+          map.setPaintProperty(rl.id, 'text-halo-color', hex(mix([255, 255, 255], [10, 14, 26], nrV)));
+        }
       }
       // mažame mastelyje – tikra Saulės kryptis atmosferai; dideliame – vietinė (pastatų apšvietimui)
       map.setLight({ anchor: 'map', position: lowZoom ? globeLightPosition(sp) : alt > 0 ? [1.5, az, Math.min(88, Math.max(20, 90 - alt))] : [1.5, (az + 180) % 360, 35], // naktį – „mėnulio“ šviesa iš viršaus
@@ -329,15 +347,23 @@ export function createGlobe(container: string): Globe {
   const queueClamp = () => { if (!clampQueued && map.getZoom() > 11) { clampQueued = true; requestAnimationFrame(clampCamera); } };
   map.on('move', queueClamp);
   map.on('sourcedata', e => { if ((e as any).sourceId === 'dem' && (e as any).isSourceLoaded) queueClamp(); });
-  const freeRtt = () => (map as any).terrain?.tileManager?.freeRtt?.();
+  // RTT kešą valom tik zoom-perėjimų zonose ir ne dažniau nei kas 0.14 zoom (jokių kvadratinių siūlių ir jokio 60fps perpiešimo PC)
+  const inFadeBand = (z: number) => (z >= 3.4 && z <= 5.6) || (z >= 9.9 && z <= 14.5);
+  let lastRttZ = -1;
+  const freeRtt = (force = false) => {
+    const z = map.getZoom();
+    if (!force && !inFadeBand(z) && !inFadeBand(lastRttZ)) return;
+    if (!force && Math.abs(z - lastRttZ) < 0.14) return;
+    lastRttZ = z;
+    (map as any).terrain?.tileManager?.freeRtt?.();
+  };
   map.on('zoom', () => {
     const z = map.getZoom();
     // žemiau z7 tolygiai atleidžiam pitch (rūkas); aukščiau – pastovus 80, be setPitch kick atleidus pirštus
     map.setMaxPitch(z < 7 ? Math.max(0, (z - 4) / 3) * 55 : 80);
-    // MapLibre RenderToTexture neatsižvelgia į zoom pokytį – be freeRtt() gretimos plytelės užstringa su skirtingu sat/vector skaidrumu
-    freeRtt();
+    freeRtt(false);
   });
-  map.on('zoomend', freeRtt);
+  map.on('zoomend', () => { const z = map.getZoom(); if (inFadeBand(z) || inFadeBand(lastRttZ)) freeRtt(true); });
 
   // Mobilus pinch release: vienas pirštas pakyla ~30-80 ms anksčiau → MapLibre perduoda 1-piršto pan/inertia kick.
   // 2→1 perėjimo metu trumpam išjungiam dragPan, kad atleidimas sustotų lygiai be trūktelėjimo.

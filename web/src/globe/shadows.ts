@@ -2,7 +2,7 @@ import type { Map as MLMap, CustomLayerInterface, CustomRenderMethodInput } from
 import earcut from 'earcut';
 import type { LightState } from '../three/landmarks';
 
-const MIN_ZOOM = 13.5, MAX_FEATURES = 9000, MAX_LEN = 90, LEN_CAP = 1.8;
+const MIN_ZOOM = 13.5, MAX_FEATURES = 3500, MAX_LEN = 90, LEN_CAP = 1.8;
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const mercX = (lon: number) => (lon + 180) / 360;
 const mercY = (lat: number) => (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))) / 360;
@@ -33,6 +33,7 @@ function program(gl: WebGL2RenderingContext, vs: string, fs: string) {
 
 export function createShadows(map: MLMap) {
   let sun = { az: 180, alt: 45 }, lastKey = '', timer: number | undefined;
+  let bldgSource = '';
   let gl: WebGL2RenderingContext | null = null;
   let maskProg: WebGLProgram | null = null, quadProg: WebGLProgram | null = null;
   let uMatrix: WebGLUniformLocation | null = null, uColor: WebGLUniformLocation | null = null;
@@ -51,6 +52,7 @@ export function createShadows(map: MLMap) {
     if (!ensureLayer() || !gl) return;
     const ext = map.getStyle()?.layers.find(l => l.type === 'fill-extrusion') as any;
     if (!ext) return;
+    bldgSource = ext.source;
     const feats = map.querySourceFeatures(ext.source, { sourceLayer: ext['source-layer'], filter: ext.filter });
     const R = Math.PI / 180;
     const tanAlt = Math.tan(Math.max(sun.alt, 0.5) * R);
@@ -79,43 +81,62 @@ export function createShadows(map: MLMap) {
         const Lflat = Math.min(h / tanAlt, h * LEN_CAP, MAX_LEN), L0flat = Math.min(h0 / tanAlt, h0 * LEN_CAP, MAX_LEN);
         const x0: number[] = [], y0: number[] = [], z0: number[] = [];
         const x1: number[] = [], y1: number[] = [], z1: number[] = [];
-        const perVert = hasTerrain && ring.length <= 16;
-        let bldgElev = 0;
+
+        // Greitasis kelias lygiai vietovei (95% miesto pastatų): tik 2 reljefo užklausos vietoj 40+
+        let isFlat = !hasTerrain, flatZ = 0, bldgElev = 0;
         if (hasTerrain) {
-          bldgElev = -1e9;
-          for (const [lon, lat] of ring) bldgElev = Math.max(bldgElev, map.queryTerrainElevation([lon, lat]) ?? 0);
-        }
-        // Saulės spindulio sankirta su 3D reljefu: ant stataus kalno šešėlis gula ant šlaito, o ne kybo horizontaliai ore
-        const projectOnSlope = (lon: number, lat: number, hRel: number, lFlat: number): [number, number] => {
-          if (!hasTerrain) return [lFlat, 0];
-          if (hRel <= 0) return [0, (map.queryTerrainElevation([lon, lat]) ?? bldgElev) + 0.8];
-          const topElev = bldgElev + hRel;
-          const cap = Math.min(hRel * LEN_CAP * 1.4, MAX_LEN);
-          let t = Math.min(lFlat, cap), g = bldgElev;
-          for (let k = 0; k < 3; k++) {
-            g = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? bldgElev;
-            const nt = Math.max(0, Math.min(cap, (topElev - g) / tanAlt));
-            if (Math.abs(nt - t) < 0.4) { t = nt; break; }
-            t += (nt - t) * 0.6;
-          }
-          g = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? g;
-          return [t, g + 0.8];
-        };
-        const [defT0] = perVert ? [0] : projectOnSlope(ring[0][0], ring[0][1], h0, L0flat);
-        const [defT1] = perVert ? [0] : projectOnSlope(ring[0][0], ring[0][1], h, Lflat);
-        for (const [lon, lat] of ring) {
-          const bx = mercX(lon) - originX, by = mercY(lat) - originY;
-          let t0: number, e0: number, t1: number, e1: number;
-          if (perVert) {
-            [t0, e0] = projectOnSlope(lon, lat, h0, L0flat);
-            [t1, e1] = projectOnSlope(lon, lat, h, Lflat);
+          const eA = map.queryTerrainElevation([ring[0][0], ring[0][1]]) ?? 0;
+          const mid = ring[ring.length >> 1];
+          const eB = map.queryTerrainElevation([mid[0], mid[1]]) ?? eA;
+          const eTip = map.queryTerrainElevation([ring[0][0] + Lflat * kLon, ring[0][1] + Lflat * kLat]) ?? eA;
+          if (Math.abs(eB - eA) < 1.5 && Math.abs(eTip - eA) < 1.5) {
+            isFlat = true;
+            flatZ = (Math.max(eA, eB, eTip) + 0.8) * sZ;
           } else {
-            t0 = defT0; t1 = defT1;
-            e0 = hasTerrain ? (map.queryTerrainElevation([lon + t0 * kLon, lat + t0 * kLat]) ?? bldgElev) + 0.8 : 0;
-            e1 = hasTerrain ? (map.queryTerrainElevation([lon + t1 * kLon, lat + t1 * kLat]) ?? bldgElev) + 0.8 : 0;
+            bldgElev = Math.max(eA, eB);
+            for (const [lon, lat] of ring) bldgElev = Math.max(bldgElev, map.queryTerrainElevation([lon, lat]) ?? 0);
           }
-          x0.push(bx + t0 * kMx); y0.push(by + t0 * kMy); z0.push(e0 * sZ);
-          x1.push(bx + t1 * kMx); y1.push(by + t1 * kMy); z1.push(e1 * sZ);
+        }
+        if (isFlat) {
+          const dx0 = L0flat * kMx, dy0 = L0flat * kMy, dx1 = Lflat * kMx, dy1 = Lflat * kMy;
+          for (const [lon, lat] of ring) {
+            const bx = mercX(lon) - originX, by = mercY(lat) - originY;
+            x0.push(bx + dx0); y0.push(by + dy0); z0.push(flatZ);
+            x1.push(bx + dx1); y1.push(by + dy1); z1.push(flatZ);
+          }
+        } else {
+          // Kalnuotas šlaitas: saulės spindulio sankirta su 3D reljefu, kad šešėlis gultų ant šlaito
+          const perVert = ring.length <= 16;
+          const projectOnSlope = (lon: number, lat: number, hRel: number, lFlat: number): [number, number] => {
+            if (hRel <= 0) return [0, (map.queryTerrainElevation([lon, lat]) ?? bldgElev) + 0.8];
+            const topElev = bldgElev + hRel;
+            const cap = Math.min(hRel * LEN_CAP * 1.4, MAX_LEN);
+            let t = Math.min(lFlat, cap), gv = bldgElev;
+            for (let k = 0; k < 3; k++) {
+              gv = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? bldgElev;
+              const nt = Math.max(0, Math.min(cap, (topElev - gv) / tanAlt));
+              if (Math.abs(nt - t) < 0.4) { t = nt; break; }
+              t += (nt - t) * 0.6;
+            }
+            gv = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? gv;
+            return [t, gv + 0.8];
+          };
+          const [defT0] = perVert ? [0] : projectOnSlope(ring[0][0], ring[0][1], h0, L0flat);
+          const [defT1] = perVert ? [0] : projectOnSlope(ring[0][0], ring[0][1], h, Lflat);
+          for (const [lon, lat] of ring) {
+            const bx = mercX(lon) - originX, by = mercY(lat) - originY;
+            let t0: number, e0: number, t1: number, e1: number;
+            if (perVert) {
+              [t0, e0] = projectOnSlope(lon, lat, h0, L0flat);
+              [t1, e1] = projectOnSlope(lon, lat, h, Lflat);
+            } else {
+              t0 = defT0; t1 = defT1;
+              e0 = (map.queryTerrainElevation([lon + t0 * kLon, lat + t0 * kLat]) ?? bldgElev) + 0.8;
+              e1 = (map.queryTerrainElevation([lon + t1 * kLon, lat + t1 * kLat]) ?? bldgElev) + 0.8;
+            }
+            x0.push(bx + t0 * kMx); y0.push(by + t0 * kMy); z0.push(e0 * sZ);
+            x1.push(bx + t1 * kMx); y1.push(by + t1 * kMy); z1.push(e1 * sZ);
+          }
         }
         const flat: number[] = [];
         for (let i = 0; i < ring.length - 1; i++) flat.push(ring[i][0], ring[i][1]);
@@ -264,18 +285,21 @@ export function createShadows(map: MLMap) {
     return true;
   }
 
-  const schedule = (delay = 120) => { clearTimeout(timer); timer = window.setTimeout(rebuild, delay); };
-  map.on('moveend', () => schedule());
-  map.on('zoomend', () => schedule(60));
-  map.on('sourcedata', e => { if ((e as any).isSourceLoaded && (e as any).sourceDataType !== 'metadata' && map.getZoom() >= MIN_ZOOM) schedule(400); });
-  map.on('style.load', () => { lastKey = ''; schedule(500); });
+  const schedule = (delay = 180) => { clearTimeout(timer); timer = window.setTimeout(rebuild, delay); };
+  map.on('moveend', () => schedule(180));
+  map.on('zoomend', () => schedule(120));
+  map.on('sourcedata', e => {
+    const ev = e as any;
+    if (ev.isSourceLoaded && ev.sourceDataType !== 'metadata' && map.getZoom() >= MIN_ZOOM && (ev.sourceId === 'dem' || !bldgSource || ev.sourceId === bldgSource))
+      schedule(450);
+  });
+  map.on('style.load', () => { lastKey = ''; bldgSource = ''; schedule(500); });
 
   return {
     setSun(l: LightState) {
       sun = { az: l.sunAz, alt: l.sunAlt };
-      map.triggerRepaint();
       const key = Math.round(l.sunAz) + ':' + Math.round(l.sunAlt * 2);
-      if (key !== lastKey) { lastKey = key; schedule(60); }
+      if (key !== lastKey) { lastKey = key; map.triggerRepaint(); schedule(120); }
     },
   };
 }
