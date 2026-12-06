@@ -63,7 +63,7 @@ cd web && npm i && API_URL=http://localhost:3001 npm run dev
 ```
 (For local dev the db service needs `ports: ["5432:5432"]`.)
 
-## Static demo (no server)
+## Static site (no server)
 `web/` builds into a static site. With no API it switches to **demo mode** automatically: sample spots come from Wikimedia, and new photos are stored on the device (IndexedDB). This works for a quick look on a phone through GitHub Pages; see `.github/workflows/pages.yml`.
 
 ## Features

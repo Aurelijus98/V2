@@ -1,4 +1,4 @@
-name: Deploy demo to GitHub Pages
+name: Deploy VeroMaps to GitHub Pages
 on:
   push:
     branches: [main]
