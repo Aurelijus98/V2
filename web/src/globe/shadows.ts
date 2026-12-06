@@ -3,6 +3,7 @@ import earcut from 'earcut';
 import type { LightState } from '../three/landmarks';
 
 const MIN_ZOOM = 13.5, MAX_FEATURES = 9000, MAX_LEN = 90, LEN_CAP = 1.8;
+const DBG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('shdebug');
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const mercX = (lon: number) => (lon + 180) / 360;
 const mercY = (lat: number) => (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))) / 360;
@@ -63,6 +64,8 @@ export function createShadows(map: MLMap) {
     const ux = -Math.sin(sun.az * R), uy = -Math.cos(sun.az * R);
     const ctr = map.getCenter();
     originX = mercX(ctr.lng); originY = mercY(ctr.lat);
+    // default matrica jau atima centro reljefą → z turi būti reliatyvus centrui, kitaip šešėlis kybo centerElev aukštyje
+    const centerElev = map.queryTerrainElevation([ctr.lng, ctr.lat]) ?? 0;
     const verts: number[] = [];
     let n = 0;
     for (const f of feats) {
@@ -82,7 +85,7 @@ export function createShadows(map: MLMap) {
         const mx: number[] = [], my: number[] = [];
         for (const [lon, lat] of ring) { mx.push(mercX(lon)); my.push(mercY(lat)); }
         const elev = map.queryTerrainElevation([ring[0][0], ring[0][1]]) ?? 0;
-        const zz = elev * exag * s;
+        const zz = (elev - (DBG ? centerElev : 0)) * exag * s;
         const flat: number[] = [];
         for (let i = 0; i < ring.length - 1; i++) flat.push(ring[i][0], ring[i][1]);
         const idx = earcut(flat);
@@ -207,7 +210,7 @@ export function createShadows(map: MLMap) {
         g.activeTexture(g.TEXTURE0);
         g.bindTexture(g.TEXTURE_2D, maskTex);
         g.uniform1i(uTex, 0);
-        g.uniform4f(uColor, 0.075, 0.095, 0.17, op);
+        g.uniform4f(uColor, DBG ? 0.85 : 0.075, DBG ? 0.1 : 0.095, DBG ? 0.1 : 0.17, DBG ? 0.7 : op);
         g.uniform2f(uTexel, 1 / fw, 1 / fh);
         g.bindBuffer(g.ARRAY_BUFFER, quadVbo);
         g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
