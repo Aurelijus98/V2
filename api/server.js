@@ -7,6 +7,7 @@ import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { registerGps } from './gps.js';
+import { registerChat } from './chat.js';
 import { registerRecommend } from './recommend.js';
 
 const { DATABASE_URL, UPLOAD_DIR = './uploads', PUBLIC_UPLOAD_URL = '/uploads', PORT = 3001 } = process.env;
@@ -70,7 +71,7 @@ function memo(max) {
   };
 }
 const tileCache = memo(5000), feedCache = memo(2000), statCache = memo(10);
-let rec = null; // Gorse hooks (recommend.js), set below
+let rec = null, chat = null; // Gorse hooks (recommend.js), set below
 
 // ---------------- Images ----------------
 // EXIF rotation applied, all metadata (GPS!) stripped. Three WebP sizes, encoded in parallel on libuv threads:
@@ -135,6 +136,7 @@ app.patch('/api/me', async (req, reply) => {
   if (!needUser(req, reply)) return;
   const { rows } = await db.query('UPDATE users SET display_name = $2 WHERE id = $1 RETURNING id, display_name', [req.user.id, clean(req.body?.display_name, 40)]);
   Object.assign(req.user, rows[0]); // the cached object is shared, so the new name is seen at once
+  chat?.rename(req.user.id, rows[0].display_name);
   return rows[0];
 });
 // My votes for a batch of spots: keeps the feed itself public and cacheable.
@@ -362,6 +364,7 @@ registerGps(app, db, { needUser });
 
 // ---------------- "For you" feed (Gorse recommender) ----------------
 rec = registerRecommend(app, db, { feedPage, spotsByIds });
+chat = registerChat(app, db, { needUser });
 
 // ---------------- Start / stop ----------------
 await migrate();

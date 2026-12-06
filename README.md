@@ -153,7 +153,16 @@ Measured with 200,000 spots and 50,000 users in PostGIS 16 (4-core machine):
 4. **Postgres**: read replica for feed/tiles when writes and reads compete; partition `votes` by month past ~100 M rows.
 5. **MapLibre GL JS 6**: the globe code patches some MapLibre 5 internals (terrain cache, depth pass), so this upgrade needs a careful pass with visual checks.
 
-## Next steps (product)
-1. Accounts (passkeys/OAuth), profiles, collections/trips.
-2. Moderation: the `hidden` column, reports, automatic NSFW check.
-3. Native apps with Capacitor, using the same codebase.
+## Messaging (Matrix)
+**Synapse** (Matrix server, in compose by default) carries the app's chat:
+- **direct messages**, **official channels** for cities and topics (`api/chat-channels.json`, created by the API through the `veromaps` bot), and **private friend groups** people create themselves;
+- no room per photo: places keep their comments;
+- login only through the app: the API gives signed-in users a short-lived JWT; no passwords, no open registration, no federation by default;
+- only the bot can publish rooms or create `#aliases`, so nobody can make a fake "official" channel;
+- chat ids are a hash of the user id (our internal ids stay private); renaming yourself in the app renames you in chat;
+- **set `MATRIX_SERVER_NAME` (permanent, part of every chat id) and `MATRIX_JWT_SECRET` in `.env` before the first start**.
+
+API: `GET /api/chat/status`, `POST /api/chat/login` → `{jwt, user_id}` (then `POST /_matrix/client/v3/login {type: "org.matrix.login.jwt", token}`), `GET /api/chat/channels`, `POST /api/chat/contact {comment_id}` → `{user_id, name}` (message a comment's author).
+
+## Next steps
+See [docs/ROADMAP.md](docs/ROADMAP.md): the move to one Flutter app (web, Android, iOS), the chat screen, the Tesla-style driving view, address search (Photon now, Pelias later) and the server stack plan.

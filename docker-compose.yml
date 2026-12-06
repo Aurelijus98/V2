@@ -31,6 +31,10 @@ services:
       # "For you" feed: our own Gorse recommender (see the gorse service). Unset GORSE_URL → the feed falls back to "hot".
       GORSE_URL: http://gorse:8088
       GORSE_API_KEY: ${GORSE_API_KEY:-change-me-in-dot-env}
+      # Messaging: our Matrix server (see the synapse service). The API hands out short-lived logins and creates the official channels.
+      MATRIX_URL: http://synapse:8008
+      MATRIX_SERVER_NAME: ${MATRIX_SERVER_NAME:-veromaps.local}
+      MATRIX_JWT_SECRET: ${MATRIX_JWT_SECRET:-change-me-in-dot-env}
     volumes: [uploads:/data/uploads]
     depends_on: { db: { condition: service_healthy } }
     restart: unless-stopped
@@ -86,6 +90,26 @@ services:
     ports: ["127.0.0.1:8088:8088"]   # Gorse dashboard (models, what it recommends) – local only (SSH tunnel)
     depends_on: { gorse-db: { condition: service_completed_successfully } }
     restart: unless-stopped
+  # ---- Messaging: our own Matrix server (Synapse, https://matrix.org) ----
+  # Direct messages, official city/topic channels (created by the API) and private friend groups; no room per photo
+  # (places keep their comments). Login only through the app (JWT from the API); no open registration, no federation.
+  synapse-db:   # one-shot: creates the "synapse" database (Synapse needs C collation)
+    image: postgis/postgis:16-3.4
+    entrypoint: ["sh", "-c", "psql -h db -U terra -d terra -tAc \"SELECT 1 FROM pg_database WHERE datname='synapse'\" | grep -q 1 || psql -h db -U terra -d terra -c \"CREATE DATABASE synapse ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0\""]
+    environment: { PGPASSWORD: terra }
+    depends_on: { db: { condition: service_healthy } }
+    restart: on-failure
+  synapse:
+    image: matrixdotorg/synapse:v1.166.0
+    entrypoint: ["/vm-start.sh"]
+    environment:
+      MATRIX_SERVER_NAME: ${MATRIX_SERVER_NAME:-veromaps.local}   # permanent: part of every chat id – set it before the first start
+      MATRIX_JWT_SECRET: ${MATRIX_JWT_SECRET:-change-me-in-dot-env}
+      MATRIX_FEDERATION: ${MATRIX_FEDERATION:-0}
+    volumes: [./matrix/start.sh:/vm-start.sh:ro, synapse:/data]
+    depends_on: { synapse-db: { condition: service_completed_successfully } }
+    healthcheck: { test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8008/health >/dev/null"], interval: 10s, start_period: 30s, retries: 12 }
+    restart: unless-stopped
   # ---- Own routing (Valhalla, OpenStreetMap) – optional: `docker compose --profile routing up -d` ----
   # First start downloads ROUTING_PBF and builds routing tiles (a country: minutes; a continent: hours, lots of RAM).
   # Without it the app uses the public FOSSGIS Valhalla server (fine for small traffic).
@@ -109,4 +133,4 @@ services:
     command: ["--config", "/config.yaml"]
     volumes: [./martin/config.yaml:/config.yaml:ro, ./data/tiles:/data/tiles:ro]
     restart: unless-stopped
-volumes: { pgdata: {}, uploads: {}, webcache: {}, traccarlogs: {}, valhalla: {} }
+volumes: { pgdata: {}, uploads: {}, webcache: {}, traccarlogs: {}, valhalla: {}, synapse: {} }
