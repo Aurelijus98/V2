@@ -446,9 +446,10 @@ export function createGlobe(container: string): Globe {
         };
         terrain.getFramebuffer = function (type: string) {
           if (type === 'depth' && inHalfDepth) {
-            const cssPr = Math.max(1, map.getPixelRatio()); // gylis – CSS raiška (Retina: ¼ pikselių), nepriklausomai nuo drobės dpr
-            const dw = Math.max(1, Math.round(painter.width / cssPr));
-            const dh = Math.max(1, Math.round(painter.height / cssPr));
+            // būtinai window.devicePixelRatio, ne map.getPixelRatio(): MapLibre drawDepth tuo pačiu dydžiu nustato viewport'ą.
+            // Kitaip (telefone 2.625 ≠ 2) gylis užpildo tik dalį tekstūros ir žymekliai klaidingai slepiami „už reljefo“.
+            const dw = Math.max(1, Math.round(painter.width / devicePixelRatio));
+            const dh = Math.max(1, Math.round(painter.height / devicePixelRatio));
             if (this._halfDepthFbo && (this._halfDepthFbo.width !== dw || this._halfDepthFbo.height !== dh)) {
               this._halfDepthFbo.destroy();
               this._halfDepthTex?.destroy();
