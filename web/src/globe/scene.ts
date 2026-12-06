@@ -185,6 +185,40 @@ export function createGlobe(container: string): Globe {
         'hillshade-shadow-color': '#4a4a5a', 'hillshade-highlight-color': '#ffffff' } }, firstSymbol);
     if (!new URLSearchParams(location.search).has('noterrain')) {
       map.setTerrain({ source: 'dem', exaggeration: 1.15 });
+      const terrain = (map as any).terrain;
+      if (terrain) {
+        // dem maxzoom=12 → z17 plytelėje tik ~8×8 DEM pikselių; numatytas meshSize=128 piešdavo 32k trikampių/plytelei (7× perteklius)
+        terrain.meshSize = 48;
+        // PC pelės judėjimas (mousemove 60-144Hz) kviesdavo MapMouseEvent → unproject → terrain.pointCoordinate → drawDepth+drawCoords+gl.readPixels()!
+        // Hover metu praleidžiam GPU readPixels (click/drag vis tiek naudoja tikslų 3D reljefą) + kešuojam dublikatus tame pačiame kadre.
+        let inHover = false, lastPcKey = '', lastPcVal: any = null;
+        const mapEv = (map as any).handlers?._handlersById?.mapEvent;
+        if (mapEv && !mapEv._fastHover) {
+          mapEv._fastHover = true;
+          for (const fn of ['mousemove', 'mouseover', 'mouseout'] as const) {
+            const orig = mapEv[fn];
+            if (typeof orig === 'function') mapEv[fn] = function (e: any) { inHover = true; try { return orig.call(this, e); } finally { inHover = false; } };
+          }
+        }
+        const origPc = terrain.pointCoordinate;
+        if (typeof origPc === 'function') {
+          terrain.pointCoordinate = function (p: any) {
+            if (inHover) return null;
+            const tr: any = (map as any).transform;
+            // Aktyvaus pan/zoom metu kiekvienas gl.readPixels() ant PC stabdo visą GPU konvejerį (20-80ms/kadrui).
+            // Naudojam momentinį CPU spindulį į esamą reljefo aukštį tr.elevation (click/drag-start lieka tikslus 3D).
+            if (!tr.isGlobeRendering && (map.isMoving() || map.isZooming()) && tr._mercatorTransform?.screenPointToMercatorCoordinateAtZ) {
+              if (!tr._mercatorTransform.isPointOnMapSurface(p, null)) return null;
+              const mz = tr.elevation / (40075016.686 * Math.cos(tr.center.lat * Math.PI / 180));
+              return tr._mercatorTransform.screenPointToMercatorCoordinateAtZ(p, mz);
+            }
+            const k = `${Math.round(p.x)}|${Math.round(p.y)}|${tr.center.lng.toFixed(6)}|${tr.center.lat.toFixed(6)}|${tr.zoom.toFixed(4)}|${tr.pitch.toFixed(2)}|${tr.bearing.toFixed(2)}`;
+            if (k === lastPcKey) return lastPcVal;
+            lastPcKey = k;
+            return (lastPcVal = origPc.call(this, p));
+          };
+        }
+      }
       // Plačiuose PC ekranuose matosi >30 reljefo plytelių → numatytas RenderPool(30) trina visą kešą kas kadrą!
       // Padidinam limitą iki 72 ir parenkam natūralią DPR raišką (be 4× perteklinio 1024px renderio 1× monitoriuose).
       const pool = (map as any).painter?.renderToTexture?.pool;
@@ -344,8 +378,17 @@ export function createGlobe(container: string): Globe {
     const need = reqAlt - camAlt;
     if (need > 0) map.setPitch(Math.max(0, p - Math.min(8, 1.5 + need / 10)));
   }
-  const queueClamp = () => { if (!clampQueued && map.getZoom() > 11) { clampQueued = true; requestAnimationFrame(clampCamera); } };
+  let lastClampT = 0;
+  const queueClamp = () => {
+    if (clampQueued || map.getZoom() <= 11 || map.getPitch() <= 5) return;
+    const now = performance.now();
+    if (now - lastClampT < 80) return;
+    lastClampT = now;
+    clampQueued = true;
+    requestAnimationFrame(clampCamera);
+  };
   map.on('move', queueClamp);
+  map.on('moveend', () => { lastClampT = 0; queueClamp(); });
   map.on('sourcedata', e => { if ((e as any).sourceId === 'dem' && (e as any).isSourceLoaded) queueClamp(); });
   // RTT kešą valom tik zoom-perėjimų zonose ir ne dažniau nei kas 0.14 zoom (jokių kvadratinių siūlių ir jokio 60fps perpiešimo PC)
   const inFadeBand = (z: number) => (z >= 3.4 && z <= 5.6) || (z >= 9.9 && z <= 14.5);

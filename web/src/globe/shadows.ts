@@ -8,7 +8,12 @@ const mercX = (lon: number) => (lon + 180) / 360;
 const mercY = (lat: number) => (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))) / 360;
 
 const MASK_VS = `attribute vec3 a_pos; uniform mat4 u_matrix;
-void main() { gl_Position = u_matrix * vec4(a_pos, 1.0); }`;
+void main() {
+  vec4 p = u_matrix * vec4(a_pos, 1.0);
+  // pastumia gylį link kameros (~1-4 m tolerancija DEM tinkleliui arti, bet kalnai 20-1000 m priekyje vis tiek 100% užstoja)
+  p.z -= 0.0005 * p.w;
+  gl_Position = p;
+}`;
 const MASK_FS = `precision mediump float; void main() { gl_FragColor = vec4(1.0); }`;
 const QUAD_VS = `attribute vec2 a_pos;
 void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
@@ -82,7 +87,7 @@ export function createShadows(map: MLMap) {
         const x0: number[] = [], y0: number[] = [], z0: number[] = [];
         const x1: number[] = [], y1: number[] = [], z1: number[] = [];
 
-        // Greitasis kelias lygiai vietovei (95% miesto pastatų): tik 2 reljefo užklausos vietoj 40+
+        // Greitasis kelias lygiai vietovei (95% miesto pastatų): tik 2-3 reljefo užklausos vietoj 40+
         let isFlat = !hasTerrain, flatZ = 0, bldgElev = 0;
         if (hasTerrain) {
           const eA = map.queryTerrainElevation([ring[0][0], ring[0][1]]) ?? 0;
@@ -91,7 +96,7 @@ export function createShadows(map: MLMap) {
           const eTip = map.queryTerrainElevation([ring[0][0] + Lflat * kLon, ring[0][1] + Lflat * kLat]) ?? eA;
           if (Math.abs(eB - eA) < 1.5 && Math.abs(eTip - eA) < 1.5) {
             isFlat = true;
-            flatZ = (Math.max(eA, eB, eTip) + 0.8) * sZ;
+            flatZ = (Math.max(eA, eB, eTip) + 1.2) * sZ;
           } else {
             bldgElev = Math.max(eA, eB);
             for (const [lon, lat] of ring) bldgElev = Math.max(bldgElev, map.queryTerrainElevation([lon, lat]) ?? 0);
@@ -108,7 +113,7 @@ export function createShadows(map: MLMap) {
           // Kalnuotas šlaitas: saulės spindulio sankirta su 3D reljefu, kad šešėlis gultų ant šlaito
           const perVert = ring.length <= 16;
           const projectOnSlope = (lon: number, lat: number, hRel: number, lFlat: number): [number, number] => {
-            if (hRel <= 0) return [0, (map.queryTerrainElevation([lon, lat]) ?? bldgElev) + 0.8];
+            if (hRel <= 0) return [0, (map.queryTerrainElevation([lon, lat]) ?? bldgElev) + 1.2];
             const topElev = bldgElev + hRel;
             const cap = Math.min(hRel * LEN_CAP * 1.4, MAX_LEN);
             let t = Math.min(lFlat, cap), gv = bldgElev;
@@ -119,7 +124,7 @@ export function createShadows(map: MLMap) {
               t += (nt - t) * 0.6;
             }
             gv = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? gv;
-            return [t, gv + 0.8];
+            return [t, gv + 1.2];
           };
           const [defT0] = perVert ? [0] : projectOnSlope(ring[0][0], ring[0][1], h0, L0flat);
           const [defT1] = perVert ? [0] : projectOnSlope(ring[0][0], ring[0][1], h, Lflat);
@@ -131,8 +136,8 @@ export function createShadows(map: MLMap) {
               [t1, e1] = projectOnSlope(lon, lat, h, Lflat);
             } else {
               t0 = defT0; t1 = defT1;
-              e0 = (map.queryTerrainElevation([lon + t0 * kLon, lat + t0 * kLat]) ?? bldgElev) + 0.8;
-              e1 = (map.queryTerrainElevation([lon + t1 * kLon, lat + t1 * kLat]) ?? bldgElev) + 0.8;
+              e0 = (map.queryTerrainElevation([lon + t0 * kLon, lat + t0 * kLat]) ?? bldgElev) + 1.2;
+              e1 = (map.queryTerrainElevation([lon + t1 * kLon, lat + t1 * kLat]) ?? bldgElev) + 1.2;
             }
             x0.push(bx + t0 * kMx); y0.push(by + t0 * kMy); z0.push(e0 * sZ);
             x1.push(bx + t1 * kMx); y1.push(by + t1 * kMy); z1.push(e1 * sZ);
@@ -184,22 +189,6 @@ export function createShadows(map: MLMap) {
     render(_ctx, args: CustomRenderMethodInput) {
       const g = gl;
       if (!g || !maskProg || !quadProg) return;
-      if (!pending && (!vertCount || opacity(map.getZoom()) < 0.004)) return;
-      const prevProg = g.getParameter(g.CURRENT_PROGRAM) as WebGLProgram | null;
-      const prevAb = g.getParameter(g.ARRAY_BUFFER_BINDING) as WebGLBuffer | null;
-      const prevBlend = g.isEnabled(g.BLEND);
-      const prevDepth = g.isEnabled(g.DEPTH_TEST);
-      const prevDepthFunc = g.getParameter(g.DEPTH_FUNC) as number;
-      const prevDepthMask = g.getParameter(g.DEPTH_WRITEMASK) as boolean;
-      const prevStencil = g.isEnabled(g.STENCIL_TEST);
-      const prevColorMask = g.getParameter(g.COLOR_WRITEMASK) as boolean[];
-      const prevSrcRGB = g.getParameter(g.BLEND_SRC_RGB) as number, prevDstRGB = g.getParameter(g.BLEND_DST_RGB) as number;
-      const prevSrcA = g.getParameter(g.BLEND_SRC_ALPHA) as number, prevDstA = g.getParameter(g.BLEND_DST_ALPHA) as number;
-      const prevEqRGB = g.getParameter(g.BLEND_EQUATION_RGB) as number, prevEqA = g.getParameter(g.BLEND_EQUATION_ALPHA) as number;
-      const prevScissor = g.isEnabled(g.SCISSOR_TEST);
-      const prevCull = g.isEnabled(g.CULL_FACE);
-      const prevPolyOffset = g.isEnabled(g.POLYGON_OFFSET_FILL);
-
       if (pending) {
         g.bindBuffer(g.ARRAY_BUFFER, vbo);
         g.bufferData(g.ARRAY_BUFFER, pending, g.DYNAMIC_DRAW);
@@ -207,71 +196,57 @@ export function createShadows(map: MLMap) {
         pending = null;
       }
       const op = opacity(map.getZoom());
-      if (vertCount && op >= 0.004) {
-        // 1 žingsnis: rašom šešėlių siluetą į stencil buferį su 3D reljefo DEPTH_TEST (kalnai užstoja už jų esančius šešėlius, o persidengimai nesudvigubėja)
-        g.disable(g.SCISSOR_TEST);
-        g.disable(g.CULL_FACE);
-        g.disable(g.BLEND);
-        g.depthMask(false);
-        g.colorMask(false, false, false, false);
-        g.clearStencil(0);
-        g.stencilMask(0xFF);
-        g.clear(g.STENCIL_BUFFER_BIT);
-        g.enable(g.STENCIL_TEST);
-        g.stencilFunc(g.ALWAYS, 1, 0xFF);
-        g.stencilOp(g.KEEP, g.KEEP, g.REPLACE);
-        if (map.getTerrain()) {
-          g.enable(g.DEPTH_TEST);
-          g.depthFunc(g.LEQUAL);
-          g.enable(g.POLYGON_OFFSET_FILL);
-          g.polygonOffset(-2, -2);
-        } else {
-          g.disable(g.DEPTH_TEST);
-        }
-        g.useProgram(maskProg);
-        // RTC: transliacija sulankstoma float64 tikslumu – shaderis dauginasi tik mažas koordinates (be drebėjimo)
-        const m = args.defaultProjectionData.mainMatrix as unknown as number[];
-        for (let i = 0; i < 16; i++) projMat[i] = m[i];
-        projMat[12] = m[12] + m[0] * originX + m[4] * originY;
-        projMat[13] = m[13] + m[1] * originX + m[5] * originY;
-        projMat[14] = m[14] + m[2] * originX + m[6] * originY;
-        projMat[15] = m[15] + m[3] * originX + m[7] * originY;
-        g.uniformMatrix4fv(uMatrix, false, projMat);
-        g.bindBuffer(g.ARRAY_BUFFER, vbo);
-        g.enableVertexAttribArray(0);
-        g.vertexAttribPointer(0, 3, g.FLOAT, false, 0, 0);
-        g.drawArrays(g.TRIANGLES, 0, vertCount);
-
-        // 2 žingsnis: uždažom šešėlio spalvą tik kur stencil == 1 ir iškart išvalom stencil atgal į 0
-        g.disable(g.POLYGON_OFFSET_FILL);
+      if (!vertCount || op < 0.004) return;
+      // Nenaudojam jokių sinchroninių gl.getParameter() / gl.isEnabled() (PC Chrome GPU proceso IPC stabdis) –
+      // MapLibre drawCustom pats iškart po render() iškviečia context.setDirty() + painter.setBaseState().
+      // 1 žingsnis: rašom šešėlių siluetą į stencil buferį su 3D reljefo DEPTH_TEST (kalnai užstoja už jų esančius šešėlius)
+      g.disable(g.SCISSOR_TEST);
+      g.disable(g.CULL_FACE);
+      g.disable(g.BLEND);
+      g.depthMask(false);
+      g.colorMask(false, false, false, false);
+      g.clearStencil(0);
+      g.stencilMask(0xFF);
+      g.clear(g.STENCIL_BUFFER_BIT);
+      g.enable(g.STENCIL_TEST);
+      g.stencilFunc(g.ALWAYS, 1, 0xFF);
+      g.stencilOp(g.KEEP, g.KEEP, g.REPLACE);
+      if (map.getTerrain()) {
+        g.enable(g.DEPTH_TEST);
+        g.depthFunc(g.LEQUAL);
+      } else {
         g.disable(g.DEPTH_TEST);
-        g.colorMask(true, true, true, true);
-        g.enable(g.BLEND);
-        g.blendEquation(g.FUNC_ADD);
-        g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
-        g.stencilFunc(g.EQUAL, 1, 0xFF);
-        g.stencilOp(g.ZERO, g.ZERO, g.ZERO);
-        g.useProgram(quadProg);
-        g.uniform4f(uColor, 0.075, 0.095, 0.17, op);
-        g.bindBuffer(g.ARRAY_BUFFER, quadVbo);
-        g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
-        g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
-        g.disableVertexAttribArray(0);
       }
+      g.useProgram(maskProg);
+      // RTC: transliacija sulankstoma float64 tikslumu – shaderis dauginasi tik mažas koordinates (be drebėjimo)
+      const m = args.defaultProjectionData.mainMatrix as unknown as number[];
+      for (let i = 0; i < 16; i++) projMat[i] = m[i];
+      projMat[12] = m[12] + m[0] * originX + m[4] * originY;
+      projMat[13] = m[13] + m[1] * originX + m[5] * originY;
+      projMat[14] = m[14] + m[2] * originX + m[6] * originY;
+      projMat[15] = m[15] + m[3] * originX + m[7] * originY;
+      g.uniformMatrix4fv(uMatrix, false, projMat);
+      g.bindBuffer(g.ARRAY_BUFFER, vbo);
+      g.enableVertexAttribArray(0);
+      g.vertexAttribPointer(0, 3, g.FLOAT, false, 0, 0);
+      g.drawArrays(g.TRIANGLES, 0, vertCount);
 
-      g.useProgram(prevProg);
-      g.bindBuffer(g.ARRAY_BUFFER, prevAb);
-      g.colorMask(prevColorMask[0], prevColorMask[1], prevColorMask[2], prevColorMask[3]);
-      g.depthMask(prevDepthMask);
-      g.depthFunc(prevDepthFunc);
-      if (prevDepth) g.enable(g.DEPTH_TEST); else g.disable(g.DEPTH_TEST);
-      if (prevStencil) g.enable(g.STENCIL_TEST); else g.disable(g.STENCIL_TEST);
-      if (prevPolyOffset) g.enable(g.POLYGON_OFFSET_FILL); else g.disable(g.POLYGON_OFFSET_FILL);
-      if (prevBlend) g.enable(g.BLEND); else g.disable(g.BLEND);
-      g.blendFuncSeparate(prevSrcRGB, prevDstRGB, prevSrcA, prevDstA);
-      g.blendEquationSeparate(prevEqRGB, prevEqA);
-      if (prevScissor) g.enable(g.SCISSOR_TEST); else g.disable(g.SCISSOR_TEST);
-      if (prevCull) g.enable(g.CULL_FACE); else g.disable(g.CULL_FACE);
+      // 2 žingsnis: uždažom šešėlio spalvą tik kur stencil == 1 ir iškart išvalom stencil atgal į 0
+      g.disable(g.DEPTH_TEST);
+      g.colorMask(true, true, true, true);
+      g.enable(g.BLEND);
+      g.blendEquation(g.FUNC_ADD);
+      g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
+      g.stencilFunc(g.EQUAL, 1, 0xFF);
+      g.stencilOp(g.ZERO, g.ZERO, g.ZERO);
+      g.useProgram(quadProg);
+      g.uniform4f(uColor, 0.075, 0.095, 0.17, op);
+      g.bindBuffer(g.ARRAY_BUFFER, quadVbo);
+      g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+      g.disableVertexAttribArray(0);
+      g.disable(g.STENCIL_TEST);
+      g.depthMask(true);
     },
   };
 
