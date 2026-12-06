@@ -90,12 +90,22 @@ export interface Globe {
 }
 
 export function createGlobe(container: string): Globe {
-  // Plačiuose PC ekranuose (ypač 125–150% Windows / 1440p / 4K) ribojam drobę iki ~2.1M px (1920×1080), kad neperkrauti GPU
+  // Drobė piešiama tikra ekrano raiška (Retina / 4K / Windows 125–150 % – ryškus tekstas ir linijos), iki 2× ir ~8.3M px (4K).
+  // Jei GPU nespėja (judinant žemėlapį kadrai lėti), adaptivePixelRatio() žingsniais mažina raišką ir įsimena ją šiam ekranui.
   const area = innerWidth * innerHeight, isDesktop = area > 1.1e6;
-  const dpr = isDesktop ? Math.min(devicePixelRatio, Math.max(1, Math.min(1.5, Math.sqrt(2.1e6 / area)))) : Math.min(devicePixelRatio, 2);
+  const nativeDpr = Math.min(devicePixelRatio || 1, 2, Math.max(1, Math.sqrt(8.3e6 / area)));
+  const prFloor = Math.min(nativeDpr, isDesktop ? 1 : 1.5);
+  const prKey = `vm-pr:${devicePixelRatio}:${screen.width}x${screen.height}`;
+  const dpr = (() => {
+    try {
+      const s = JSON.parse(localStorage.getItem(prKey) || 'null');
+      if (s && Date.now() - s.t < 7 * 864e5 && s.pr >= prFloor) return Math.min(nativeDpr, s.pr); // po savaitės patikrinam iš naujo
+    } catch { /* privatus režimas */ }
+    return nativeDpr;
+  })();
   // Reljefo RTT: plytelė dengia (1024 >> rttShift)…2× tiek CSS px; tekstūra = mažiausia skalė × dpr → ≥1 tekselis/ekrano px.
   // Kiekis – pagal VRAM biudžetą (RGBA + gylio buferis ≈ 8 B/tekselį): mobilus ~150 MB, PC ~360 MB.
-  const rttShift = isDesktop ? 1 : 2;
+  const rttShift = isDesktop && dpr <= 1.25 ? 1 : 2;
   const rttSize = Math.min(isDesktop ? 1024 : 2048, Math.ceil((1024 >> rttShift) * dpr / 128) * 128 * 2);
   const rttPool = Math.max(16, Math.min(isDesktop ? 64 : 40, Math.floor((isDesktop ? 360 : 150) * 1048576 / (rttSize * rttSize * 8))));
   const rttLimit = rttPool - 2; // daugiau matomų plytelių nei telpa į RenderPool → kiekvieną kadrą viskas perpiešiama iš naujo
@@ -122,6 +132,27 @@ export function createGlobe(container: string): Globe {
     canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
   });
   map.touchZoomRotate.enableRotation();
+  // Adaptyvi raiška: kadrų intervalai matuojami tik kol žemėlapis juda (ramus žemėlapis nepiešiamas). Jei judant mediana > 40 ms
+  // (< 25 kadrų/s; ne 33 ms – iOS taupymo režimas ir Chrome Energy saver riboja iki 30 k/s), raiška mažinama po 0.25 iki prFloor
+  // ir įsimenama šiam ekranui – stiprūs GPU lieka ryškūs, silpni – sklandūs.
+  {
+    let pr = dpr, samples: number[] = [], sum = 0, last = 0, quietUntil = performance.now() + 6000; // pirmos sek. – plytelių dekodavimas
+    map.on('render', () => {
+      const now = performance.now();
+      if (pr <= prFloor || now < quietUntil || !map.isMoving()) { last = 0; return; }
+      if (last && now - last < 1500) { samples.push(now - last); sum += now - last; } // ilgesnė pauzė – pirštas stovi, ne lėtas kadras
+      last = now;
+      if (samples.length < 90 && (sum < 3000 || samples.length < 8)) return; // 90 kadrų arba ≥3 s judėjimo (labai lėti GPU)
+      samples.sort((a, b) => a - b);
+      const med = samples[samples.length >> 1];
+      samples = []; sum = 0;
+      if (med <= 40) return;
+      pr = Math.max(prFloor, Math.round((pr - 0.25) * 4) / 4);
+      map.setPixelRatio(pr);
+      quietUntil = now + 2000;
+      try { localStorage.setItem(prKey, JSON.stringify({ pr, t: Date.now() })); } catch { /* privatus režimas */ }
+    });
+  }
   // Atleidus pan/zoom/tilt ekranas sustoja iškart ten, kur paleista – jokio po-atleidimo slydimo ar globe inercijos trūktelėjimo
   const inertia = (map as any).handlers?._inertia;
   if (inertia) inertia._onMoveEnd = () => undefined;
@@ -415,8 +446,9 @@ export function createGlobe(container: string): Globe {
         };
         terrain.getFramebuffer = function (type: string) {
           if (type === 'depth' && inHalfDepth) {
-            const dw = Math.max(1, Math.round(painter.width / devicePixelRatio));
-            const dh = Math.max(1, Math.round(painter.height / devicePixelRatio));
+            const cssPr = Math.max(1, map.getPixelRatio()); // gylis – CSS raiška (Retina: ¼ pikselių), nepriklausomai nuo drobės dpr
+            const dw = Math.max(1, Math.round(painter.width / cssPr));
+            const dh = Math.max(1, Math.round(painter.height / cssPr));
             if (this._halfDepthFbo && (this._halfDepthFbo.width !== dw || this._halfDepthFbo.height !== dh)) {
               this._halfDepthFbo.destroy();
               this._halfDepthTex?.destroy();

@@ -5,7 +5,7 @@ export function initStars(c: HTMLCanvasElement) {
     pending = false;
     if (c.style.visibility === 'hidden') return;
     drawn = true;
-    const dpr = Math.min(devicePixelRatio, 1.5), w = (c.width = Math.round(innerWidth * dpr)), h = (c.height = Math.round(innerHeight * dpr));
+    const dpr = Math.min(devicePixelRatio, 2), w = (c.width = Math.round(innerWidth * dpr)), h = (c.height = Math.round(innerHeight * dpr));
     const g = c.getContext('2d')!;
     let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const bg = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) * 0.75);
