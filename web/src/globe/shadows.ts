@@ -43,6 +43,9 @@ export function createShadows(map: MLMap) {
   let vbo: WebGLBuffer | null = null, quadVbo: WebGLBuffer | null = null;
   let fbo: WebGLFramebuffer | null = null, maskTex: WebGLTexture | null = null, fw = 0, fh = 0;
   let pending: Float32Array | null = null, vertCount = 0;
+  // koordinatės reliatyvios centrui: fp32 pasaulinė matrica z17+ duoda pikselių drebėjimą sukant
+  let originX = 0, originY = 0;
+  const projMat = new Float32Array(16);
 
   function rebuild() {
     const z = map.getZoom();
@@ -58,6 +61,8 @@ export function createShadows(map: MLMap) {
     const exag = (map.getTerrain() as any)?.exaggeration ?? 1;
     const tanAlt = Math.tan(Math.max(sun.alt, 0.5) * R);
     const ux = -Math.sin(sun.az * R), uy = -Math.cos(sun.az * R);
+    const ctr = map.getCenter();
+    originX = mercX(ctr.lng); originY = mercY(ctr.lat);
     const verts: number[] = [];
     let n = 0;
     for (const f of feats) {
@@ -84,13 +89,13 @@ export function createShadows(map: MLMap) {
         for (let i = 0; i < idx.length; i += 3) {
           const a = idx[i], b = idx[i + 1], c = idx[i + 2];
           // abu pėdsakai ant žemės: apatinis ties min_height projekcija, viršutinis ties height projekcija
-          verts.push(mx[a] + dx0, my[a] + dy0, zz, mx[b] + dx0, my[b] + dy0, zz, mx[c] + dx0, my[c] + dy0, zz);
-          verts.push(mx[a] + dx, my[a] + dy, zz, mx[b] + dx, my[b] + dy, zz, mx[c] + dx, my[c] + dy, zz);
+          verts.push(mx[a] + dx0 - originX, my[a] + dy0 - originY, zz, mx[b] + dx0 - originX, my[b] + dy0 - originY, zz, mx[c] + dx0 - originX, my[c] + dy0 - originY, zz);
+          verts.push(mx[a] + dx - originX, my[a] + dy - originY, zz, mx[b] + dx - originX, my[b] + dy - originY, zz, mx[c] + dx - originX, my[c] + dy - originY, zz);
         }
         for (let i = 0; i < ring.length - 1; i++) {
           const j = i + 1;
-          const ax = mx[i] + dx0, ay = my[i] + dy0, bx = mx[j] + dx0, by = my[j] + dy0;
-          const cx = mx[j] + dx, cy = my[j] + dy, ex = mx[i] + dx, ey = my[i] + dy;
+          const ax = mx[i] + dx0 - originX, ay = my[i] + dy0 - originY, bx = mx[j] + dx0 - originX, by = my[j] + dy0 - originY;
+          const cx = mx[j] + dx - originX, cy = my[j] + dy - originY, ex = mx[i] + dx - originX, ey = my[i] + dy - originY;
           verts.push(ax, ay, zz, bx, by, zz, cx, cy, zz, ax, ay, zz, cx, cy, zz, ex, ey, zz);
         }
       }
@@ -181,7 +186,14 @@ export function createShadows(map: MLMap) {
         g.enable(g.BLEND);
         g.blendEquation(g.MAX);
         g.useProgram(maskProg);
-        g.uniformMatrix4fv(uMatrix, false, args.defaultProjectionData.mainMatrix as unknown as number[]);
+        // transliacija sulankstoma float64 tikslumu į mažą matricą – shaderis dauginasi tik mažas koordinates
+        const m = args.defaultProjectionData.mainMatrix as unknown as number[];
+        for (let i = 0; i < 16; i++) projMat[i] = m[i];
+        projMat[12] = m[12] + m[0] * originX + m[4] * originY;
+        projMat[13] = m[13] + m[1] * originX + m[5] * originY;
+        projMat[14] = m[14] + m[2] * originX + m[6] * originY;
+        projMat[15] = m[15] + m[3] * originX + m[7] * originY;
+        g.uniformMatrix4fv(uMatrix, false, projMat);
         g.bindBuffer(g.ARRAY_BUFFER, vbo);
         g.enableVertexAttribArray(0);
         g.vertexAttribPointer(0, 3, g.FLOAT, false, 0, 0);
