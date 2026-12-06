@@ -10,7 +10,7 @@ People share photos of places (especially hidden ones) along with their history.
 - **Reports** ⚑ go to the `reports` table for moderation.
 - **Accounts (MVP):** a guest account per device (bearer token; only its sha256 is stored in the DB) plus a display name. The same `users` table can later be linked to passkeys or Google/Apple sign-in.
 - **API:** `GET /api/feed?sort=hot|new|top|near&category=&lat=&lon=&offset=`, `POST /api/spots/:id/vote {value}`, `GET|POST /api/spots/:id/comments`, `POST /api/auth/guest`, `PATCH /api/me`, `POST /api/report`.
-- Without a server (GitHub Pages), everything works in **demo mode**: votes, comments and photos are stored on the device.
+- Without a server (GitHub Pages), everything works in **offline mode**: votes, comments and photos are stored on the device.
 
 
 A photo-sharing globe in the spirit of veromaps.com: a realistic Earth (real sun, day/night, city lights, yesterday's clouds, 3D buildings) where anyone can pin photos to places.
@@ -64,7 +64,7 @@ cd web && npm i && API_URL=http://localhost:3001 npm run dev
 (For local dev the db service needs `ports: ["5432:5432"]`.)
 
 ## Static site (no server)
-`web/` builds into a static site. With no API it switches to **demo mode** automatically: sample spots come from Wikimedia, and new photos are stored on the device (IndexedDB). This works for a quick look on a phone through GitHub Pages; see `.github/workflows/pages.yml`.
+`web/` builds into a static site. With no API it switches to **offline mode** automatically: sample spots come from Wikimedia, and new photos are stored on the device (IndexedDB). This works for a quick look on a phone through GitHub Pages; see `.github/workflows/pages.yml`.
 
 ## Features
 - Globe that spins slowly when idle; real day/night by date and time (slider, ▶, Now); live updates every minute.

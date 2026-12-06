@@ -18,7 +18,7 @@ export const welcomeCopy = {
       note: 'Free. No sign-up – pick a nickname and go.',
     },
     cta: { start: 'Start exploring', feed: 'Browse the feed', add: 'Add a photo' },
-    demo: {
+    preview: {
       label: 'A short look at VeroMaps',
       scenes: [
         { title: 'Scroll the stories', text: 'A feed of places, each with its photo, category and story.' },
@@ -62,7 +62,7 @@ export const welcomeCopy = {
       note: 'Nemokamai. Be registracijos – pasirink slapyvardį ir pirmyn.',
     },
     cta: { start: 'Pradėti tyrinėti', feed: 'Naršyti srautą', add: 'Pridėti nuotrauką' },
-    demo: {
+    preview: {
       label: 'Trumpai apie VeroMaps',
       scenes: [
         { title: 'Naršyk istorijas', text: 'Vietų srautas: kiekviena su nuotrauka, kategorija ir istorija.' },
@@ -112,7 +112,7 @@ export const privacyCopy: Record<Lang, { title: string; updated: string; back: s
       { p: 'Photo location: if your photo contains GPS coordinates, your browser reads them before upload so the photo lands in the right place. You can move the pin or pick the location yourself. On our server all other metadata (EXIF) is stripped and the image is re-encoded to WebP before storage.' },
       { p: 'Secret spots: if you mark a place as secret, the public sees only an approximate location (shifted by ~150–400 m). The exact coordinates are visible only to you.' },
       { p: 'Location data: your device location is used only when you tap “My location” or sort the feed by “near”. We never track you in the background. The map centre is used to show the local time of the place you are looking at.' },
-      { p: 'On this device: your nickname, guest token and preferences live in your browser’s local storage. If no server is reachable, the app runs in demo mode and your photos stay only on this device.' },
+      { p: 'On this device: your nickname, guest token and preferences live in your browser’s local storage. If no server is reachable, the app runs in offline mode and your photos stay only on this device.' },
       { h: 'COOKIES & TRACKING' },
       { p: 'We set no cookies and run no analytics, ads or trackers.' },
       { h: 'THIRD PARTIES' },
@@ -140,7 +140,7 @@ export const privacyCopy: Record<Lang, { title: string; updated: string; back: s
       { h: 'SLAPTOS VIETOS' },
       { p: 'Jei vietą pažymi kaip slaptą, viešai rodoma tik apytikslė vieta (pastumta ~150–400 m). Tikslias koordinates matai tik tu.' },
       { p: 'Vietos duomenys: įrenginio vieta naudojama tik kai paspaudi „Mano vieta“ arba rūšiuoji srautą „netoliese“. Fone niekada nesekame. Žemėlapio centras naudojamas rodyti vietos, į kurią žiūri, vietinį laiką.' },
-      { p: 'Šiame įrenginyje: slapyvardis, svečio žetonas ir nustatymai saugomi naršyklės vietinėje saugykloje. Jei serveris nepasiekiamas, programėlė veikia demonstraciniu režimu ir nuotraukos lieka tik šiame įrenginyje.' },
+      { p: 'Šiame įrenginyje: slapyvardis, svečio žetonas ir nustatymai saugomi naršyklės vietinėje saugykloje. Jei serveris nepasiekiamas, programėlė veikia offline režimu ir nuotraukos lieka tik šiame įrenginyje.' },
       { h: 'SLAPUKAI IR SEKIMAS' },
       { p: 'Nenaudojame slapukų, analitikos, reklamų ar sekiklių.' },
       { h: 'TREČIOSIOS ŠALYS' },

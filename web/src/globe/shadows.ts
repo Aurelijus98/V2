@@ -12,8 +12,12 @@ void main() { gl_Position = u_matrix * vec4(a_pos, 1.0); }`;
 const MASK_FS = `precision mediump float; void main() { gl_FragColor = vec4(1.0); }`;
 const QUAD_VS = `attribute vec2 a_pos; varying vec2 v_uv;
 void main() { v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
-const QUAD_FS = `precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_color;
-void main() { gl_FragColor = vec4(u_color.rgb, u_color.a * texture2D(u_tex, v_uv).a); }`;
+const QUAD_FS = `precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_color; uniform vec2 u_texel;
+void main() {
+  vec2 o = u_texel * 0.5;
+  float a = (texture2D(u_tex, v_uv - o).a + texture2D(u_tex, v_uv + vec2(o.x, -o.y)).a + texture2D(u_tex, v_uv + vec2(-o.x, o.y)).a + texture2D(u_tex, v_uv + o).a) * 0.25;
+  gl_FragColor = vec4(u_color.rgb, u_color.a * a);
+}`;
 
 function program(gl: WebGL2RenderingContext, vs: string, fs: string) {
   const compile = (type: number, src: string) => {
@@ -35,7 +39,7 @@ export function createShadows(map: MLMap) {
   let sun = { az: 180, alt: 45 }, lastKey = '', timer: number | undefined;
   let gl: WebGL2RenderingContext | null = null;
   let maskProg: WebGLProgram | null = null, quadProg: WebGLProgram | null = null;
-  let uMatrix: WebGLUniformLocation | null = null, uTex: WebGLUniformLocation | null = null, uColor: WebGLUniformLocation | null = null;
+  let uMatrix: WebGLUniformLocation | null = null, uTex: WebGLUniformLocation | null = null, uColor: WebGLUniformLocation | null = null, uTexel: WebGLUniformLocation | null = null;
   let vbo: WebGLBuffer | null = null, quadVbo: WebGLBuffer | null = null;
   let fbo: WebGLFramebuffer | null = null, maskTex: WebGLTexture | null = null, fw = 0, fh = 0;
   let pending: Float32Array | null = null, vertCount = 0;
@@ -59,7 +63,8 @@ export function createShadows(map: MLMap) {
     for (const f of feats) {
       if (n++ >= MAX_FEATURES) break;
       const p = f.properties as any;
-      const h = +(p.height ?? p.render_height ?? 8), h0 = +(p.min_height ?? p.render_min_height ?? 0);
+      // ~0.15 m persidengimas su žemesniu aukštu – jokių subpikselinių plyšių tarp building:part jungčių
+      const h = +(p.height ?? p.render_height ?? 8), h0 = Math.max(0, +(p.min_height ?? p.render_min_height ?? 0) - 0.15);
       if (!(h > 0.5) || h0 >= h) continue;
       const g = f.geometry as any;
       const rings: number[][][] = g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((c: any) => c[0]) : [];
@@ -127,6 +132,7 @@ export function createShadows(map: MLMap) {
       uMatrix = gl.getUniformLocation(maskProg, 'u_matrix');
       uTex = gl.getUniformLocation(quadProg, 'u_tex');
       uColor = gl.getUniformLocation(quadProg, 'u_color');
+      uTexel = gl.getUniformLocation(quadProg, 'u_texel');
       vbo = gl.createBuffer();
       quadVbo = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
@@ -190,6 +196,7 @@ export function createShadows(map: MLMap) {
         g.bindTexture(g.TEXTURE_2D, maskTex);
         g.uniform1i(uTex, 0);
         g.uniform4f(uColor, 0.075, 0.095, 0.17, op);
+        g.uniform2f(uTexel, 1 / fw, 1 / fh);
         g.bindBuffer(g.ARRAY_BUFFER, quadVbo);
         g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
         g.drawArrays(g.TRIANGLE_STRIP, 0, 4);

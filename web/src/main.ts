@@ -29,7 +29,7 @@ const storeP = connectStore();
 // ---------------- Duomenys ----------------
 (async () => {
   const store = await storeP;
-  if (store.mode === 'demo') { $('mode').hidden = false; $('mode').title = 'No server connected – your photos stay on this device'; }
+  if (store.mode === 'offline') { $('mode').hidden = false; $('mode').title = 'No server connected – your photos stay on this device'; }
   const fc = await store.list();
   markers.setData(fc);
   $('count').textContent = fc.features.length + ' photos';
@@ -157,7 +157,7 @@ fileInput.addEventListener('change', async () => {
       markers.add({ n: s.n, id: s.id, title: s.title, thumb: s.thumb, color: s.color, category: s.category }, s.lon, s.lat);
       feed.refresh();
       $('count').textContent = (parseInt($('count').textContent || '0') + 1) + ' photos';
-      toast(store.mode === 'demo' ? 'Saved on this device (demo mode)' : 'Published! 🎉');
+      toast(store.mode === 'offline' ? 'Saved on this device (offline mode)' : 'Published! 🎉');
       showSpot(s.id);
     } catch (e: any) { toast(e.message || 'Upload failed'); btn.disabled = false; btn.textContent = 'Publish to the globe'; }
   });

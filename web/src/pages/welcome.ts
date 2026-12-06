@@ -211,20 +211,20 @@ export function mountWelcome(onEnter: WelcomeEnter) {
             <p class="wl-sub">${t.hero.subtitle}</p>
             ${cta()}
             <p class="wl-note">${t.hero.note}</p>
-            <a class="wl-cue" href="#wl-demo" aria-label="${t.demo.label}">${CHEVRON}</a>
+            <a class="wl-cue" href="#wl-preview" aria-label="${t.preview.label}">${CHEVRON}</a>
           </section>
           ${cityBand()}
         </div>
-        <section id="wl-demo" class="wl-section wl-reveal-root" aria-label="${t.demo.label}">
-          <div class="wl-card wl-demo wl-reveal" style="--wl-i:0">
-            <div class="wl-demo-phone">
+        <section id="wl-preview" class="wl-section wl-reveal-root" aria-label="${t.preview.label}">
+          <div class="wl-card wl-preview wl-reveal" style="--wl-i:0">
+            <div class="wl-preview-phone">
               ${phone(`
                 <div class="wl-a wl-scene wl-scene-0 wl-d0">${sceneFeed('', 'Eiffel Tower', 'Built for the 1889 World’s Fair…')}</div>
                 <div class="wl-a wl-scene wl-d1">${sceneMap()}</div>
-                <div class="wl-a wl-scene wl-d2">${sceneNight()}</div>`, 'wl-demo-device')}
+                <div class="wl-a wl-scene wl-d2">${sceneNight()}</div>`, 'wl-preview-device')}
             </div>
-            <ol class="wl-demo-caps">
-              ${t.demo.scenes.map((s, i) => `
+            <ol class="wl-preview-caps">
+              ${t.preview.scenes.map((s, i) => `
                 <li class="wl-a wl-cap wl-d${i}">
                   <div class="wl-progress-track"><div class="wl-a wl-progress wl-d${i}"></div></div>
                   <h3>${s.title}</h3><p>${s.text}</p>

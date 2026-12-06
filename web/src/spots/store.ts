@@ -1,4 +1,4 @@
-// Duomenų sluoksnis: API (PostGIS) arba demo režimas (Wikimedia pavyzdžiai + IndexedDB/localStorage šiame įrenginyje)
+// Duomenų sluoksnis: API (PostGIS) arba offline režimas (Wikimedia pavyzdžiai + IndexedDB/localStorage šiame įrenginyje)
 import type { FeatureCollection, Point } from 'geojson';
 
 export const CATEGORIES = [
@@ -21,7 +21,7 @@ export interface NewSpot { title: string; description: string; author: string; l
 export type Sort = 'hot' | 'new' | 'top' | 'near';
 export interface FeedQuery { sort: Sort; category?: string; lat?: number; lon?: number; offset?: number; limit?: number }
 export interface Store {
-  mode: 'api' | 'demo';
+  mode: 'api' | 'offline';
   list(): Promise<FeatureCollection<Point, SpotLite>>;
   feed(q: FeedQuery): Promise<{ items: Spot[]; next: number | null }>;
   get(id: string): Promise<Spot>;
@@ -85,7 +85,7 @@ class ApiStore implements Store {
   async report(spot_id: string, reason: string) { await this.req('/report', { method: 'POST', body: JSON.stringify({ spot_id, reason }) }); }
 }
 
-// ================= DEMO (be serverio) =================
+// ================= OFFLINE (be serverio) =================
 function idb(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
     const q = indexedDB.open('terra', 1);
@@ -97,8 +97,8 @@ const tx = <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T
   idb().then(db => new Promise<T>((res, rej) => { const r = fn(db.transaction('spots', mode).objectStore('spots')); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
 const ls = <T>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k) || '') ?? d; } catch { return d; } };
 
-class DemoStore implements Store {
-  mode = 'demo' as const;
+class OfflineStore implements Store {
+  mode = 'offline' as const;
   private spots: Spot[] = [];
   private votes = ls<Record<string, number>>('terra:votes', {});
   private cmts = ls<Record<string, Comment[]>>('terra:comments', {});
@@ -106,7 +106,7 @@ class DemoStore implements Store {
     if (this.spots.length) return;
     const seed = await fetch('./seed-spots.json').then(r => r.json());
     this.spots = seed.map((s: any, i: number) => {
-      const base = 4 + ((s.title.length * 37 + i * 13) % 60); // pavyzdiniai balsai, kad demo feed nebūtų tuščias
+      const base = 4 + ((s.title.length * 37 + i * 13) % 60); // pavyzdiniai balsai, kad offline feed nebūtų tuščias
       const day = new Date(Date.UTC(2025, 0, 1) + ((i * 7919) % 300) * 864e5).toISOString();
       return { ...s, n: i + 1, id: 'seed-' + (i + 1), color: '#556677', photo: s.image, thumb: s.image.replace('/1280px-', '/250px-'),
         created_at: day, score: base, comments_count: 0, my_vote: 0, category: s.category || 'other' } as Spot;
@@ -155,7 +155,7 @@ class DemoStore implements Store {
     (this.cmts[id] ||= []).push(c); localStorage.setItem('terra:comments', JSON.stringify(this.cmts));
     const s = await this.get(id); this.apply(s); return c;
   }
-  async report() { /* demo: nėra serverio */ }
+  async report() { /* offline: nėra serverio */ }
 }
 
 export async function connectStore(): Promise<Store> {
@@ -163,6 +163,6 @@ export async function connectStore(): Promise<Store> {
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 2500);
     const r = await fetch('./api/health', { signal: ctl.signal }); clearTimeout(t);
     if (r.ok && (await r.json()).ok) return new ApiStore();
-  } catch { /* nėra API → demo */ }
-  return new DemoStore();
+  } catch { /* nėra API → offline */ }
+  return new OfflineStore();
 }
