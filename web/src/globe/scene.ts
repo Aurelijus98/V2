@@ -35,11 +35,11 @@ function basemapStyle(): StyleSpecification | string {
     sprite: 'https://protomaps.github.io/basemaps-assets/sprites/v4/light',
     sources: { protomaps: { type: 'vector', url, attribution: '<a href="https://protomaps.com">Protomaps</a>' } },
     layers: [
-      { id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 13.5,
+      { id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 13,
         // be „building:part=no“ kontūrų (pvz. Eifelio bokšto 330 m dėžė virš tikrų dalių) ir adresų taškų
         filter: ['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get', 'kind'], 'address'], ['!=', ['coalesce', ['get', 'kind_detail'], ''], 'no']],
-        paint: { 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.1, ['coalesce', ['get', 'height'], 8]],
-          'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.1, ['coalesce', ['get', 'min_height'], 0]], 'fill-extrusion-color': '#e6e3dc' } },
+        paint: { 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.5, ['coalesce', ['get', 'height'], 8]],
+          'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.5, ['coalesce', ['get', 'min_height'], 0]], 'fill-extrusion-color': '#e6e3dc' } },
       ...keep,
     ],
   };
@@ -92,7 +92,7 @@ export function createGlobe(container: string): Globe {
     style: basemapStyle(),
     center: [15, 25], zoom: innerWidth < 640 ? 1.1 : 1.9, maxPitch: 80, hash: 'at',
     attributionControl: false,
-    pixelRatio: Math.min(devicePixelRatio, 2), fadeDuration: 150, maxTileCacheZoomLevels: 3,
+    pixelRatio: Math.min(devicePixelRatio, 2), fadeDuration: 300, maxTileCacheZoomLevels: 3,
     canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
   });
   map.touchZoomRotate.enableRotation();
@@ -107,6 +107,7 @@ export function createGlobe(container: string): Globe {
   let renderDN: ((sp: { lat: number; lon: number }) => void) | null = null;
   let lastKey = '', lastLook = '', lastBandKey = '', lastBandT = 0;
   let roadLabels: { id: string; color: string }[] = [];
+  let bgId = '';
   let resolveReady!: () => void;
   const ready = new Promise<void>(r => (resolveReady = r));
 
@@ -117,7 +118,8 @@ export function createGlobe(container: string): Globe {
 
     // Palydovinis režimas: vektoriniai plotai paslepiami, keliai subtilūs, žymės tik reikalingos
     for (const l of layers) {
-      if (l.type === 'background' || (l.type === 'fill' && /building/.test(l.id))) map.setLayoutProperty(l.id, 'visibility', 'none');
+      if (l.type === 'background') { map.setLayerZoomRange(l.id, 5, 24); bgId = l.id; } // nepermatomas pagrindas nuo z5 – starfield niekada neprasišviečia pro plyteles
+      else if (l.type === 'fill' && /building/.test(l.id)) map.setLayoutProperty(l.id, 'visibility', 'none');
       else if (l.type === 'fill') map.setLayerZoomRange(l.id, l.minzoom ?? 0, l.maxzoom ?? 24); // vektorinis pagrindas aktyvus nuo žemo zoom – tėvinės plytelės cached po palydovu, jokių skylių
       if (l.type === 'line') {
         if (/road|highway|street|bridge|tunnel|rail|path|transit/.test(l.id))
@@ -150,7 +152,7 @@ export function createGlobe(container: string): Globe {
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat',
       maxzoom: 15, // palydovas išlieka kol 3D pastatai išauga – tolygus perėjimas
       paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.06, 'raster-fade-duration': 300,
-        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 12.5, 1, 14.2, 0] } }, firstSymbol);
+        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 13, 1, 14.2, 0] } }, firstSymbol);
 
     // 3D reljefas (AWS Terrarium, nemokamas) + subtilus šešėliavimas vektoriniam žemėlapiui
     const demTiles = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
@@ -187,7 +189,7 @@ export function createGlobe(container: string): Globe {
     // Pastatai VIRŠ gatvių pavadinimų / POI (kitaip tekstai matosi kiaurai pastatus),
     // virš pastatų lieka tik miestų/šalių pavadinimai ir mūsų nuotraukų markeriai.
     for (const l of layers) if (l.type === 'fill-extrusion') {
-      map.setPaintProperty(l.id, 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.1, 1]);
+      map.setPaintProperty(l.id, 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.5, 1]);
       map.setPaintProperty(l.id, 'fill-extrusion-vertical-gradient', true);
       map.moveLayer(l.id); // į viršų
     }
@@ -244,6 +246,7 @@ export function createGlobe(container: string): Globe {
       lastLook = look;
       setBuildings(alt);
       const d = darkness(alt), nk = clamp01((d - 0.35) / 0.5);
+      if (bgId && map.getLayer(bgId)) map.setPaintProperty(bgId, 'background-color', hex(mix([232, 228, 220], [16, 20, 36], d))); // žemės spalvos fallback pro plytelių skyles
       if (map.getLayer('dusk-tint')) map.setPaintProperty('dusk-tint', 'fill-opacity', ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.8, 0.085 * golden * (1 - d)]);
       if (map.getLayer('night-roads')) map.setPaintProperty('night-roads', 'line-opacity', ['interpolate', ['linear'], ['zoom'], 5, 0, 7, 0.38 * nk, 11, 0.5 * nk, 13, 0]);
       const rgb = (s: string) => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];

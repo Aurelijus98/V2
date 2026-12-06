@@ -108,7 +108,7 @@ export function createShadows(map: MLMap) {
     const a = sun.alt;
     const fadeIn = clamp01((a - 0.3) / 5);
     const golden = Math.max(0, 1 - Math.abs(a - 5) / 7);
-    return 0.27 * fadeIn * (1 - 0.3 * golden) * clamp01((z - MIN_ZOOM - 0.1) / 0.5);
+    return 0.27 * fadeIn * (1 - 0.3 * golden) * clamp01((z - MIN_ZOOM) / 1.0);
   }
 
   function ensureFbo(g: WebGL2RenderingContext, prevFb: WebGLFramebuffer | null) {
