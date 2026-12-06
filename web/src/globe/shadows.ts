@@ -66,7 +66,8 @@ export function createShadows(map: MLMap) {
       for (const ring of rings) {
         if (ring.length < 4) continue;
         const s = 1 / (40075016.686 * Math.cos(ring[0][1] * R));
-        const L = Math.min(h / tanAlt, h * LEN_CAP, MAX_LEN), L0 = Math.min(h0 / tanAlt, h * LEN_CAP, MAX_LEN);
+        // tas pats reach() ir h, ir h0 – gretimo aukšto apačia tiksliai sutampa su žemesnio viršūne (jokiu tarpų)
+        const L = Math.min(h / tanAlt, h * LEN_CAP, MAX_LEN), L0 = Math.min(h0 / tanAlt, h0 * LEN_CAP, MAX_LEN);
         const dx = ux * L * s, dy = -uy * L * s, dx0 = ux * L0 * s, dy0 = -uy * L0 * s;
         const mx: number[] = [], my: number[] = [];
         for (const [lon, lat] of ring) { mx.push(mercX(lon)); my.push(mercY(lat)); }
@@ -77,7 +78,8 @@ export function createShadows(map: MLMap) {
         const idx = earcut(flat);
         for (let i = 0; i < idx.length; i += 3) {
           const a = idx[i], b = idx[i + 1], c = idx[i + 2];
-          verts.push(mx[a], my[a], zz, mx[b], my[b], zz, mx[c], my[c], zz);
+          // abu pėdsakai ant žemės: apatinis ties min_height projekcija, viršutinis ties height projekcija
+          verts.push(mx[a] + dx0, my[a] + dy0, zz, mx[b] + dx0, my[b] + dy0, zz, mx[c] + dx0, my[c] + dy0, zz);
           verts.push(mx[a] + dx, my[a] + dy, zz, mx[b] + dx, my[b] + dy, zz, mx[c] + dx, my[c] + dy, zz);
         }
         for (let i = 0; i < ring.length - 1; i++) {
