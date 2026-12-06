@@ -151,7 +151,8 @@ export function createGlobe(container: string): Globe {
       tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'] });
     map.addLayer({ id: 'sat', type: 'raster', source: 'sat',
       maxzoom: 15, // palydovas išlieka kol 3D pastatai išauga – tolygus perėjimas
-      paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.06, 'raster-fade-duration': 300,
+      paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.04, 'raster-fade-duration': 300,
+        'raster-brightness-max': ['interpolate', ['linear'], ['zoom'], 0, 0.92, 6, 1],
         'raster-opacity': ['interpolate', ['linear'], ['zoom'], 13, 1, 14.2, 0] } }, firstSymbol);
 
     // 3D reljefas (AWS Terrarium, nemokamas) + subtilus šešėliavimas vektoriniam žemėlapiui
@@ -164,12 +165,12 @@ export function createGlobe(container: string): Globe {
     if (!new URLSearchParams(location.search).has('noterrain')) map.setTerrain({ source: 'dem', exaggeration: 1.15 });
 
     map.addSource('daynight', { type: 'canvas', canvas: dnCanvas, coordinates: WORLD, animate: false });
-    map.addLayer({ id: 'daynight', type: 'raster', source: 'daynight', layout: { visibility: 'none' },
-      paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 1, 5.5, 0.85, 7.5, 0], 'raster-fade-duration': 0 } }, firstSymbol);
+    map.addLayer({ id: 'daynight', type: 'raster', source: 'daynight', maxzoom: 6, layout: { visibility: 'none' },
+      paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 1, 5.5, 0], 'raster-fade-duration': 0 } }, firstSymbol);
 
     map.addSource('night', { type: 'geojson', data: nightBands(subsolarPoint(time)), tolerance: 1 });
     map.addLayer({ id: 'night-bands', type: 'fill', source: 'night', minzoom: 3,
-      paint: { 'fill-color': '#040a26', 'fill-antialias': false, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 0, 4.5, ['get', 'o']] } }, firstSymbol);
+      paint: { 'fill-color': '#040a26', 'fill-antialias': false, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 0, 5.5, ['get', 'o']] } }, firstSymbol);
 
     // šiltas auksinės valandos atspalvis visam žemėlapiui (parkai/vanduo keliai) ir naktinis kelių švytėjimas
     map.addSource('dusk', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...WORLD, WORLD[0]]] } } as any });
@@ -198,7 +199,6 @@ export function createGlobe(container: string): Globe {
     try {
       renderDN = await createDayNight(dnCanvas);
       map.setLayoutProperty('daynight', 'visibility', 'visible');
-      map.setLayerZoomRange('sat', 3, 15); // žemiau – kompozitas; arti – vektorinis žemėlapis
     } catch (e) { console.warn('day/night disabled', e); }
     update(true);
     resolveReady();
@@ -262,9 +262,9 @@ export function createGlobe(container: string): Globe {
         'horizon-color': hex(mix(mix([20, 30, 60], [220, 235, 255], day), [240, 140, 90], golden * 0.7)),
         'fog-color': hex(mix([15, 20, 40], [190, 205, 228], day)),
         'sky-horizon-blend': 0.6,
-        'horizon-fog-blend': ['interpolate', ['linear'], ['zoom'], 4, 0.2, 7, 0.45, 9, 0.7],
-        'fog-ground-blend': ['interpolate', ['linear'], ['zoom'], 4, 0.08, 7, 0.22, 9, 0.35],
-        'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 4, 0.7, 7, 0.12, 9, 0],
+        'horizon-fog-blend': ['interpolate', ['linear'], ['zoom'], 4, 0.15, 7, 0.45, 9, 0.7],
+        'fog-ground-blend': ['interpolate', ['linear'], ['zoom'], 4, 0.05, 7, 0.2, 9, 0.35],
+        'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.42, 3.5, 0.24, 6, 0.06, 8, 0],
       });
     }
     // Mėnulis (SunCalc): kryptis + apšviesta dalis → naktinis apšvietimas ir šiek tiek šviesesnė naktis per pilnatį
@@ -272,7 +272,7 @@ export function createGlobe(container: string): Globe {
     const moonAlt = mp.altitude * 180 / Math.PI, moonAz = (mp.azimuth * 180 / Math.PI + 180 + 360) % 360;
     const moonLight = moonAlt > 0 ? mi.fraction : 0;
     const k = Math.round((1 - 0.22 * moonLight) * 20) / 20;
-    if (k !== moonK && map.getLayer('night-bands')) { moonK = k; map.setPaintProperty('night-bands', 'fill-opacity', ['interpolate', ['linear'], ['zoom'], 3.5, 0, 4.5, ['*', k, ['get', 'o']]]); }
+    if (k !== moonK && map.getLayer('night-bands')) { moonK = k; map.setPaintProperty('night-bands', 'fill-opacity', ['interpolate', ['linear'], ['zoom'], 3.5, 0, 5.5, ['*', k, ['get', 'o']]]); }
     const ls: LightState = { sunAz: az, sunAlt: alt, day: clamp01((alt + 6) / 14), moonAz, moonAlt, moonLight };
     listeners.forEach(l => l(time, alt, ls));
   }
