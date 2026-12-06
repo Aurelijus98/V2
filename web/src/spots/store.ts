@@ -37,6 +37,16 @@ export interface Store {
   comments(id: string): Promise<Comment[]>;
   comment(id: string, body: string): Promise<Comment>;
   report(spotId: string, reason: string): Promise<void>;
+  /** Mūsų GPS serveris (Traccar per API). Tik su serveriu; offline režime nėra. */
+  gps?: GpsApi;
+}
+export interface LivePos { lat: number; lon: number; t: string; speed?: number | null; heading?: number | null; accuracy?: number | null }
+export interface GpsApi {
+  enabled(): Promise<boolean>;
+  report(p: { lat: number; lon: number; accuracy?: number | null; speed?: number | null; heading?: number | null; altitude?: number | null; t: string }): Promise<void>;
+  share(minutes: number): Promise<{ token: string; expires: string; device: string }>;
+  unshare(token: string): Promise<void>;
+  live(token: string): Promise<{ name: string; expires: string; active: boolean; last: LivePos | null; trail: [number, number][] }>;
 }
 
 // ---- vardas / tapatybė ----
@@ -71,6 +81,14 @@ class ApiStore implements Store {
     if (r.status === 401 && needAuth) { this.token = null; localStorage.removeItem('terra:token'); headers.authorization = 'Bearer ' + await this.auth(); r = await fetch('./api' + path, { ...init, headers }); }
     const j = r.status === 204 ? null : await r.json(); if (!r.ok) throw new Error(j?.error || 'Request failed'); return j;
   }
+  private gpsOn: Promise<boolean> | null = null;
+  gps: GpsApi = {
+    enabled: () => (this.gpsOn ??= this.req('/gps/status').then(j => !!j.enabled, () => { this.gpsOn = null; return false; })),
+    report: p => this.req('/gps/position', { method: 'POST', body: JSON.stringify(p) }, true),
+    share: minutes => this.req('/gps/share', { method: 'POST', body: JSON.stringify({ minutes }) }, true),
+    unshare: token => this.req('/gps/share/' + encodeURIComponent(token), { method: 'DELETE' }, true),
+    live: token => this.req('/gps/live/' + encodeURIComponent(token)),
+  };
   async syncName() { if (this.token) await this.req('/me', { method: 'PATCH', body: JSON.stringify({ display_name: myName() }) }, true).catch(() => {}); }
   async mapSource(): Promise<MapSource> {
     // absolute URL (tiles are fetched in MapLibre workers); built by hand because new URL() would escape the {z} placeholders

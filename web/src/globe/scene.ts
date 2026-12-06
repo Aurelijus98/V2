@@ -96,6 +96,8 @@ export interface Globe {
   /** Priartinus: palydovas po keliais/pastatais (hibridas) arba švarus vektorinis žemėlapis */
   isSatellite(): boolean;
   setSatellite(on: boolean): void;
+  /** Naujas GeoJSON/vektorinis šaltinis, piešiamas į reljefo RTT (pvz. maršruto linija): jo pakeitimai perpiešia reljefo plyteles. */
+  addRttSource(id: string): void;
 }
 
 export function createGlobe(container: string): Globe {
@@ -959,6 +961,11 @@ export function createGlobe(container: string): Globe {
       try { localStorage.setItem('vm-sat', on ? '1' : '0'); } catch { /* privatus režimas */ }
       applyHybrid();
       lastLook = ''; lastGlow = -1; schedule(); // pastatų paletė ir gatvių šviesos priklauso nuo režimo
+      map.triggerRepaint();
+    },
+    addRttSource: id => {
+      rttSources.add(id);
+      (map as any).terrain?.tileManager?.freeRtt();
       map.triggerRepaint();
     },
   };

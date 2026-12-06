@@ -23,6 +23,11 @@ services:
       PUBLIC_UPLOAD_URL: /uploads
       PG_POOL_MAX: "20"
       SEED: "1"
+      # GPS: our own Traccar server (see the traccar service). The API creates this admin account on first start.
+      TRACCAR_URL: http://traccar:8082
+      TRACCAR_OSMAND_URL: http://traccar:5055
+      TRACCAR_USER: ${TRACCAR_USER:-api@veromaps.local}
+      TRACCAR_PASSWORD: ${TRACCAR_PASSWORD:-change-me-in-dot-env}
     volumes: [uploads:/data/uploads]
     depends_on: { db: { condition: service_healthy } }
     restart: unless-stopped
@@ -32,6 +37,46 @@ services:
     volumes: [uploads:/data/uploads:ro, webcache:/var/cache/nginx]
     depends_on: { api: { condition: service_healthy } }
     restart: unless-stopped
+  # ---- GPS: our own Traccar server (https://www.traccar.org) instead of Google ----
+  # Phones send their position while navigating or sharing a live location (through the API, OsmAnd protocol);
+  # live-location links read it back. Data lives in a separate "traccar" database on the same Postgres.
+  traccar-db:   # one-shot: creates the "traccar" database if it does not exist yet
+    image: postgis/postgis:16-3.4
+    entrypoint: ["sh", "-c", "psql -h db -U terra -d terra -tAc \"SELECT 1 FROM pg_database WHERE datname='traccar'\" | grep -q 1 || psql -h db -U terra -d terra -c 'CREATE DATABASE traccar'"]
+    environment: { PGPASSWORD: terra }
+    depends_on: { db: { condition: service_healthy } }
+    restart: on-failure
+  traccar:
+    image: traccar/traccar:6.18-alpine
+    environment:
+      CONFIG_USE_ENVIRONMENT_VARIABLES: "true"
+      PROTOCOLS_ENABLE: osmand            # only the phone protocol (port 5055), not the 200+ hardware tracker ports
+      DATABASE_DRIVER: org.postgresql.Driver
+      DATABASE_URL: jdbc:postgresql://db:5432/traccar
+      DATABASE_USER: terra
+      DATABASE_PASSWORD: terra
+    ports:
+      - "5055:5055"              # optional: the free "Traccar Client" app (background tracking) can send here too
+      - "127.0.0.1:8082:8082"    # Traccar's own admin web UI – local only (SSH tunnel), log in with TRACCAR_USER
+    volumes: [traccarlogs:/opt/traccar/logs]
+    depends_on: { traccar-db: { condition: service_completed_successfully } }
+    healthcheck: { test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/api/server >/dev/null"], interval: 10s, start_period: 60s, retries: 12 }
+    restart: unless-stopped
+  # ---- Own routing (Valhalla, OpenStreetMap) – optional: `docker compose --profile routing up -d` ----
+  # First start downloads ROUTING_PBF and builds routing tiles (a country: minutes; a continent: hours, lots of RAM).
+  # Without it the app uses the public FOSSGIS Valhalla server (fine for small traffic).
+  valhalla:
+    profiles: [routing]
+    image: ghcr.io/valhalla/valhalla-scripted:latest
+    environment:
+      tile_urls: ${ROUTING_PBF:-https://download.geofabrik.de/europe/lithuania-latest.osm.pbf}
+      use_tiles_ignore_pbf: "True"
+      build_admins: "True"
+      build_time_zones: "True"
+      serve_tiles: "True"
+      server_threads: "2"
+    volumes: [valhalla:/custom_files]
+    restart: unless-stopped
   # Optional: self-hosted basemap. Put e.g. planet.pmtiles in ./data/tiles, run `docker compose --profile basemap up -d`
   # and build the web app with VITE_PROTOMAPS_TILEJSON=/tiles/planet.
   martin:
@@ -40,4 +85,4 @@ services:
     command: ["--config", "/config.yaml"]
     volumes: [./martin/config.yaml:/config.yaml:ro, ./data/tiles:/data/tiles:ro]
     restart: unless-stopped
-volumes: { pgdata: {}, uploads: {}, webcache: {} }
+volumes: { pgdata: {}, uploads: {}, webcache: {}, traccarlogs: {}, valhalla: {} }

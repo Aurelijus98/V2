@@ -13,6 +13,8 @@ import { createShadows } from './globe/shadows';
 import { PHOTOREAL_KEY, enablePhotoreal } from './three/photoreal';
 import { openSheet, closeSheet, sheetHeight, expandSheet, openLightbox, toast, esc } from './ui/sheet';
 import { mountWelcome, welcomeSeen } from './pages/welcome';
+import { createNavigation } from './nav/navigation';
+import { followLive } from './nav/live';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const Q = new URLSearchParams(location.search);
@@ -148,7 +150,7 @@ async function showSpot(id: string, fly = false, focusComments = false) {
       <div class="head"><h2>${esc(s.title)}</h2><span class="slot-vote"></span></div>
       <p class="meta">${s.author ? `by <b>${esc(s.author)}</b> · ` : ''}${fmtWhen(s.created_at)}</p>
       <div class="acts">
-        ${s.approx ? '' : `<a class="act primary" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}">${ICO.dir}<span>Directions</span></a>`}
+        ${s.approx ? '' : `<button class="act primary" data-a="dir">${ICO.dir}<span>Directions</span></button>`}
         <button class="act${s.approx ? ' primary' : ''}" data-a="fly">${ICO.fly}<span>Fly there</span></button>
         <button class="act" data-a="share">${ICO.share}<span>Share</span></button>
         <button class="act" data-a="talk">${ICO.chat}<span>Comment</span></button>
@@ -172,6 +174,8 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   // Skrydis: kortelė užsidaro, kad būtų matyti visas skrydis ir nusileidimas (žymeklis lieka paryškintas – aišku, kur atskridai)
   on('fly', () => { flyingAway = true; closeSheet(); flyingAway = false; showMap(); flyToSpot(s.lon, s.lat, false); });
   on('share', () => shareSpot(s));
+  // Navigacija mūsų žemėlapyje (be Google): kortelė užsidaro, maršrutas ir nurodymai – programoje
+  on('dir', () => { flyingAway = true; closeSheet(); flyingAway = false; showMap(); nav.start({ lon: s.lon, lat: s.lat, title: s.title, id: s.id }); });
   on('talk', () => { expandSheet(); setTimeout(() => { cs.scrollIntoView({ block: 'start', behavior: 'smooth' }); cs.querySelector('input')?.focus({ preventScroll: true }); }, 380); });
   on('copy', async () => { try { await navigator.clipboard.writeText(`${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`); toast('Coordinates copied'); } catch { toast(`${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`); } });
   on('report', async () => {
@@ -197,6 +201,22 @@ map.on('click', e => {
   if (document.body.classList.contains('sheet-open')) return;
   const layers = ['spot-selected', 'spot-local', 'spot-points', 'spot-clusters'].filter(l => map.getLayer(l));
   if (!layers.length || !map.queryRenderedFeatures(e.point, { layers }).length) markers.select(null);
+});
+
+// ---------------- Navigacija + gyva vieta (mūsų Traccar) ----------------
+let storeMode: 'api' | 'offline' = 'offline';
+storeP.then(st => { storeMode = st.mode; });
+const nav = createNavigation({
+  globe, toast,
+  server: () => storeMode === 'api',
+  gps: async () => (await storeP).gps ?? null,
+  onArrive: dd => { if (dd.id) showSpot(dd.id); },
+});
+(window as any).__terra.nav = nav;
+if (Q.get('follow')) storeP.then(async st => {
+  if (!st.gps || !(await st.gps.enabled())) { toast('Live location needs the VeroMaps server', 5000); return; }
+  showMap();
+  followLive(globe, st.gps, Q.get('follow')!, { toast, navigate: (lon, lat, title) => nav.start({ lon, lat, title }) });
 });
 
 // ---------------- Nuotraukos įkėlimas ----------------

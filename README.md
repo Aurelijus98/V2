@@ -56,6 +56,34 @@ docker compose up -d --build      # http://localhost:8080
 ```
 On start the API applies any new files in `api/migrations/` (in order, once each, safe with several API instances), then on first start seeds 20 sample spots (Wikimedia Commons photos). To change the schema, add a new numbered `.sql` file; never edit one that has already run.
 
+## GPS and navigation (no Google)
+**Directions** opens navigation inside the app, on our own 3D map:
+- the route is drawn on the map (dotted when walking), with walk / bike / drive and the time, distance and arrival time;
+- **Start** follows the phone's GPS: the next turn is shown at the top, with optional voice guidance; the screen stays on;
+- leaving the route recalculates it; on arrival you get a message and the place's card.
+
+Routes come from **Valhalla** (open source, OpenStreetMap data):
+- `docker compose --profile routing up -d` runs our own router, served at `/route`;
+- choose the area with `ROUTING_PBF` (a Geofabrik `.osm.pbf` URL; default: Lithuania);
+- without it, or for the static site, the app uses the public FOSSGIS Valhalla (the router openstreetmap.org uses), fine for small traffic;
+- `VITE_ROUTING_URL` sets any other Valhalla URL.
+
+**Traccar** (open-source GPS tracking server, in compose by default) is our own GPS backend:
+- while navigating, the phone sends its position to the API, which passes it to Traccar (OsmAnd protocol);
+- every user is one Traccar device, named after them, with an id derived from a hash of the user id;
+- **Share live location** gives a link `?follow=<token>` (valid 2 h): whoever opens it sees you live on the map, with your trail, and can navigate to you; ending navigation stops sharing;
+- Traccar data is kept in its own `traccar` database on the same Postgres;
+- its admin UI is at http://127.0.0.1:8082 on the server (SSH tunnel); log in with `TRACCAR_USER` / `TRACCAR_PASSWORD`;
+- **set `TRACCAR_PASSWORD` in `.env` before the first start**: the API creates that admin account on the empty Traccar;
+- port 5055 also accepts the free *Traccar Client* app (iOS/Android), for tracking in the background, which a web page cannot do;
+- without Traccar (or in offline mode) navigation still works; only sharing is hidden.
+
+API:
+- `GET /api/gps/status`;
+- `POST /api/gps/position {lat, lon, accuracy, speed, heading, t}` (signed in);
+- `POST /api/gps/share {minutes}`, `DELETE /api/gps/share/:token`;
+- `GET /api/gps/live/:token` → `{name, active, last, trail}`.
+
 ## Development
 ```bash
 docker compose up -d db
@@ -69,7 +97,7 @@ cd web && npm ci && API_URL=http://localhost:3001 npm run dev
 
 ## Features
 - Globe that spins slowly when idle; real day/night by date and time (slider, ▶, Now); live updates every minute.
-- Tap a photo to open a bottom sheet (phone) or side panel (desktop): progressive loading (colour → thumbnail → full image), Fly there, Share (native share sheet), Directions.
+- Tap a photo to open a bottom sheet (phone) or side panel (desktop): progressive loading (colour → thumbnail → full image), Fly there, Share (native share sheet), Directions (in-app navigation, see below).
 - **＋ Add a photo:** reads GPS from EXIF; without GPS you tap the globe; the pin can be dragged; the image is resized in the browser before upload (fast on mobile data).
 - Deep links: `?spot=<id>`, camera `#at=zoom/lat/lon/bearing/pitch`, time `?t=2026-06-21T20:00Z`.
 - Safe areas (notch), touch rotate/tilt, PWA install, offline tile cache.

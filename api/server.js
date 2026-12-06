@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { registerGps } from './gps.js';
 
 const { DATABASE_URL, UPLOAD_DIR = './uploads', PUBLIC_UPLOAD_URL = '/uploads', PORT = 3001 } = process.env;
 const db = new pg.Pool({ connectionString: DATABASE_URL, max: +(process.env.PG_POOL_MAX || 20), idleTimeoutMillis: 30_000 });
@@ -336,6 +337,9 @@ async function seed() {
     } catch (e) { app.log.warn('seed failed ' + s.title + ': ' + e.message); }
   }
 }
+
+// ---------------- GPS (Traccar) ----------------
+registerGps(app, db, { needUser });
 
 // ---------------- Start / stop ----------------
 await migrate();
