@@ -90,6 +90,20 @@ export function createGlobe(container: string): Globe {
   // Plačiuose PC ekranuose (ypač 125–150% Windows / 1440p / 4K) ribojam drobę iki ~2.1M px (1920×1080), kad neperkrauti GPU
   const area = innerWidth * innerHeight, isDesktop = area > 1.1e6;
   const dpr = isDesktop ? Math.min(devicePixelRatio, Math.max(1, Math.min(1.5, Math.sqrt(2.1e6 / area)))) : Math.min(devicePixelRatio, 2);
+  // Reljefo RTT: plytelė dengia (1024 >> rttShift)…2× tiek CSS px; tekstūra = mažiausia skalė × dpr → ≥1 tekselis/ekrano px.
+  // Kiekis – pagal VRAM biudžetą (RGBA + gylio buferis ≈ 8 B/tekselį): mobilus ~150 MB, PC ~360 MB.
+  const rttShift = isDesktop ? 1 : 2;
+  const rttSize = Math.min(isDesktop ? 1024 : 2048, Math.ceil((1024 >> rttShift) * dpr / 128) * 128 * 2);
+  const rttPool = Math.max(16, Math.min(isDesktop ? 64 : 40, Math.floor((isDesktop ? 360 : 150) * 1048576 / (rttSize * rttSize * 8))));
+  const rttLimit = rttPool - 2; // daugiau matomų plytelių nei telpa į RenderPool → kiekvieną kadrą viskas perpiešiama iš naujo
+  const setRttShift = (ttm: any, shift: number) => {
+    ttm._rttShift = shift;
+    ttm.tileSize = 1024 >> shift;   // MapLibre: 512px DEM × 2^deltaZoom(1) = 1024
+    ttm.deltaZoom = 1 + shift;      // DEM zoom = floor(zoom) − 2, kaip MapLibre numatytai
+    // Protomaps maxzoom=15, DEM maxzoom=12 → virš z18 nebėra naujų duomenų, o RTT kitu atveju perpiešia FBO ties z19/z20
+    ttm.maxzoom = 17 + shift;
+    ttm._sourceTileCache = {};
+  };
   // MapLibre Chrome/Android pagal nutylėjimą naudoja tik 1 Web Worker giją → išskaidom vektoriaus/DEM dekodavimą per 2–4 branduolius
   const cores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
   if (typeof (maplibregl as any).setWorkerCount === 'function')
@@ -215,13 +229,25 @@ export function createGlobe(container: string): Globe {
       }
     }
 
-    map.addSource('sat', { type: 'raster', tileSize: 256, maxzoom: 19,
-      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'] });
-    map.addLayer({ id: 'sat', type: 'raster', source: 'sat',
+    // Stiliaus rastrai (OpenFreeMap „natural_earth“ reljefo šešėliai) guli po nepermatomu palydovu: niekada nesimato,
+    // bet kas paleidimą kraudavo ~33 plyteles ir kiekvieną kadrą piešdavo į RTT → išmetam.
+    for (const l of curLayers) if (l.type === 'raster') map.removeLayer(l.id);
+
+    const satTiles = ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'];
+    const satPaint = (opacity: any) => ({ 'raster-saturation': 0.08, 'raster-contrast': 0.04, 'raster-fade-duration': 0,
+      'raster-brightness-max': ['interpolate', ['linear'], ['zoom'], 0, 0.92, 6, 1], 'raster-opacity': opacity } as any);
+    // Retina telefonai (drobė ≥1.5×): gaublio/žemyno mastelyje Esri 256px plytelės būdavo ištemptos 2×. Iki z6 naudojam tas pačias
+    // plyteles vienu zoom detalesnes (128 CSS px = 2× ryškiau); toliau – įprastas (4× mažiau užklausų gatvių mastelyje).
+    // z5–6 abu sluoksniai persidengia, todėl perjungiant niekada neprasišviečia tuščios vietos.
+    const sat2x = dpr >= 1.5;
+    map.addSource('sat', { type: 'raster', tileSize: 256, maxzoom: 19, tiles: satTiles });
+    map.addLayer({ id: 'sat', type: 'raster', source: 'sat', minzoom: sat2x ? 5 : 0,
       maxzoom: 14.35, // palydovas išsijungia iškart pasiekus opacity 0 – nebepumpuoja nematomų z15 plytelių ir nevalo RTT kešo
-      paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.04, 'raster-fade-duration': 0,
-        'raster-brightness-max': ['interpolate', ['linear'], ['zoom'], 0, 0.92, 6, 1],
-        'raster-opacity': ['interpolate', ['linear'], ['zoom'], 13, 1, 14.3, 0] } }, firstSymbol);
+      paint: satPaint(['interpolate', ['linear'], ['zoom'], 13, 1, 14.3, 0]) }, firstSymbol);
+    if (sat2x) {
+      map.addSource('sat2x', { type: 'raster', tileSize: 128, maxzoom: 8, tiles: satTiles });
+      map.addLayer({ id: 'sat2x', type: 'raster', source: 'sat2x', maxzoom: 6, paint: satPaint(1) }, firstSymbol);
+    }
 
     // 3D reljefas (Mapterhorn: Copernicus GLO-30 + nacionaliniai LiDAR DTM, 512px WebP) + subtilus šešėliavimas vektoriniam žemėlapiui
     const demTiles = ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'];
@@ -237,10 +263,13 @@ export function createGlobe(container: string): Globe {
       map.setTerrain({ source: 'dem', exaggeration: 1 });
       const terrain = (map as any).terrain;
       if (terrain) {
-        // 512px DEM (maxzoom=12): PC 64 (4× mažiau trikampių nei 128, aštrios kalnų briaunos), mobilus 32
-        terrain.meshSize = isDesktop ? 64 : 32;
-        // Protomaps maxzoom=15, DEM maxzoom=12 → virš z17 nebėra naujų duomenų, o RTT kitu atveju perpiešia 20 FBO ties z18/z19/z20
-        if (terrain.tileManager) terrain.tileManager.maxzoom = 17;
+        // Ryškumas: MapLibre viena reljefo (RTT) plytelė dengia 1024–2048 CSS px – z1.8 gaublyje VISAS pasaulis buvo vienoje 640px
+        // tekstūroje (≈6× ištemptas palydovas ir miestų šviesos). Smulkinam iki 256–512 (mobilus) / 512–1024 CSS px (PC), o tekstūrą
+        // parenkam ≈1 tekselis ekrano pikseliui (žr. RenderPool žemiau). deltaZoom kompensuoja → DEM kraunamas iš to paties zoom kaip
+        // anksčiau: 0 papildomų tinklo užklausų, tas pats DEM tikslumas tinklelio langelyje.
+        if (terrain.tileManager) setRttShift(terrain.tileManager, rttShift);
+        // 512px DEM: tinklelio langelis ≈4 DEM px (PC, kaip anksčiau) / 4–8 DEM px (mobilus, anksčiau 8) – plytelės mažesnės, tankis tas pats ar didesnis
+        terrain.meshSize = isDesktop ? 32 : 16;
         // PC pelės judėjimas/drag/wheel: nenaudojam GPU drawCoords + gl.readPixels() (stabdo GPU konvejerį 20–80ms);
         // vietoj to akimirksniu randam tašką ant 3D reljefo CPU spinduliu (0.02ms), o tikslų GPU readPixels paliekam tik click'ui.
         let inHover = false, inClick = false, lastPcKey = '', lastPcVal: any = null;
@@ -294,7 +323,7 @@ export function createGlobe(container: string): Globe {
       if (tm && !tm._lruPatched && typeof tm.update === 'function') {
         tm._lruPatched = true;
         const lru = new Map<string, any>();
-        const maxKeep = isDesktop ? 64 : 32;
+        const maxKeep = rttPool;
         const origUpd = tm.update.bind(tm);
         const releaseTileRtt = (tile: any) => {
           const poolObj = (map as any).painter?.renderToTexture?.pool;
@@ -309,6 +338,17 @@ export function createGlobe(container: string): Globe {
           for (const [k, tile] of lru) if (!this._tiles[k]) this._tiles[k] = tile;
           const snap = { ...this._tiles };
           origUpd(transform, ter);
+          // Visos matomos plytelės turi tilpti į RenderPool. Gaublys z2–3 (matosi visas pusrutulis) ir stiprus pakreipimas telefone
+          // duoda iki ~34 smulkių plytelių → tada 2× stambesnės; kai vėl tilptų – grįžtam prie smulkių (bandom ne dažniau kaip kas 0.5 s).
+          // Ta pati z/x/y plytelė abiem režimais atrodo vienodai, todėl jos RTT kešas lieka galioti.
+          const sh = this._rttShift, n = this._renderableTilesKeys.length, now = performance.now();
+          if (n > rttLimit && sh > 0) {
+            setRttShift(this, sh - 1); origUpd(transform, ter); this._rttRetry = now + 500;
+          } else if (sh < rttShift && n * 3 <= rttLimit && now > (this._rttRetry || 0)) {
+            setRttShift(this, sh + 1); origUpd(transform, ter);
+            if (this._renderableTilesKeys.length > rttLimit) { setRttShift(this, sh); origUpd(transform, ter); }
+            this._rttRetry = now + 500;
+          }
           for (const k of this._renderableTilesKeys) {
             const tile = this._tiles[k];
             if (tile) { lru.delete(k); lru.set(k, tile); }
@@ -422,12 +462,12 @@ export function createGlobe(container: string): Globe {
           }
         };
       }
-      // 3) RenderPool: PC 64×512px, mobilus 32×640px; pernaudojam jau išvalytus (stamp<0) FBO, tada auginam iki _size,
-      // ir tik užpildžius išstumiam seniausią LRU → 0 bereikalingų FBO alokacijų ir realūs 0ms VRAM pataikymai!
+      // 3) RenderPool: tekstūros dydis ir kiekis pagal VRAM biudžetą (žr. rttSize/rttPool); pernaudojam jau išvalytus (stamp<0) FBO,
+      // tada auginam iki _size, ir tik užpildžius išstumiam seniausią LRU → 0 bereikalingų FBO alokacijų ir 0ms VRAM pataikymai!
       const pool = painter?.renderToTexture?.pool;
       if (pool) {
-        pool._size = isDesktop ? 64 : 32;
-        if (!pool._objects?.length) pool._tileSize = isDesktop ? 512 : Math.round(512 * Math.min(dpr, 1.25));
+        pool._size = rttPool;
+        if (!pool._objects?.length) pool._tileSize = Math.min(rttSize, painter.context.maxTextureSize || 2048);
         if (!pool._lruGrow && typeof pool._createObject === 'function') {
           pool._lruGrow = true;
           pool.getOrCreateFreeObject = function () {
@@ -535,7 +575,8 @@ export function createGlobe(container: string): Globe {
   function update(force = false) {
     if (!map.isStyleLoaded() && !force) return;
     const sp = subsolarPoint(time);
-    const key = sp.lon.toFixed(2) + sp.lat.toFixed(2);
+    // 0.1° ilgumos ≈ 24 s laiko ir < 1 ekrano px gaublyje: dienos/nakties drobė (ir visos RTT plytelės) perpiešiama kas ~24 s, ne kas 2.4 s
+    const key = sp.lon.toFixed(1) + sp.lat.toFixed(2);
     if (renderDN && (force || key !== lastKey)) {
       lastKey = key; renderDN(sp);
       const src: any = map.getSource('daynight'); src?.play(); src?.pause();
