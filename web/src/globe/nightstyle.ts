@@ -37,7 +37,7 @@ const mixNumber = (day: any, night: number, t: number) => (typeof day === 'numbe
 
 // --- naktinė paletė (Tailwind „slate“ šeima, dera su programos stiklo UI) ---
 const N = {
-  bg: '#0b1020', land: '#101727', residential: '#121a2b', green: '#0d1f1a', ice: '#1a2333', sand: '#17181c',
+  bg: '#0b1020', land: '#101727', rock: '#171b24', farmland: '#121a1d', residential: '#121a2b', green: '#0d1f1a', ice: '#1a2333', sand: '#17181c',
   water: '#0a2440', waterLine: '#123352', aeroway: '#151c2c', runway: '#2a3446',
   casing: '#05080f', motorway: '#8d7452', primary: '#5f7190', secondary: '#4f5f7a', minor: '#3b4862', service: '#303b50',
   path: '#44516b', rail: '#3b4659', boundary: '#5a6984',
@@ -54,6 +54,7 @@ function targets(l: LayerSpecification): Target[] {
     // raštu (sprite pattern) užpildyti plotai – pvz. pėsčiųjų aikštės – naktį būtų balti dryžiai: paliekam vos juntamą tekstūrą
     if ((l.paint as any)?.['fill-pattern'] !== undefined) return [{ prop: 'fill-opacity', night: 0.08 }];
     const c = /water|ocean|sea\b|lake|river/.test(id) ? N.water
+      : /rock|scree|bare/.test(id) ? N.rock : /farmland|orchard|vineyard/.test(id) ? N.farmland
       : /park|wood|forest|grass|garden|cemetery|pitch|golf|scrub|wetland|green|nature|landcover_(?!ice|sand)|vegetation/.test(id) ? N.green
       : /ice|glacier/.test(id) ? N.ice : /sand|beach/.test(id) ? N.sand
       : /aeroway|airport|runway/.test(id) ? N.aeroway : /residential/.test(id) ? N.residential : N.land;

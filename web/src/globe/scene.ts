@@ -181,8 +181,8 @@ export function createGlobe(container: string): Globe {
   const hybridIds: string[] = []; // sluoksniai, rodomi tik palydovo (hibrido) režimu
   const vectorOnlyIds: string[] = []; // ir atvirkščiai: tik vektoriniu (keliai kaip linijų tinklas, takai, bėgiai, rodyklės, 2D pastatai)
   let glow: { id: string; day: number; night: number; color: number[] }[] = [];
-  let lastGlow = -1;
-  let satHybrid = (() => { try { return localStorage.getItem('vm-sat') !== '0'; } catch { return true; } })();
+  let lastGlow = -1, lastHill = -1;
+  let satHybrid = (() => { try { return localStorage.getItem('vm-sat') === '1'; } catch { return false; } })();
   const applyHybrid = () => {
     for (const id of hybridIds) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', satHybrid ? 'visible' : 'none');
     for (const id of vectorOnlyIds) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', satHybrid ? 'none' : 'visible');
@@ -305,6 +305,42 @@ export function createGlobe(container: string): Globe {
     // bet kas paleidimą kraudavo ~33 plyteles ir kiekvieną kadrą piešdavo į RTT → išmetam.
     for (const l of curLayers) if (l.type === 'raster') map.removeLayer(l.id);
 
+    // Gamtinis žemėlapis (kaip Apple Maps): visa žemės danga natūraliomis spalvomis – miškas, pievos, krūmynai, laukai, sodai, uolos,
+    // nuobirynai, ledynai. Liberty ją piešė vos matomą (~30 %), o laukų ir uolų – visai, todėl laukai ir kalnai atrodė tušti.
+    // Aišku, kas yra kas (ne kaip nuotraukoje), bet tikroviška ir be tuščių vietų; reljefą duoda 3D + šešėliai (hillshade).
+    const naturalLayers: LayerSpecification[] = [];
+    if (map.getSource('openmaptiles')) {
+      const setP = (id: string, prop: string, v: any) => { if (map.getLayer(id)) map.setPaintProperty(id, prop as any, v); };
+      const op = (far: number): any => ['interpolate', ['linear'], ['zoom'], 9, far, 13, 1]; // toli – švelniau (po palydovu vis tiek)
+      setP('park', 'fill-color', '#cbe3b4'); setP('park', 'fill-opacity', op(0.6)); setP('park', 'fill-outline-color', 'rgba(110,160,95,0.45)');
+      setP('landuse_residential', 'fill-color', '#ebe5dc');
+      setP('landcover_wood', 'fill-color', ['match', ['get', 'subclass'], 'forest', '#a7c992', '#b0cf9b']); setP('landcover_wood', 'fill-opacity', op(0.6));
+      setP('landcover_grass', 'fill-color', ['match', ['get', 'subclass'], ['scrub', 'shrubbery', 'heath'], '#c3d5a4', ['meadow', 'grassland', 'fell'], '#d6e7bf', '#cde4b6']);
+      setP('landcover_grass', 'fill-opacity', op(0.5));
+      setP('landcover_ice', 'fill-color', '#f3f7fa'); setP('landcover_ice', 'fill-opacity', 1);
+      setP('landcover_sand', 'fill-color', '#f1e6c6');
+      setP('water', 'fill-color', '#a3cbe8');
+      const under = map.getLayer('landcover_wood') ? 'landcover_wood' : undefined; // miškas piešiamas virš laukų
+      const extra: any[] = [
+        { id: 'landcover_farmland', type: 'fill', source: 'openmaptiles', 'source-layer': 'landcover', filter: ['==', ['get', 'class'], 'farmland'],
+          paint: { 'fill-color': ['match', ['get', 'subclass'], ['orchard', 'vineyard', 'plant_nursery'], '#dde4b3', '#ece6ca'], 'fill-opacity': op(0.5), 'fill-antialias': false } },
+        { id: 'landcover_rock', type: 'fill', source: 'openmaptiles', 'source-layer': 'landcover', filter: ['==', ['get', 'class'], 'rock'],
+          paint: { 'fill-color': ['match', ['get', 'subclass'], 'scree', '#d8d3ca', '#dfdbd4'], 'fill-opacity': op(0.5), 'fill-antialias': false } },
+      ];
+      for (const l of extra) { map.addLayer(l, under); naturalLayers.push(l); }
+      // kalnų viršūnės su aukščiu – reljefas tampa „skaitomas“ (kas ten per kalnas, kiek aukštas)
+      const peaks: any = { id: 'peaks', type: 'symbol', source: 'openmaptiles', 'source-layer': 'mountain_peak', minzoom: 11,
+        filter: ['in', ['get', 'class'], ['literal', ['peak', 'volcano']]],
+        layout: { 'icon-image': ['match', ['get', 'class'], 'volcano', 'volcano_11', 'mountain_11'], 'icon-size': 0.9,
+          'text-field': ['case', ['has', 'ele'], ['concat', ['coalesce', ['get', 'name:latin'], ['get', 'name']], '\n', ['to-string', ['get', 'ele']], ' m'],
+            ['coalesce', ['get', 'name:latin'], ['get', 'name']]],
+          'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0, 0.7], 'text-padding': 6,
+          'symbol-sort-key': ['-', 0, ['coalesce', ['get', 'ele'], 0]] },
+        paint: { 'text-color': '#5b4a3a', 'text-halo-color': 'rgba(255,255,255,0.9)', 'text-halo-width': 1.4 } };
+      map.addLayer(peaks);
+      naturalLayers.push(peaks);
+    }
+
     const satTiles = ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'];
     const satPaint = (opacity: any) => ({ 'raster-saturation': 0.08, 'raster-contrast': 0.04, 'raster-fade-duration': 0,
       'raster-brightness-max': ['interpolate', ['linear'], ['zoom'], 0, 0.92, 6, 1], 'raster-opacity': opacity } as any);
@@ -373,9 +409,10 @@ export function createGlobe(container: string): Globe {
     // abu šaltiniai maxzoom=12, tileSize=512 → tie patys URL dalinasi naršyklės/SW kešu (4× mažiau užklausų nei 256px PNG, 2× ryškiau ir be dirbtinių SRTM „kalvų“ ant pastatų)
     map.addSource('dem', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 512, maxzoom: 12, attribution: demAttr });
     map.addSource('dem-hs', { type: 'raster-dem', encoding: 'terrarium', tiles: demTiles, tileSize: 512, maxzoom: 12, attribution: demAttr });
-    map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'dem-hs', minzoom: 11,
-      paint: { 'hillshade-exaggeration': ['interpolate', ['linear'], ['zoom'], 11, 0, 12.5, 0.35],
-        'hillshade-shadow-color': '#4a4a5a', 'hillshade-highlight-color': '#ffffff' } }, firstSymbol);
+    // po keliais (ne virš jų), spalvos keičiasi pagal paros laiką (update): dieną šilta šviesa/vėsūs šešėliai, naktį – be baltų „bangų“
+    map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'dem-hs', minzoom: 10,
+      paint: { 'hillshade-exaggeration': ['interpolate', ['linear'], ['zoom'], 10, 0, 12, 0.5, 16, 0.4],
+        'hillshade-shadow-color': '#565e72', 'hillshade-highlight-color': '#fffbf0', 'hillshade-accent-color': '#787c87' } }, firstRoad);
     if (!new URLSearchParams(location.search).has('noterrain')) {
       // exaggeration=1 (realus 1:1 aukštis): kalnai išlieka tikroviški, o lygumose/miestuose nebeišpučiami maži šlaitai ar krantai
       map.setTerrain({ source: 'dem', exaggeration: 1 });
@@ -685,7 +722,7 @@ export function createGlobe(container: string): Globe {
     for (const l of curLayers) if (l.type === 'symbol' && /country|continent|ocean|sea|state|region|place_city|capital|label_city|places_locality|places_country|places_region/.test(l.id)) map.moveLayer(l.id);
 
     // Naktinė paletė: dienos spalvos užfiksuojamos dabar (po visų pakeitimų aukščiau), naktį maišomos su tamsia kontrastinga palete
-    nightStyle = createNightStyle(map, [...curLayers, ...hybridLayers]);
+    nightStyle = createNightStyle(map, [...curLayers, ...hybridLayers, ...naturalLayers]);
 
     // Neblokuojam paleidimo NASA mozaika – žemėlapis paruoštas akimirksniu, o daynight kraunasi fone tik kai z < 6.5
     update(true);
@@ -763,6 +800,14 @@ export function createGlobe(container: string): Globe {
       // hibrido naktis: pats palydovas patamsinamas ir šiek tiek išblukinamas (mėnulio šviesa) – tekstūra lieka matoma, o keliai,
       // pastatai ir užrašai virš jo lieka ryškūs naktinės paletės spalvomis. Be papildomo užpildo sluoksnio (pigiau RTT plytelėms).
       const moonLit = (1 - moonK) / 0.22, satB = Math.round((1 - d * (0.7 - 0.1 * moonLit)) * 50) / 50;
+      const hk = Math.round(d * 10) / 10;
+      if (hk !== lastHill && map.getLayer('hillshade')) {
+        lastHill = hk;
+        rttStyleDirty = true;
+        map.setPaintProperty('hillshade', 'hillshade-highlight-color', hex(mix([255, 251, 240], [34, 42, 60], hk)));
+        map.setPaintProperty('hillshade', 'hillshade-shadow-color', hex(mix([86, 94, 114], [0, 0, 0], hk)));
+        map.setPaintProperty('hillshade', 'hillshade-accent-color', hex(mix([120, 124, 135], [8, 10, 16], hk)));
+      }
       const gk2 = satHybrid ? Math.round(clamp01((d - 0.25) / 0.5) * 20) / 20 : -2;
       if (gk2 !== lastGlow && satHybrid) {
         lastGlow = gk2;
