@@ -3,7 +3,9 @@ import './style.css';
 import maplibregl from 'maplibre-gl';
 import { initStars } from './globe/stars';
 import { createGlobe } from './globe/scene';
-import { connectStore, type Spot, type SpotLite } from './spots/store';
+import { connectStore, CATEGORIES, catOf, myName, setMyName, type Spot, type SpotLite } from './spots/store';
+import { voteWidget, commentsSection, shareSpot, ago, ensureName } from './ui/social';
+import { createFeed } from './ui/feed';
 import { createMarkers } from './spots/markers';
 import { readGps, readTakenAt, preparePhoto } from './spots/image';
 import { createLandmarks } from './three/landmarks';
@@ -51,37 +53,43 @@ function flyToSpot(lon: number, lat: number, detail = true) {
     duration: Math.min(6000, 1500 + map.getCenter().distanceTo(new maplibregl.LngLat(lon, lat)) / 2500) });
 }
 
-async function showSpot(id: string, fly = false) {
+async function showSpot(id: string, fly = false, focusComments = false) {
   const store = await storeP;
   let s: Spot;
   try { s = await store.get(id); } catch { toast('Photo not found'); return; }
   markers.select(s.n);
   history.replaceState(null, '', '?spot=' + encodeURIComponent(s.id) + location.hash);
-  const ratio = s.width && s.height ? s.height / s.width : 0.66;
+  const ratio = s.width && s.height ? s.height / s.width : 0.66, c = catOf(s.category);
   const node = document.createElement('article'); node.className = 'spot';
   node.innerHTML = `
     <div class="photo" style="background-color:${esc(s.color)};background-image:url('${esc(s.thumb)}');aspect-ratio:${1 / Math.min(1.4, Math.max(0.5, ratio))}">
       <img alt="${esc(s.title)}" decoding="async" />
     </div>
+    <div class="row-top"><span class="tag">${c.icon} ${c.label}</span>${s.approx ? '<span class="tag dim" title="The author hid the exact spot">≈ approx. location</span>' : ''}<span class="slot-vote"></span></div>
     <h2>${esc(s.title)}</h2>
-    <p class="meta">${s.author ? '📷 ' + esc(s.author) + ' · ' : ''}${fmtDate(s.created_at)} · ${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</p>
-    ${s.description ? `<p class="desc">${esc(s.description)}</p>` : ''}
+    <p class="meta">${s.author ? '📷 ' + esc(s.author) + ' · ' : ''}${ago(s.created_at)}${s.approx ? '' : ` · ${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`}</p>
+    ${s.description ? `<h3 class="sec">📜 Story & history</h3><p class="desc">${esc(s.description)}</p>` : ''}
     ${s.taken_at ? `<button class="chip phototime" data-a="time">🕐 See the light as when taken · ${fmtTaken(s)}</button>` : ''}
     <div class="actions">
       <button class="btn" data-a="fly">✈ Fly there</button>
       <button class="btn ghost" data-a="share">↗ Share</button>
-      <a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}">⌖ Directions</a>
+      ${s.approx ? '' : `<a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}">⌖ Directions</a>`}
+      <button class="btn ghost" data-a="report" title="Report">⚑</button>
     </div>`;
+  node.querySelector('.slot-vote')!.append(voteWidget(s, store));
+  const cs = commentsSection(s, store); node.append(cs);
   const img = node.querySelector('img')!;
   img.onload = () => img.classList.add('in'); img.src = s.photo;
-  node.querySelector('[data-a=fly]')!.addEventListener('click', () => flyToSpot(s.lon, s.lat));
-  node.querySelector('[data-a=time]')?.addEventListener('click', () => { live = false; globe.setTime(new Date(s.taken_at!)); flyToSpot(s.lon, s.lat); toast('Time set to when the photo was taken'); });
-  setPhotoTick(s.taken_at ? new Date(s.taken_at) : null);
-  node.querySelector('[data-a=share]')!.addEventListener('click', async () => {
-    const url = location.origin + location.pathname + '?spot=' + encodeURIComponent(s.id);
-    try { if (navigator.share) await navigator.share({ title: s.title, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch { /* atšaukta */ }
+  node.querySelector('[data-a=fly]')!.addEventListener('click', () => { showMap(); flyToSpot(s.lon, s.lat); });
+  node.querySelector('[data-a=time]')?.addEventListener('click', () => { showMap(); live = false; globe.setTime(new Date(s.taken_at!)); flyToSpot(s.lon, s.lat); toast('Time set to when the photo was taken'); });
+  node.querySelector('[data-a=share]')!.addEventListener('click', () => shareSpot(s));
+  node.querySelector('[data-a=report]')!.addEventListener('click', async () => {
+    const reason = prompt('Why are you reporting this photo? (spam, wrong place, private property, inappropriate…)');
+    if (reason) { await store.report(s.id, reason).catch(() => {}); toast('Thanks – a moderator will review it'); }
   });
+  setPhotoTick(s.taken_at ? new Date(s.taken_at) : null);
   openSheet(node, () => { setPhotoTick(null); markers.select(null); history.replaceState(null, '', location.pathname + location.hash); resetPadding(); });
+  if (focusComments) requestAnimationFrame(() => cs.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   if (fly) requestAnimationFrame(() => flyToSpot(s.lon, s.lat));
 }
 markers.onClick((s: SpotLite) => showSpot(s.id, false));
@@ -102,8 +110,11 @@ fileInput.addEventListener('change', async () => {
     <div class="photo" style="background-image:url('${prep.preview}');aspect-ratio:${prep.width / prep.height}"></div>
     <p class="loc"></p>
     <label>Title<input name="title" required maxlength="120" placeholder="Sunrise over the old town" /></label>
-    <label>Story <span class="muted">(optional)</span><textarea name="description" maxlength="2000" rows="3" placeholder="What makes this place special?"></textarea></label>
-    <label>Your name <span class="muted">(optional)</span><input name="author" maxlength="60" autocomplete="nickname" value="${esc(localStorage.getItem('terra:author') || '')}" /></label>
+    <label>Category</label>
+    <div class="chips pick">${CATEGORIES.map((c, i) => `<label><input type="radio" name="category" value="${c.id}" ${c.id === 'other' ? 'checked' : ''}/><span>${c.icon} ${c.label}</span></label>`).join('')}</div>
+    <label>Story & history <span class="muted">(what should people know or learn?)</span><textarea name="description" maxlength="5000" rows="5" placeholder="How did you find it? What happened here? Tips for visiting…"></textarea></label>
+    <label class="switch"><input type="checkbox" name="approx" /><span>🤫 Secret spot – show only an approximate location (~300 m)</span></label>
+    <label>Your name<input name="author" maxlength="40" autocomplete="nickname" required value="${esc(myName())}" /></label>
     <button class="btn wide" type="submit">Publish to the globe</button>`;
   const locEl = form.querySelector('.loc') as HTMLElement;
   const setLoc = (l: { lat: number; lon: number } | null, src: string) => {
@@ -136,41 +147,74 @@ fileInput.addEventListener('change', async () => {
     if (!loc) return startPlacing();
     const fd = new FormData(form), btn = form.querySelector('button[type=submit]') as HTMLButtonElement;
     btn.disabled = true; btn.textContent = 'Uploading…';
-    localStorage.setItem('terra:author', String(fd.get('author') || ''));
+    setMyName(String(fd.get('author') || ''));
+    const category = String(fd.get('category') || 'other'), approx = fd.get('approx') === 'on' || category === 'secret';
     try {
       const store = await storeP;
       const s = await store.create({ title: String(fd.get('title')), description: String(fd.get('description') || ''),
-        author: String(fd.get('author') || ''), lat: loc.lat, lon: loc.lon, taken_at: takenAt, ...prep });
+        author: String(fd.get('author') || ''), lat: loc.lat, lon: loc.lon, taken_at: takenAt, category, approx, ...prep });
       placeMarker?.remove(); placeMarker = null;
-      markers.add({ n: s.n, id: s.id, title: s.title, thumb: s.thumb, color: s.color }, s.lon, s.lat);
+      markers.add({ n: s.n, id: s.id, title: s.title, thumb: s.thumb, color: s.color, category: s.category }, s.lon, s.lat);
+      feed.refresh();
       $('count').textContent = (parseInt($('count').textContent || '0') + 1) + ' photos';
       toast(store.mode === 'demo' ? 'Saved on this device (demo mode)' : 'Published! 🎉');
       showSpot(s.id);
     } catch (e: any) { toast(e.message || 'Upload failed'); btn.disabled = false; btn.textContent = 'Publish to the globe'; }
   });
+  const approxBox = form.querySelector('input[name=approx]') as HTMLInputElement;
+  form.querySelectorAll<HTMLInputElement>('input[name=category]').forEach(r => r.onchange = () => { if (r.value === 'secret') approxBox.checked = true; });
+  showMap();
   openSheet(form, cleanup);
   if (!pos) toast('No GPS in this photo – set the location on the globe');
 });
+
+// ---------------- Feed + skirtukai ----------------
+const feed = createFeed($('feed'), {
+  store: storeP,
+  getLocation: () => new Promise(res => navigator.geolocation
+    ? navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lon: p.coords.longitude }), () => { const c = map.getCenter(); toast('Using map centre as your location'); res({ lat: c.lat, lon: c.lng }); }, { timeout: 8000 })
+    : res(null)),
+  onMap: s => { showMap(); showSpot(s.id, true); },
+  onOpen: (s, comments) => showSpot(s.id, false, comments),
+});
+function setTab(t: 'map' | 'feed') {
+  document.body.dataset.tab = t;
+  document.querySelectorAll<HTMLButtonElement>('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  if (t === 'feed') { closeSheet(); spinning = false; feed.show(); } else feed.hide();
+  history.replaceState(null, '', (t === 'feed' ? '?view=feed' : location.pathname) + location.hash);
+}
+function showMap() { if (document.body.dataset.tab === 'feed') setTab('map'); }
+document.querySelectorAll<HTMLButtonElement>('#tabs [data-tab]').forEach(b => b.onclick = () => setTab(b.dataset.tab as any));
 
 // ---------------- Laikas (diena/naktis) ----------------
 const slider = $('t-slider') as HTMLInputElement;
 let playing = false, last = 0, live = !Q.get('t');
 // nuotraukos laiko žymė ant laiko juostos
 const tick = document.createElement('i'); tick.className = 'photo-tick'; tick.hidden = true; slider.parentElement!.insertBefore(tick, slider.nextSibling);
+// Laiko juosta ir etiketė – TA PATI zona: vietinis Saulės laikas žemėlapio centre (00:00 kairėje, 23:59 dešinėje)
+const offMin = () => Math.round(map.getCenter().lng * 4);           // 1° = 4 min
+const localMin = (d: Date) => (((d.getUTCHours() * 60 + d.getUTCMinutes() + offMin()) % 1440) + 1440) % 1440;
+let tickDate: Date | null = null;
 function setPhotoTick(d: Date | null) {
+  tickDate = d;
   if (!d) { tick.hidden = true; return; }
-  const m = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const m = localMin(d);
   tick.hidden = false; tick.style.left = `calc(${slider.offsetLeft}px + ${(m / 1439) * slider.offsetWidth}px)`;
-  tick.title = 'Photo taken ' + d.toISOString().slice(11, 16) + ' UTC';
+  tick.title = 'Photo taken (local solar time)';
 }
 globe.onTime((d, alt, light) => {
   landmarks.setLight(light);
-  const m = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const m = localMin(d);
   if (document.activeElement !== slider) slider.value = String(m);
-  const c = map.getCenter(), solar = new Date(d.getTime() + (c.lng / 15) * 3600e3);
-  $('t-label').textContent = solar.toISOString().slice(11, 16) + (alt > 0 ? ' ☀' : ' ☾');
+  $('t-label').textContent = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') + (alt > 0 ? ' ☀' : ' ☾');
+  if (tickDate) setPhotoTick(tickDate);
 });
-slider.addEventListener('input', () => { live = false; const d = new Date(globe.getTime()); d.setUTCHours(0, +slider.value, 0, 0); globe.setTime(d); });
+slider.addEventListener('input', () => {
+  live = false;
+  // pasirinktas vietinis laikas → UTC tą pačią vietinę dieną
+  const cur = globe.getTime(), curLocal = localMin(cur), delta = +slider.value - curLocal;
+  globe.setTime(new Date(cur.getTime() + delta * 60000 - cur.getUTCSeconds() * 1000));
+});
 $('t-now').addEventListener('click', () => { live = true; globe.setTime(new Date()); });
 $('t-play').addEventListener('click', () => { playing = !playing; live = false; $('t-play').textContent = playing ? '❚❚' : '▶'; last = 0; if (playing) requestAnimationFrame(step); });
 function step(t: number) {
@@ -207,3 +251,6 @@ if (PHOTOREAL_KEY) {
 
 // ---------------- PWA ----------------
 if ('serviceWorker' in navigator && import.meta.env.PROD) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+
+// pradinis skirtukas (failo gale – visi kintamieji jau inicializuoti)
+setTab(Q.get('view') === 'feed' ? 'feed' : 'map');

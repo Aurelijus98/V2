@@ -104,7 +104,7 @@ export function createGlobe(container: string): Globe {
   let moonK = 1;
   const dnCanvas = document.createElement('canvas');
   let renderDN: ((sp: { lat: number; lon: number }) => void) | null = null;
-  let lastKey = '', lastLook = '', lastNight = -1, lastBandKey = '', lastBandT = 0;
+  let lastKey = '', lastLook = '', lastBandKey = '', lastBandT = 0;
   let resolveReady!: () => void;
   const ready = new Promise<void>(r => (resolveReady = r));
 
@@ -177,12 +177,20 @@ export function createGlobe(container: string): Globe {
     resolveReady();
   });
 
-  function setBuildings(day: number) {
+  // Pastatų spalva tolygiai pagal Saulės aukštį – ta pati kreivė kaip žemėlapio naktinės juostos,
+  // su šilta/prislopinta prieblandos spalva ir šiltais „langais“ tik giliai sutemus.
+  const darkness = (alt: number) => clamp01(Math.pow(clamp01(((3 - alt) / 1.5 + 1) / 14), 1.1)); // 0 diena … 1 naktis (kaip juostos)
+  let lastPalette = '';
+  function setBuildings(alt: number) {
+    const d = darkness(alt), tw = Math.max(0, 1 - Math.abs(alt + 1) / 7) * (1 - d * 0.6); // prieblanda ~ +6…-8°
+    const tint = (c: number[]) => hex(mix(mix(c, [222, 168, 128], tw * 0.5), [52, 56, 70], d * 0.8)); // diena → šilta prieblanda → prislopintas šiferis // diena → šilta → vėsi šiferio
+    const key = d.toFixed(2) + tw.toFixed(2); if (key === lastPalette) return; lastPalette = key;
     const h: any = ['coalesce', ['get', 'height'], ['get', 'render_height'], 8];
-    const c = day > 0.5
-      ? ['interpolate', ['linear'], h, 0, '#ece9e2', 30, '#dcdcde', 80, '#c3c9d4', 200, '#a5b0c2']
-      : ['case', ['<', ['%', ['*', h, 7.31], 9], 0.9], '#b98a48', ['<', ['%', ['*', h, 3.17], 5], 1.2], '#2e2c45', '#161b2c'];
-    for (const l of map.getStyle().layers) if (l.type === 'fill-extrusion') map.setPaintProperty(l.id, 'fill-extrusion-color', c as any);
+    const base: any = ['interpolate', ['linear'], h, 0, tint([236, 233, 226]), 30, tint([220, 220, 224]), 80, tint([196, 202, 214]), 200, tint([168, 178, 196])];
+    // naktį dalis pastatų gauna šiltą „langų“ atspalvį (deterministinis pagal aukštį)
+    const win = d > 0.55 ? hex(mix([150, 120, 80], [196, 150, 84], (d - 0.55) / 0.45)) : null;
+    const c = win ? ['case', ['<', ['%', ['*', h, 7.31], 9], 1.0], win, base] : base;
+    for (const l of map.getStyle().layers) if (l.type === 'fill-extrusion') map.setPaintProperty(l.id, 'fill-extrusion-color', c);
   }
 
   function update(force = false) {
@@ -205,11 +213,10 @@ export function createGlobe(container: string): Globe {
     const look = (lowZoom ? 'g' + key : alt.toFixed(1) + '|' + Math.round(az / 2)) + '|' + Math.round(map.getZoom());
     if (force || look !== lastLook) {
       lastLook = look;
-      const nightState = day > 0.5 ? 1 : 0;
-      if (nightState !== lastNight) { lastNight = nightState; setBuildings(day); }
+      setBuildings(alt);
       // mažame mastelyje – tikra Saulės kryptis atmosferai; dideliame – vietinė (pastatų apšvietimui)
-      map.setLight({ anchor: 'map', position: lowZoom ? globeLightPosition(sp) : [1.5, az, Math.min(88, Math.max(20, 90 - Math.max(alt, 2)))],
-        color: hex(mix(mix([120, 140, 220], [255, 255, 255], day), [255, 170, 110], golden * 0.8)), intensity: 0.25 + 0.3 * day });
+      map.setLight({ anchor: 'map', position: lowZoom ? globeLightPosition(sp) : alt > 0 ? [1.5, az, Math.min(88, Math.max(20, 90 - alt))] : [1.5, (az + 180) % 360, 35], // naktį – „mėnulio“ šviesa iš viršaus
+        color: hex(mix(mix([176, 186, 214], [255, 255, 255], day), [255, 180, 130], golden * 0.8)), intensity: 0.5 + 0.05 * day });
       map.setSky({
         'sky-color': hex(mix(mix([5, 10, 30], [96, 160, 235], day), [70, 90, 170], golden * 0.4)),
         'horizon-color': hex(mix(mix([20, 30, 60], [220, 235, 255], day), [240, 140, 90], golden * 0.7)),

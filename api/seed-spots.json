@@ -1,202 +1,222 @@
 [
  {
   "title": "Eiffel Tower",
-  "description": "Tower in Paris, France",
+  "description": "The Eiffel Tower ( EYE-fəl; French: Tour Eiffel [tuʁ ɛfɛl] ) is a lattice tower on the Champ de Mars in Paris, France. It is named after the engineer Gustave Eiffel, whose company designed and built the tower from 1887 to 1889. Locally nicknamed \"La dame de fer\" (French for \"Iron Lady\") for its use of wrought iron, it was constructed as the centrepiece of the 1889 World's Fair, and to crown the centennial anniversary of the French Revolution. Although initially criticised by some of France's leading artists and intellectuals for its design, it has since become a global cultural icon of France and one of the most recognisable structures in the world.",
   "lat": 48.85822,
   "lon": 2.2945,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Tour_Eiffel_Wikimedia_Commons_%28cropped%29.jpg/1280px-Tour_Eiffel_Wikimedia_Commons_%28cropped%29.jpg",
   "width": 1280,
   "height": 2132,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "history"
  },
  {
   "title": "Golden Gate Bridge",
-  "description": "Bridge in the San Francisco Bay Area",
+  "description": "The San Francisco Golden Gate Bridge is a suspension bridge spanning the Golden Gate, the one-mile-wide (1.6 km) strait connecting San Francisco Bay and the Pacific Ocean in California, United States. The structure links San Francisco—the northern tip of the San Francisco Peninsula—to Marin County, carrying both U.S. Route 101 and California State Route 1 across the strait. It also carries pedestrian and bicycle traffic, and is designated as part of U.S. Bicycle Route 95. Recognized by the American Society of Civil Engineers as one of the Wonders of the Modern World, the bridge is one of the most internationally recognized symbols of San Francisco and California.",
   "lat": 37.81972,
   "lon": -122.47861,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bf/Golden_Gate_Bridge_as_seen_from_Battery_East.jpg/1280px-Golden_Gate_Bridge_as_seen_from_Battery_East.jpg",
   "width": 1280,
   "height": 800,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "urban"
  },
  {
   "title": "Sydney Opera House",
-  "description": "Performing arts centre in Australia",
+  "description": "The Sydney Opera House is a multi-venue performing arts centre in Sydney, New South Wales, Australia. Located on the foreshore of Sydney Harbour, it is widely regarded as one of the world's most famous and distinctive buildings, and a masterpiece of 20th-century architecture. Designed by Danish architect Jørn Utzon and completed by an Australian architectural team headed by Peter Hall, the building was formally opened by Queen Elizabeth II on 20 October 1973, 16 years after Utzon's 1957 selection as winner of an international design competition. The Government of New South Wales, led by the premier, Joseph Cahill, authorised work to begin in 1958 with Utzon directing construction.",
   "lat": -33.85681,
   "lon": 151.21514,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e1/Sydney_Opera_House_2026.jpg/1280px-Sydney_Opera_House_2026.jpg",
   "width": 1280,
   "height": 960,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "urban"
  },
  {
   "title": "Petra",
-  "description": "Ancient rock-cut historical city in Jordan",
+  "description": "Petra is an ancient city and archaeological site in southern Jordan. Famous for its rock-cut architecture and water conduit systems, Petra is also called the \"Rose City\" because of the colour of the sandstone from which it is carved. The city is one of the New 7 Wonders of the World and a UNESCO World Heritage Site. The area around Petra has been inhabited from as early as 7000 BC, and was settled by the Nabataeans, a nomadic Arab people, in the 4th century BC. Petra would later become the capital city of the Nabataean Kingdom in the second century BC. The Nabataeans invested in Petra's proximity to the incense trade routes by establishing it as a major regional trading hub, which gained them considerable revenue.",
   "lat": 30.3285,
   "lon": 35.4444,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e8/Al_Deir_Petra.JPG/1280px-Al_Deir_Petra.JPG",
   "width": 1280,
   "height": 853,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "history"
  },
  {
   "title": "Mount Fuji",
-  "description": "Volcano in Japan",
+  "description": "Mount Fuji (富士山・富士の山, Fujisan, Fuji no Yama) is an active stratovolcano located on the Japanese island of Honshu, with a summit elevation of 3,776.24 m (12,389 ft 3 in). It is the highest mountain in Japan, the second-highest volcano on any Asian island (after Mount Kerinci on the Indonesian island of Sumatra), and the seventh most prominent peak of an island on Earth. Mount Fuji last erupted from 1707 to 1708. It is located about 100 km (62 mi) southwest of Tokyo, from which it is visible on clear days.",
   "lat": 35.36083,
   "lon": 138.7275,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/View_of_Mount_Fuji_from_%C5%8Cwakudani_20211202.jpg/1280px-View_of_Mount_Fuji_from_%C5%8Cwakudani_20211202.jpg",
   "width": 1280,
   "height": 626,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "nature"
  },
  {
   "title": "Grand Canyon",
-  "description": "Steep-sided canyon in Arizona, US",
+  "description": "The Grand Canyon is a steep-sided canyon carved by the Colorado River in Arizona, United States. The Grand Canyon is 277 miles (446 km) long, up to 18 miles (29 km) wide and attains a depth of over a mile (6,093 feet or 1,857 meters). The canyon and adjacent rim are contained within Grand Canyon National Park, the Kaibab National Forest, Grand Canyon–Parashant National Monument, the Hualapai Indian Reservation, the Havasupai Indian Reservation and the Navajo Nation. President Theodore Roosevelt was a major proponent of the preservation of the Grand Canyon area and visited it on numerous occasions to hunt and enjoy the scenery.",
   "lat": 36.0997,
   "lon": -112.1125,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/31/Canyon_River_Tree_%28165872763%29.jpeg/1280px-Canyon_River_Tree_%28165872763%29.jpeg",
   "width": 1280,
   "height": 822,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "nature"
  },
  {
   "title": "Colosseum",
-  "description": "Ancient Roman amphitheater in Rome",
+  "description": "The Colosseum ( KOL-ə-SEE-əm; Italian: Colosseo [kolosˈsɛːo]) is an elliptical amphitheatre in the centre of the city of Rome, Italy, just east of the Roman Forum. It is the largest ancient amphitheatre ever built, and is the largest standing amphitheatre in the world. Construction began under Emperor Vespasian (r. 69–79 AD) in 72 and was completed in AD 80 under his successor and heir, Titus (r. 79–81). Further modifications were made during the reign of Domitian (r. 81–96).",
   "lat": 41.8903,
   "lon": 12.4922,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/1280px-Colosseo_2020.jpg",
   "width": 1280,
   "height": 897,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "history"
  },
  {
   "title": "Machu Picchu",
-  "description": "15th-century Inca citadel in Peru",
+  "description": "Machu Picchu is a 15th-century Inca citadel located in the Eastern Cordillera of southern Peru on a mountain ridge at 2,430 meters (7,970 ft). It is situated in the Machupicchu District of Urubamba Province about 80 kilometers (50 miles) northwest of Cusco, above the Sacred Valley and along the Urubamba River, which forms a deep canyon with a subtropical mountain climate. Often referred to as the \"Lost City of the Incas\", Machu Picchu is one of the most iconic symbols of the Inca civilization and a major archaeological site in the Americas. Estimated to be built around 1450, it is believed to have served as an estate for the Inca emperor Pachacuti, though no contemporary written records exist to confirm this.",
   "lat": -13.16333,
   "lon": -72.54556,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bb/Machu_Picchu%2C_2023_%28012%29.jpg/1280px-Machu_Picchu%2C_2023_%28012%29.jpg",
   "width": 1280,
   "height": 853,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "history"
  },
  {
   "title": "Taj Mahal",
-  "description": "Marble mausoleum in Agra, India",
+  "description": "The Taj Mahal ( TAHJ mə-HAHL, TAHZH -⁠; Hindustani: [t̪ɑːd͡ʒ ˈmɛɦ(ɛ)l]; lit. 'Crown of the Palace') is an ivory-white marble mausoleum on the right bank of the river Yamuna in Agra, Uttar Pradesh, India. It was commissioned in 1631 by the fifth Mughal emperor, Shah Jahan (r. 1628–1658), to house the tomb of his late wife, Mumtaz Mahal; it also houses the tomb of Shah Jahan himself. The tomb is the centrepiece of a 17-hectare (42-acre) complex, which includes a mosque and a guest house, and is set in formal gardens bounded on three sides by a crenellated wall. Construction of the mausoleum was completed in 1648, although work on other parts of the complex continued for another five years.",
   "lat": 27.175,
   "lon": 78.0419,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1d/Taj_Mahal_%28Edited%29.jpeg/1280px-Taj_Mahal_%28Edited%29.jpeg",
   "width": 1280,
   "height": 842,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "history"
  },
  {
   "title": "Gediminas Tower",
-  "description": "Historic tower in Lithuania",
+  "description": "Gediminas's Tower (Lithuanian: Gedimino pilies bokštas) is the remaining part of the Upper Castle on top of the Gediminas Hill in Vilnius, Lithuania. It has a viewing platform that offers scenic views of Vilnius Old Town and Vilnius Central Business District. Gediminas's Tower is an important state and historic symbol of the city of Vilnius and of Lithuania itself. It was depicted on the former national currency, the litas, and is mentioned in numerous Lithuanian patriotic poems and folk songs.",
   "lat": 54.6867,
   "lon": 25.2907,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9d/Gedimino_kalnas_120.jpg/1280px-Gedimino_kalnas_120.jpg",
   "width": 1280,
   "height": 719,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "history"
  },
  {
   "title": "Victoria Falls",
-  "description": "Waterfall on the Zambezi River in Zambia and Zimbabwe",
+  "description": "Victoria Falls (Lozi: Mosi-oa-Tunya, \"Thundering Smoke/Rising Smoke\"; Tonga: Shungu Namutitima, \"Boiling Water\") is a waterfall on the Zambezi River, located on the border between Zambia and Zimbabwe. It is one of the world's largest waterfalls, with a width of 1,708 m (5,604 ft). The region around it has a high degree of biodiversity in both plants and animals. Archaeology and oral history describe a long record of African knowledge of the site.",
   "lat": -17.92444,
   "lon": 25.85667,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/da/Cataratas_Victoria%2C_Zambia-Zimbabue%2C_2018-07-27%2C_DD_04.jpg/1280px-Cataratas_Victoria%2C_Zambia-Zimbabue%2C_2018-07-27%2C_DD_04.jpg",
   "width": 1280,
   "height": 1989,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "nature"
  },
  {
   "title": "Neuschwanstein Castle",
-  "description": "Palace in Bavaria, Germany",
+  "description": "Neuschwanstein Castle (German: Schloss Neuschwanstein, pronounced [ˈʃlɔs nɔʏˈʃvaːnʃtaɪn]; Southern Bavarian: Schloss Neischwanstoa; lit. 'New Swan Stone') is a 19th-century historicist palace on a rugged hill of the foothills of the Alps in the very south of Germany, near the border with Austria. It is located in the Swabia region of Bavaria, in the municipality of Schwangau, above the incorporated village of Hohenschwangau, which is also the location of Hohenschwangau Castle. The closest larger town is Füssen. The castle stands above the narrow gorge of the Pöllat stream, east of the Alpsee and Schwansee lakes, close to the mouth of the Lech into Lake Forggensee.",
   "lat": 47.5576,
   "lon": 10.7498,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ef/Schloss_Neuschwanstein_%2845_mm%29.jpg/1280px-Schloss_Neuschwanstein_%2845_mm%29.jpg",
   "width": 1280,
   "height": 974,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "history"
  },
  {
   "title": "Matterhorn",
-  "description": "Mountain in the Swiss and Italian Alps",
+  "description": "The Matterhorn is a mountain of the Alps, straddling the main watershed and border between Switzerland and Italy. It is a large, near-symmetric pyramidal peak in the extended Monte Rosa area of the Pennine Alps, whose summit is 4,478 metres (14,692 ft) above sea level, making it one of the highest summits in the Alps and Europe. Sometimes referred to as the \"Mountain of Mountains\" (German: Berg der Berge), the Matterhorn has become an emblem of Switzerland and of the Alps as a whole. It has also been described as the most beautiful mountain in the world and has been claimed to be the most photographed mountain in the world.",
   "lat": 45.9763,
   "lon": 7.6586,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/60/Matterhorn_from_Domh%C3%BCtte_-_2.jpg/1280px-Matterhorn_from_Domh%C3%BCtte_-_2.jpg",
   "width": 1280,
   "height": 853,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "nature"
  },
  {
   "title": "Hallstatt",
-  "description": "Town in Gmunden, Upper Austria",
+  "description": "Hallstatt (German: [ˈhalʃtat] ) is a small town in the Gmunden District of the Austrian state of Upper Austria. Situated between the southwestern shore of Hallstätter See and the steep slopes of the Dachstein massif, the town lies in the Salzkammergut region, on the national road linking Salzburg and Graz. Hallstatt is known for its production of salt, dating back to prehistoric times, and gave its name to the Hallstatt culture, the archaeological culture linked to Proto-Celtic and early Celtic people of the Early Iron Age in Europe, c. 800–450 BC. Hallstatt is at the core of the Hallstatt-Dachstein/Salzkammergut Cultural Landscape declared as one of the World Heritage Sites in Austria by UNESCO in 1997.",
   "lat": 47.5622,
   "lon": 13.6493,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b0/Hallstatt_-_Zentrum_.JPG/1280px-Hallstatt_-_Zentrum_.JPG",
   "width": 1280,
   "height": 883,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "viewpoint"
  },
  {
   "title": "Skógafoss",
-  "description": "Waterfall in Iceland",
+  "description": "Skógafoss (pronounced [ˈskouː(ɣ)aˌfɔsː] ) is a waterfall on the Skógá River in the south of Iceland at the cliff marking the former coastline. After the coastline had receded (it is now at a distance of about 5 kilometres (3 miles) from Skógar), the former sea cliffs remained, parallel to the coast over hundreds of kilometres, creating together with some mountains a clear border between the coastal lowlands and the Highlands of Iceland.",
   "lat": 63.5321,
   "lon": -19.5114,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8c/2008-05-24_35_Sk%C3%B3gafoss.jpg/1280px-2008-05-24_35_Sk%C3%B3gafoss.jpg",
   "width": 1280,
   "height": 2260,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "nature"
  },
  {
   "title": "Christ the Redeemer (statue)",
-  "description": "Colossal statue in Rio de Janeiro, Brazil",
+  "description": "Christ the Redeemer (Portuguese: Cristo Redentor, standard Brazilian Portuguese: [ˈkɾistu ʁedẽˈtoʁ]) is an Art Deco statue of Jesus in Rio de Janeiro, Brazil, created by French-Polish sculptor Paul Landowski and built by Brazilian engineer Heitor da Silva Costa, in collaboration with French engineer Albert Caquot and Romanian sculptor Gheorghe Leonida who sculpted the face. Constructed between 1922 and 1931, the statue is 30 metres (98 ft) high, excluding its 8-metre (26 ft) pedestal. The arms stretch 28 metres (92 ft) wide. It is made of reinforced concrete and soapstone.",
   "lat": -22.9519,
   "lon": -43.2105,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4f/Christ_the_Redeemer_-_Cristo_Redentor.jpg/1280px-Christ_the_Redeemer_-_Cristo_Redentor.jpg",
   "width": 1280,
   "height": 1919,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "history"
  },
  {
   "title": "Moraine Lake",
-  "description": "Glacial lake in Alberta, Canada",
+  "description": "Moraine Lake is a snow and glacially fed alpine lake in Banff National Park, 14 kilometres (8.7 mi) outside the village of Lake Louise, Alberta, Canada. It is situated in the Valley of the Ten Peaks, at an elevation of approximately 1,884 metres (6,181 ft). The lake has a surface area of 50 hectares (120 acres). The lake, being fed almost completely by snow-melt and glacial-melt, does not reach its crest until middle to late June.",
   "lat": 51.3217,
   "lon": -116.186,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c5/Moraine_Lake_17092005.jpg/1280px-Moraine_Lake_17092005.jpg",
   "width": 1280,
   "height": 960,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "nature"
  },
  {
   "title": "Rialto Bridge",
-  "description": "Bridge in Venice, Italy",
+  "description": "The Rialto Bridge (Italian: Ponte di Rialto; Venetian: Ponte de Rialto) is the oldest of the four bridges spanning the Grand Canal in Venice, Italy. Connecting the sestieri (districts) of San Marco and San Polo, it has been rebuilt several times since its first construction as a pontoon bridge in 1173, and is now a significant tourist attraction in the city. The present stone bridge is a single span designed by Antonio da Ponte. Construction began in 1588 and was completed in 1591.",
   "lat": 45.438,
   "lon": 12.3359,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0b/Rialto_2025_4.jpg/1280px-Rialto_2025_4.jpg",
   "width": 1280,
   "height": 853,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "history"
  },
  {
   "title": "Oia, Greece",
-  "description": "Village in Santorini, Greece",
+  "description": "Oia or Ia (Greek: Οία, romanized: Oía, pronounced [ˈia]) is a small village and former community in the South Aegean on the islands of Thira (Santorini) and Therasia, in the Cyclades, Greece. Since the 2011 local government reform, it has been part of the municipality of Santorini, of which it is a municipal unit. It covers the whole island of Therasia and the northwesternmost part of Santorini, which it shares with the municipal unit of Santorini. The main street is named Nikolaou Nomikou.",
   "lat": 36.4618,
   "lon": 25.3753,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/37/Oia_sunset_-_panoramio_%282%29.jpg/1280px-Oia_sunset_-_panoramio_%282%29.jpg",
   "width": 1280,
   "height": 853,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "viewpoint"
  },
  {
   "title": "Trakai Island Castle",
-  "description": "Island castle in Trakai, Lithuania",
+  "description": "Trakai Island Castle (Lithuanian: Trakų salos pilis, Polish: Zamek w Trokach) is an island castle located in Trakai, Lithuania, on an island in Lake Galvė. The construction of the stone castle was begun in the 14th century by Kęstutis, and around 1409 major works were completed by his son Vytautas the Great, who died in this castle in 1430. Trakai was one of the main centers of the Grand Duchy of Lithuania and the castle held great strategic importance. The castle was rebuilt in the 1950s–1960s by Lithuanian initiative, although it had received resistance from Soviet authorities.",
   "lat": 54.6522,
   "lon": 24.9336,
   "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/77/Traku_pilis_by_Augustas_Didzgalvis.jpg/1280px-Traku_pilis_by_Augustas_Didzgalvis.jpg",
   "width": 1280,
   "height": 853,
-  "author": "Wikimedia Commons"
+  "author": "Wikimedia Commons",
+  "category": "history"
  }
 ]

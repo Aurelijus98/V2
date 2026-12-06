@@ -13,13 +13,20 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
   <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin />
   <link rel="preconnect" href="https://gibs.earthdata.nasa.gov" crossorigin />
-  <title>Terra · photos of the world on a living globe</title>
+  <title>Terra · discover secret places & their stories</title>
 </head>
 <body>
   <canvas id="stars"></canvas>
   <div id="map"></div>
 
   <header id="brand"><span class="logo">◐</span> Terra <span id="count" class="pill"></span><span id="mode" class="pill warn" hidden>demo</span></header>
+  <nav id="tabs" class="glass" aria-label="View"><button data-tab="map" class="on">🌍 Map</button><button data-tab="feed">▦ Feed</button></nav>
+  <section id="feed" hidden aria-label="Feed"></section>
+  <dialog id="namedlg" class="glass"><form method="dialog">
+    <h3>What should we call you?</h3><p class="muted">Shown next to your photos, votes and comments.</p>
+    <input maxlength="40" required placeholder="Your name or nickname" autocomplete="nickname" />
+    <div class="row"><button type="button" class="btn ghost" data-a="cancel">Cancel</button><button class="btn" type="submit">Continue</button></div>
+  </form></dialog>
 
   <div id="loader"><div class="ring"></div><div>Waking up the planet…</div></div>
 

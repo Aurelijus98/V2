@@ -1,40 +1,91 @@
-// Duomenų sluoksnis: API (PostGIS) arba demo režimas (Wikimedia pavyzdžiai + IndexedDB šiame įrenginyje)
+// Duomenų sluoksnis: API (PostGIS) arba demo režimas (Wikimedia pavyzdžiai + IndexedDB/localStorage šiame įrenginyje)
 import type { FeatureCollection, Point } from 'geojson';
 
-export interface SpotLite { n: number; id: string; title: string; thumb: string; color: string }
+export const CATEGORIES = [
+  { id: 'secret', label: 'Secret', icon: '🤫' }, { id: 'history', label: 'History', icon: '🏛' },
+  { id: 'nature', label: 'Nature', icon: '🌲' }, { id: 'viewpoint', label: 'Viewpoint', icon: '🌄' },
+  { id: 'abandoned', label: 'Abandoned', icon: '🏚' }, { id: 'water', label: 'Water', icon: '💧' },
+  { id: 'urban', label: 'Urban', icon: '🏙' }, { id: 'other', label: 'Other', icon: '📍' },
+] as const;
+export const catOf = (id?: string) => CATEGORIES.find(c => c.id === id) ?? CATEGORIES[CATEGORIES.length - 1];
+
+export interface SpotLite { n: number; id: string; title: string; thumb: string; color: string; category?: string; score?: number }
 export interface Spot extends SpotLite {
   description: string; author: string; photo: string; width?: number; height?: number;
-  created_at: string; taken_at?: string | null; lon: number; lat: number; local?: boolean;
+  created_at: string; taken_at?: string | null; lon: number; lat: number;
+  score: number; comments_count: number; my_vote: number; approx?: boolean; mine?: boolean; distance?: number | null; local?: boolean;
 }
-export interface NewSpot { title: string; description: string; author: string; lat: number; lon: number; taken_at?: string | null; photo: Blob; thumb: Blob; color: string; width: number; height: number }
+export interface Comment { id: string; body: string; author: string; created_at: string; mine?: boolean }
+export interface NewSpot { title: string; description: string; author: string; lat: number; lon: number; taken_at?: string | null;
+  category: string; approx: boolean; photo: Blob; thumb: Blob; color: string; width: number; height: number }
+export type Sort = 'hot' | 'new' | 'top' | 'near';
+export interface FeedQuery { sort: Sort; category?: string; lat?: number; lon?: number; offset?: number; limit?: number }
 export interface Store {
   mode: 'api' | 'demo';
   list(): Promise<FeatureCollection<Point, SpotLite>>;
+  feed(q: FeedQuery): Promise<{ items: Spot[]; next: number | null }>;
   get(id: string): Promise<Spot>;
   create(s: NewSpot): Promise<Spot>;
+  vote(id: string, value: -1 | 0 | 1): Promise<{ score: number; my_vote: number }>;
+  comments(id: string): Promise<Comment[]>;
+  comment(id: string, body: string): Promise<Comment>;
+  report(spotId: string, reason: string): Promise<void>;
 }
+
+// ---- vardas / tapatybė ----
+export const myName = () => localStorage.getItem('terra:author') || '';
+export const setMyName = (n: string) => localStorage.setItem('terra:author', n.trim().slice(0, 40));
 
 const toFC = (spots: Spot[]): FeatureCollection<Point, SpotLite> => ({
   type: 'FeatureCollection',
   features: spots.map(s => ({ type: 'Feature', id: s.n, geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
-    properties: { n: s.n, id: s.id, title: s.title, thumb: s.thumb, color: s.color } })),
+    properties: { n: s.n, id: s.id, title: s.title, thumb: s.thumb, color: s.color, category: s.category, score: s.score } })),
 });
+const hav = (a: number, b: number, c: number, d: number) => {
+  const R = Math.PI / 180, x = Math.sin((c - a) * R / 2) ** 2 + Math.cos(a * R) * Math.cos(c * R) * Math.sin((d - b) * R / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(x));
+};
 
+// ================= API =================
 class ApiStore implements Store {
   mode = 'api' as const;
-  async list() { const r = await fetch('./api/spots'); if (!r.ok) throw new Error('list'); return r.json(); }
-  async get(id: string) { const r = await fetch('./api/spots/' + id); if (!r.ok) throw new Error('Not found'); return r.json(); }
+  private token = localStorage.getItem('terra:token');
+  private async auth() {
+    if (this.token) return this.token;
+    const r = await fetch('./api/auth/guest', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ display_name: myName() }) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error || 'auth');
+    this.token = j.token; localStorage.setItem('terra:token', j.token); return j.token as string;
+  }
+  private async req(path: string, init: RequestInit = {}, needAuth = false) {
+    const headers: Record<string, string> = { ...(init.headers as any) };
+    const tok = needAuth ? await this.auth() : this.token; if (tok) headers.authorization = 'Bearer ' + tok;
+    if (init.body && typeof init.body === 'string') headers['content-type'] = 'application/json';
+    let r = await fetch('./api' + path, { ...init, headers });
+    if (r.status === 401 && needAuth) { this.token = null; localStorage.removeItem('terra:token'); headers.authorization = 'Bearer ' + await this.auth(); r = await fetch('./api' + path, { ...init, headers }); }
+    const j = r.status === 204 ? null : await r.json(); if (!r.ok) throw new Error(j?.error || 'Request failed'); return j;
+  }
+  async syncName() { if (this.token) await this.req('/me', { method: 'PATCH', body: JSON.stringify({ display_name: myName() }) }, true).catch(() => {}); }
+  list() { return this.req('/spots'); }
+  feed(q: FeedQuery) {
+    const p = new URLSearchParams({ sort: q.sort, offset: String(q.offset ?? 0), limit: String(q.limit ?? 8) });
+    if (q.category) p.set('category', q.category); if (q.lat != null) { p.set('lat', String(q.lat)); p.set('lon', String(q.lon)); }
+    return this.req('/feed?' + p);
+  }
+  get(id: string) { return this.req('/spots/' + id); }
   async create(s: NewSpot) {
     const fd = new FormData();
-    for (const k of ['title', 'description', 'author', 'lat', 'lon'] as const) fd.append(k, String(s[k]));
+    for (const k of ['title', 'description', 'author', 'lat', 'lon', 'category', 'approx'] as const) fd.append(k, String(s[k]));
     if (s.taken_at) fd.append('taken_at', s.taken_at);
     fd.append('photo', s.photo, 'photo.jpg');
-    const r = await fetch('./api/spots', { method: 'POST', body: fd });
-    const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Upload failed'); return j;
+    return this.req('/spots', { method: 'POST', body: fd }, true);
   }
+  vote(id: string, value: -1 | 0 | 1) { return this.req(`/spots/${id}/vote`, { method: 'POST', body: JSON.stringify({ value }) }, true); }
+  comments(id: string) { return this.req(`/spots/${id}/comments`); }
+  async comment(id: string, body: string) { await this.syncName(); return this.req(`/spots/${id}/comments`, { method: 'POST', body: JSON.stringify({ body }) }, true); }
+  async report(spot_id: string, reason: string) { await this.req('/report', { method: 'POST', body: JSON.stringify({ spot_id, reason }) }); }
 }
 
-// --- IndexedDB pagalbininkai ---
+// ================= DEMO (be serverio) =================
 function idb(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
     const q = indexedDB.open('terra', 1);
@@ -44,32 +95,67 @@ function idb(): Promise<IDBDatabase> {
 }
 const tx = <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>) =>
   idb().then(db => new Promise<T>((res, rej) => { const r = fn(db.transaction('spots', mode).objectStore('spots')); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+const ls = <T>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k) || '') ?? d; } catch { return d; } };
 
 class DemoStore implements Store {
   mode = 'demo' as const;
   private spots: Spot[] = [];
-  async list() {
-    if (!this.spots.length) {
-      const seed = await fetch('./seed-spots.json').then(r => r.json());
-      this.spots = seed.map((s: any, i: number) => ({ ...s, n: i + 1, id: 'seed-' + (i + 1), color: '#556677',
-        photo: s.image, thumb: s.image.replace('/1280px-', '/250px-'), created_at: '2025-01-01T00:00:00Z' }));
-      const local: any[] = await tx('readonly', s => s.getAll()).catch(() => []);
-      for (const l of local) this.spots.push(this.hydrate(l));
-    }
-    return toFC(this.spots);
+  private votes = ls<Record<string, number>>('terra:votes', {});
+  private cmts = ls<Record<string, Comment[]>>('terra:comments', {});
+  private async load() {
+    if (this.spots.length) return;
+    const seed = await fetch('./seed-spots.json').then(r => r.json());
+    this.spots = seed.map((s: any, i: number) => {
+      const base = 4 + ((s.title.length * 37 + i * 13) % 60); // pavyzdiniai balsai, kad demo feed nebūtų tuščias
+      const day = new Date(Date.UTC(2025, 0, 1) + ((i * 7919) % 300) * 864e5).toISOString();
+      return { ...s, n: i + 1, id: 'seed-' + (i + 1), color: '#556677', photo: s.image, thumb: s.image.replace('/1280px-', '/250px-'),
+        created_at: day, score: base, comments_count: 0, my_vote: 0, category: s.category || 'other' } as Spot;
+    });
+    const local: any[] = await tx('readonly', s => s.getAll()).catch(() => []);
+    for (const l of local) this.spots.push(this.hydrate(l));
+    for (const s of this.spots) this.apply(s);
+  }
+  private apply(s: Spot) {
+    const v = this.votes[s.id] || 0, base = (s as any)._base ?? s.score;
+    (s as any)._base = base; s.my_vote = v; s.score = base + v; s.comments_count = (this.cmts[s.id] || []).length;
   }
   private hydrate(l: any): Spot {
-    return { ...l, photo: URL.createObjectURL(l.photoBlob), thumb: URL.createObjectURL(l.thumbBlob), local: true };
+    return { ...l, photo: URL.createObjectURL(l.photoBlob), thumb: URL.createObjectURL(l.thumbBlob), local: true, mine: true, score: 0, comments_count: 0, my_vote: 0 };
   }
-  async get(id: string) { await this.list(); const s = this.spots.find(s => s.id === id); if (!s) throw new Error('Not found'); return s; }
+  async list() { await this.load(); return toFC(this.spots); }
+  async feed(q: FeedQuery) {
+    await this.load();
+    let arr = this.spots.filter(s => !q.category || s.category === q.category);
+    const now = Date.now(), age = (s: Spot) => (now - +new Date(s.created_at)) / 36e5;
+    if (q.lat != null) for (const s of arr) s.distance = hav(q.lat, q.lon!, s.lat, s.lon);
+    arr = arr.slice().sort(q.sort === 'new' ? (a, b) => +new Date(b.created_at) - +new Date(a.created_at)
+      : q.sort === 'top' ? (a, b) => b.score - a.score
+      : q.sort === 'near' && q.lat != null ? (a, b) => a.distance! - b.distance!
+      : (a, b) => (b.score + 1) / Math.pow(age(b) + 2, 0.4) - (a.score + 1) / Math.pow(age(a) + 2, 0.4));
+    const off = q.offset ?? 0, lim = q.limit ?? 8, items = arr.slice(off, off + lim);
+    return { items, next: off + lim < arr.length ? off + lim : null };
+  }
+  async get(id: string) { await this.load(); const s = this.spots.find(s => s.id === id); if (!s) throw new Error('Not found'); return s; }
   async create(s: NewSpot) {
+    await this.load();
     const n = 100000 + Date.now() % 1e8;
     const rec = { id: crypto.randomUUID?.() ?? String(n), n, title: s.title, description: s.description, author: s.author,
-      lat: s.lat, lon: s.lon, taken_at: s.taken_at ?? null, color: s.color, width: s.width, height: s.height, created_at: new Date().toISOString(),
-      photoBlob: s.photo, thumbBlob: s.thumb };
+      lat: s.lat, lon: s.lon, taken_at: s.taken_at ?? null, category: s.category, approx: s.approx, color: s.color, width: s.width, height: s.height,
+      created_at: new Date().toISOString(), photoBlob: s.photo, thumbBlob: s.thumb };
     await tx('readwrite', st => st.put(rec));
-    const spot = this.hydrate(rec); this.spots.push(spot); return spot;
+    const spot = this.hydrate(rec); this.apply(spot); this.spots.push(spot); return spot;
   }
+  async vote(id: string, value: -1 | 0 | 1) {
+    const s = await this.get(id); if (value) this.votes[id] = value; else delete this.votes[id];
+    localStorage.setItem('terra:votes', JSON.stringify(this.votes)); this.apply(s); return { score: s.score, my_vote: s.my_vote };
+  }
+  async comments(id: string) { return this.cmts[id] || []; }
+  async comment(id: string, body: string) {
+    const c: Comment = { id: String(Date.now()), body: body.trim().slice(0, 1000), author: myName() || 'Explorer', created_at: new Date().toISOString(), mine: true };
+    (this.cmts[id] ||= []).push(c); localStorage.setItem('terra:comments', JSON.stringify(this.cmts));
+    const s = await this.get(id); this.apply(s); return c;
+  }
+  async report() { /* demo: nėra serverio */ }
 }
 
 export async function connectStore(): Promise<Store> {

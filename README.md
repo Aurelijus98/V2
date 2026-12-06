@@ -1,4 +1,17 @@
-# Terra — photos of the world on a living 3D globe
+# Terra: discover secret places and their stories
+
+People share photos of places (especially hidden ones) along with their history. Others scroll through them in a **feed** or explore them on the **3D globe**, upvote them, comment and share them.
+
+## Social features
+- **Feed** (`?view=feed`): vertical, reels-style scrolling. Sort by 🔥 Hot / ✨ New / 🏆 Top / 📍 Near me, and filter by category (Secret, History, Nature, Viewpoint, Abandoned, Water, Urban). Loads more as you scroll; double-tap a photo to upvote ▲.
+- **Votes** ▲▼ and **comments**: optimistic UI, synced between the feed and the detail panel.
+- **Secret spots** 🤫: the public sees only an approximate location (shifted 150–400 m); only the author sees the exact one, and the Directions link is hidden.
+- **Story & history**: long text (up to 5000 characters). Sample spots include Wikipedia intros.
+- **Reports** ⚑ go to the `reports` table for moderation.
+- **Accounts (MVP):** a guest account per device (bearer token; only its sha256 is stored in the DB) plus a display name. The same `users` table can later be linked to passkeys or Google/Apple sign-in.
+- **API:** `GET /api/feed?sort=hot|new|top|near&category=&lat=&lon=&offset=`, `POST /api/spots/:id/vote {value}`, `GET|POST /api/spots/:id/comments`, `POST /api/auth/guest`, `PATCH /api/me`, `POST /api/report`.
+- Without a server (GitHub Pages), everything works in **demo mode**: votes, comments and photos are stored on the device.
+
 
 A photo-sharing globe in the spirit of veromaps.com: a realistic Earth (real sun, day/night, city lights, yesterday's clouds, 3D buildings) where anyone can pin photos to places.
 
