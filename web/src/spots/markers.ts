@@ -7,7 +7,7 @@ import type { Feature, FeatureCollection, Point } from 'geojson';
 import type { SpotLite } from './store';
 
 export type MapSource = { kind: 'tiles'; url: string } | { kind: 'geojson'; data: FeatureCollection<Point, SpotLite> };
-export type Selected = { n: number; thumb: string; color: string; lon: number; lat: number };
+export type Selected = { n: number; id: string; thumb: string; color: string; lon: number; lat: number };
 
 const PX = 2, SIZE = 60, R = 25; // css px; drawn at 2× resolution
 const MAX_IMAGES = 500;           // marker bitmaps kept in the GPU sprite atlas (~57 KB each)
@@ -191,7 +191,7 @@ export function createMarkers(map: MLMap): MarkerLayer {
       }
     },
     select(s) {
-      selected = s ? point({ n: s.n, thumb: s.thumb, color: s.color }, s.lon, s.lat) : null;
+      selected = s ? point({ n: s.n, id: s.id, thumb: s.thumb, color: s.color }, s.lon, s.lat) : null; // be id paspaudus ant pažymėto burbulo būdavo „Photo not found“
       (map.getSource('spot-sel') as GeoJSONSource | undefined)?.setData(fc(selected ? [selected] : []));
     },
     onClick(cb) { clickCb = cb; },

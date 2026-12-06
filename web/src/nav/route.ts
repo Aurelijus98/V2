@@ -1,8 +1,31 @@
 // Maršrutai be Google: atvirasis Valhalla maršrutizatorius (OpenStreetMap duomenys).
 // Eilė: VITE_ROUTING_URL → mūsų serverio /route (docker compose profilis „routing“) → viešas FOSSGIS Valhalla
 // (tas pats, kurį naudoja openstreetmap.org; tinka demo/nedideliam srautui). Pirmas veikiantis įsimenamas.
+// Transporto profiliai: pėsčiomis, dviračiu (miesto / plento / kalnų / el.), automobiliu, motociklu, mopedu,
+// kemperiu ir sunkvežimiu – su aukščiu, pločiu, ilgiu, svoriu, ašies apkrova ir pavojingais kroviniais (žemi tiltai,
+// svorio ribos ir draudimai sunkvežimiams apvažiuojami). Greičio ribos ir valstybių sienos – iš tų pačių OSM duomenų.
 export type Mode = 'pedestrian' | 'bicycle' | 'auto';
 export type LngLat = [number, number];
+export type VehicleKind = 'car' | 'motorcycle' | 'moped' | 'camper' | 'truck';
+export type BikeType = 'hybrid' | 'road' | 'mountain' | 'ebike';
+export interface Vehicle { kind: VehicleKind; height: number; width: number; length: number; weight: number; axleLoad: number; hazmat: boolean; maxSpeed: number }
+export interface Avoid { tolls: boolean; highways: boolean; ferries: boolean; unpaved: boolean }
+export interface Profile { mode: Mode; vehicle: Vehicle; bike: BikeType; avoid: Avoid }
+
+export const VEHICLES: Record<VehicleKind, { icon: string; label: string; dims: boolean; base: Omit<Vehicle, 'kind'> }> = {
+  car:        { icon: '🚗', label: 'Car',        dims: false, base: { height: 1.6, width: 1.9, length: 4.5, weight: 1.6, axleLoad: 0, hazmat: false, maxSpeed: 0 } },
+  motorcycle: { icon: '🏍️', label: 'Motorcycle', dims: false, base: { height: 1.4, width: 0.9, length: 2.2, weight: 0.3, axleLoad: 0, hazmat: false, maxSpeed: 0 } },
+  moped:      { icon: '🛵', label: 'Moped',      dims: false, base: { height: 1.3, width: 0.8, length: 1.9, weight: 0.15, axleLoad: 0, hazmat: false, maxSpeed: 45 } },
+  camper:     { icon: '🚐', label: 'Camper',     dims: true,  base: { height: 3.2, width: 2.35, length: 7.5, weight: 3.5, axleLoad: 0, hazmat: false, maxSpeed: 100 } },
+  truck:      { icon: '🚚', label: 'Truck',      dims: true,  base: { height: 4.0, width: 2.55, length: 16.5, weight: 40, axleLoad: 11.5, hazmat: false, maxSpeed: 90 } },
+};
+export const BIKES: Record<BikeType, { label: string }> = { hybrid: { label: 'City' }, road: { label: 'Road' }, mountain: { label: 'Mountain' }, ebike: { label: 'E-bike' } };
+export const vehicleOf = (kind: VehicleKind): Vehicle => ({ kind, ...VEHICLES[kind].base });
+export const defaultProfile = (): Profile => ({ mode: 'pedestrian', vehicle: vehicleOf('car'), bike: 'hybrid', avoid: { tolls: false, highways: false, ferries: false, unpaved: false } });
+/** Važiuojančiųjų „lubos“: sunkvežimio greičio ribotuvas, kemperio ar mopedo didžiausias greitis (0 – nėra). */
+export const vehicleCap = (p: Profile) => p.mode === 'auto' && ['moped', 'camper', 'truck'].includes(p.vehicle.kind) ? p.vehicle.maxSpeed || 0 : 0;
+
+export interface Lane { dirs: number; valid: number; active: number }
 export interface Step {
   type: number;          // Valhalla manevro tipas (žr. arrowFor)
   text: string;          // „Turn left onto Via Sacra.“
@@ -10,8 +33,17 @@ export interface Step {
   street: string;
   at: number;            // koordinatės indeksas, kur manevras prasideda
   dist: number;          // m iki kito manevro
+  ferry?: boolean;
+  toll?: boolean;
+  lanes?: Lane[];
 }
-export interface Route { coords: LngLat[]; cum: number[]; dist: number; time: number; steps: Step[]; mode: Mode }
+export interface Admin { code: string; name: string }
+export interface Crossing { at: number; from: Admin; to: Admin } // at – koordinatės indeksas
+export interface Route {
+  coords: LngLat[]; cum: number[]; dist: number; time: number; steps: Step[]; mode: Mode; profile: Profile;
+  tolls: boolean; highways: boolean; ferry: boolean; restricted: boolean; admins: Admin[]; crossings: Crossing[]; router: string;
+}
+export interface Limit { from: number; to: number; kph: number } // m nuo maršruto pradžios; kph 0 – nežinoma, 999 – be ribos
 
 const PUBLIC = 'https://valhalla1.openstreetmap.de/route';
 let preferred: string | null = null;
@@ -53,43 +85,146 @@ export function bearing(a: LngLat, b: LngLat) {
 
 export class RouteError extends Error { constructor(msg: string, public code = 0) { super(msg); } }
 
-export async function getRoute(from: LngLat, to: LngLat, mode: Mode, opts: { server: boolean; heading?: number | null; signal?: AbortSignal }): Promise<Route> {
+function costingFor(p: Profile): { costing: string; costing_options: any } {
+  const ferry = { use_ferry: p.avoid.ferries ? 0 : 0.5 };
+  if (p.mode === 'pedestrian') return { costing: 'pedestrian', costing_options: { pedestrian: ferry } };
+  if (p.mode === 'bicycle') {
+    const e = p.bike === 'ebike';
+    return { costing: 'bicycle', costing_options: { bicycle: { ...ferry, bicycle_type: e ? 'hybrid' : p.bike, ...(e ? { cycling_speed: 23, use_hills: 0.9 } : {}) } } };
+  }
+  const v = p.vehicle, a = p.avoid;
+  const road: any = { ...ferry, use_tolls: a.tolls ? 0 : 0.5, use_highways: a.highways ? 0 : 0.5 };
+  if (a.unpaved) road.exclude_unpaved = true;
+  const dims = { height: v.height, width: v.width, length: v.length, weight: v.weight };
+  switch (v.kind) {
+    case 'motorcycle': return { costing: 'motorcycle', costing_options: { motorcycle: road } };
+    case 'moped': return { costing: 'motor_scooter', costing_options: { motor_scooter: { ...ferry, top_speed: Math.max(20, Math.min(120, v.maxSpeed || 45)) } } };
+    // kemperis iki ~7,5 t teisiškai nėra krovininis (HGV) – važiuoja kaip automobilis, bet su savo aukščiu, pločiu, ilgiu ir svoriu
+    case 'camper': return { costing: 'auto', costing_options: { auto: { ...road, ...dims, ...(v.maxSpeed ? { top_speed: v.maxSpeed } : {}) } } };
+    case 'truck': return { costing: 'truck', costing_options: { truck: { ...road, ...dims, axle_load: v.axleLoad, hazmat: v.hazmat, ...(v.maxSpeed ? { top_speed: v.maxSpeed } : {}) } } };
+    default: return { costing: 'auto', costing_options: { auto: road } };
+  }
+}
+
+export async function getRoute(from: LngLat, to: LngLat, p: Profile, opts: { server: boolean; heading?: number | null; signal?: AbortSignal }): Promise<Route> {
   const start: any = { lat: from[1], lon: from[0] };
-  if (opts.heading != null && mode !== 'pedestrian') { start.heading = Math.round(opts.heading); start.heading_tolerance = 60; }
-  const q = { locations: [start, { lat: to[1], lon: to[0] }], costing: mode,
-    costing_options: mode === 'bicycle' ? { bicycle: { bicycle_type: 'hybrid' } } : undefined,
+  if (opts.heading != null && p.mode !== 'pedestrian') { start.heading = Math.round(opts.heading); start.heading_tolerance = 60; }
+  const q = { locations: [start, { lat: to[1], lon: to[0] }], ...costingFor(p), admin_crossings: true, turn_lanes: p.mode === 'auto',
     directions_options: { units: 'kilometers', language: 'en-US' } };
   const qs = '?json=' + encodeURIComponent(JSON.stringify(q)); // GET – be CORS „preflight“ užklausos
   let last: Error = new RouteError('Routing service unavailable');
   for (const base of candidates(opts.server)) {
     let r: Response;
-    try { r = await fetch(base + qs, { signal: opts.signal ?? AbortSignal.timeout(15000) }); }
+    try { r = await fetch(base + qs, { signal: opts.signal ?? AbortSignal.timeout(20000) }); }
     catch (e: any) { if (e?.name === 'AbortError' && opts.signal?.aborted) throw e; last = new RouteError('Routing service unavailable'); continue; }
     const j: any = await r.json().catch(() => null);
-    if (r.ok && j?.trip?.legs?.length) { preferred = base; return parse(j.trip, mode); }
+    if (r.ok && j?.trip?.legs?.length) { preferred = base; return parse(j.trip, p, base); }
     // tikra maršrutizatoriaus klaida (nėra kelio, per toli) – kito serverio nebandom
-    if (j?.error_code) {
-      const code = +j.error_code;
-      throw new RouteError(code === 154 || code === 155 ? 'Too far for this travel mode' : code === 171 || code === 442 || code === 443 ? 'No route found between these points' : (j.error || 'No route'), code);
-    }
+    if (j?.error_code) throw new RouteError(j.error || 'No route', +j.error_code);
     last = new RouteError(`Routing service error (${r.status})`);
   }
   throw last;
 }
 
-function parse(trip: any, mode: Mode): Route {
-  const coords: LngLat[] = [], steps: Step[] = [];
+function parse(trip: any, p: Profile, router: string): Route {
+  const coords: LngLat[] = [], steps: Step[] = [], admins: Admin[] = [], crossings: Crossing[] = [];
+  let tolls = false, highways = false, ferry = false, restricted = false;
   for (const leg of trip.legs) {
     const off = coords.length ? coords.length - 1 : 0;
     const c = decode6(leg.shape);
     coords.push(...(coords.length ? c.slice(1) : c));
     for (const m of leg.maneuvers) steps.push({ type: m.type, text: m.instruction || '', verbal: m.verbal_pre_transition_instruction || m.instruction || '',
-      street: (m.street_names || m.begin_street_names || [])[0] || '', at: off + m.begin_shape_index, dist: (m.length || 0) * 1000 });
+      street: (m.street_names || m.begin_street_names || [])[0] || '', at: off + m.begin_shape_index, dist: (m.length || 0) * 1000,
+      ferry: m.type === 28 || !!m.ferry || undefined, toll: !!m.toll || undefined,
+      lanes: Array.isArray(m.lanes) && m.lanes.length > 1 ? m.lanes.map((l: any) => ({ dirs: +l.directions || 0, valid: +l.valid || 0, active: +l.active || 0 })) : undefined });
+    const sm = leg.summary || {};
+    tolls ||= !!sm.has_toll; highways ||= !!sm.has_highway; ferry ||= !!sm.has_ferry; restricted ||= !!sm.has_time_restrictions;
+    const la: Admin[] = (sm.admins || []).map((a: any) => ({ code: String(a.country_code || '').toUpperCase(), name: a.country_text || a.country_code || '' }));
+    for (const a of la) if (a.code && !admins.some(b => b.code === a.code)) admins.push(a);
+    for (const x of sm.admin_crossings || []) {
+      const f = la[x.from_admin_index], t = la[x.to_admin_index];
+      if (f && t && f.code !== t.code) crossings.push({ at: off + (x.end_shape_index ?? x.begin_shape_index ?? 0), from: f, to: t });
+    }
   }
   const cum = [0];
   for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + dist(coords[i - 1], coords[i]));
-  return { coords, cum, dist: (trip.summary?.length ?? cum[cum.length - 1] / 1000) * 1000, time: trip.summary?.time ?? 0, steps, mode };
+  const ts = trip.summary || {};
+  return { coords, cum, dist: (ts.length ?? cum[cum.length - 1] / 1000) * 1000, time: ts.time ?? 0, steps, mode: p.mode, profile: p,
+    tolls: tolls || !!ts.has_toll, highways: highways || !!ts.has_highway, ferry: ferry || !!ts.has_ferry, restricted: restricted || !!ts.has_time_restrictions,
+    admins, crossings, router };
 }
+
+/** Kodėl maršruto nėra – žmonių kalba ir ką siūlyti (kitas žemynas, per toli pėsčiomis, šalia nėra kelių…). */
+export function explain(e: RouteError, p: Profile, beeline: number): { title: string; text: string; offerDrive: boolean; direct: boolean } {
+  const far = fmtDist(beeline), drive = p.mode !== 'auto';
+  switch (e.code) {
+    case 154: // tam transportui per toli (viešas serveris: pėsčiomis ~250 km, dviračiu ~500 km, mašina ~5000 km)
+      if (drive) return { title: p.mode === 'pedestrian' ? 'Too far to walk' : 'Too far to cycle', text: `It's ${far} away – try driving instead.`, offerDrive: true, direct: false };
+      return { title: 'Too far for road directions', text: `It's ${far} away, likely on another continent. Fly there on the globe instead.`, offerDrive: false, direct: true };
+    case 170: case 442: case 443:
+      return { title: 'No road leads there', text: beeline > 300e3 ? `It's ${far} away across the sea – no road connects you with this place.`
+        : 'No road connects these places – it may be on an island or behind private roads.', offerDrive: drive, direct: true };
+    case 171:
+      return { title: 'No roads near the destination', text: 'This spot is off the road network – wilderness, water or private land. Follow the dashed straight line.', offerDrive: false, direct: true };
+    default:
+      return { title: 'No route', text: e.message || 'The route could not be calculated.', offerDrive: false, direct: e.code > 0 };
+  }
+}
+
+/** Greičio ribos maršruto atkarpai [from, from+len] (m) – Valhalla trace_attributes ant to paties maršruto („edge_walk“). */
+export async function getLimits(r: Route, from: number, len = 60000, signal?: AbortSignal): Promise<Limit[]> {
+  let i0 = 0; while (i0 < r.cum.length - 1 && r.cum[i0 + 1] < from - 30) i0++;
+  let i1 = i0; while (i1 < r.cum.length - 1 && r.cum[i1 + 1] <= from + len) i1++;
+  if (i1 < r.cum.length - 1 && i1 - i0 < 2) i1 = Math.min(r.cum.length - 1, i0 + 2);
+  if (i1 <= i0) return [];
+  const body = JSON.stringify({ encoded_polyline: encode6(r.coords.slice(i0, i1 + 1)), ...costingFor(r.profile), shape_match: 'edge_walk',
+    filters: { attributes: ['edge.speed_limit', 'edge.length'], action: 'include' } });
+  // text/plain – „paprasta“ užklausa be CORS preflight; Valhalla JSON skaito nepriklausomai nuo tipo
+  const res = await fetch(r.router.replace(/\/route(\?.*)?$/, '/trace_attributes'), { method: 'POST', body, headers: { 'content-type': 'text/plain' }, signal: signal ?? AbortSignal.timeout(15000) });
+  const j: any = await res.json().catch(() => null);
+  if (!res.ok || !Array.isArray(j?.edges)) throw new Error('no speed limits');
+  const span = r.cum[i1] - r.cum[i0], total = j.edges.reduce((s: number, e: any) => s + (+e.length || 0), 0) * 1000 || span;
+  const k = span / total, out: Limit[] = [];
+  let a = r.cum[i0];
+  for (const e of j.edges) {
+    const L = (+e.length || 0) * 1000 * k, kph = e.speed_limit === 'unlimited' ? 999 : +e.speed_limit || 0;
+    const prev = out[out.length - 1];
+    if (prev && prev.kph === kph) prev.to = a + L; else out.push({ from: a, to: a + L, kph });
+    a += L;
+  }
+  return out;
+}
+
+export function encode6(pts: LngLat[]): string {
+  let out = '', plat = 0, plon = 0;
+  const enc = (v: number) => { v = v < 0 ? ~(v << 1) : v << 1; while (v >= 0x20) { out += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; } out += String.fromCharCode(v + 63); };
+  for (const [lon, lat] of pts) { const la = Math.round(lat * 1e6), lo = Math.round(lon * 1e6); enc(la - plat); enc(lo - plon); plat = la; plon = lo; }
+  return out;
+}
+
+/** Didžiojo apskritimo lankas (lėktuvo kelias) – kai kelio nėra. Ilgumos „neperšoka“ per 180° dienovidinį. */
+export function greatCircle(a: LngLat, b: LngLat, n = 128): LngLat[] {
+  const toV = ([lo, la]: LngLat) => [Math.cos(la * rad) * Math.cos(lo * rad), Math.cos(la * rad) * Math.sin(lo * rad), Math.sin(la * rad)];
+  const A = toV(a), B = toV(b), d = Math.acos(Math.max(-1, Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2])));
+  if (d < 1e-9) return [a, b];
+  const out: LngLat[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, s1 = Math.sin((1 - t) * d) / Math.sin(d), s2 = Math.sin(t * d) / Math.sin(d);
+    const x = s1 * A[0] + s2 * B[0], y = s1 * A[1] + s2 * B[1], z = s1 * A[2] + s2 * B[2];
+    let lon = Math.atan2(y, x) / rad; const lat = Math.atan2(z, Math.hypot(x, y)) / rad;
+    if (out.length) { const pl = out[out.length - 1][0]; while (lon - pl > 180) lon -= 360; while (lon - pl < -180) lon += 360; }
+    out.push([lon, lat]);
+  }
+  return out;
+}
+
+const regionNames = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch { return null; } })();
+/** Šalies pavadinimas angliškai (Valhalla duoda vietinį: „Österreich“) */
+export const countryName = (a: Admin) => { try { return (a.code && regionNames?.of(a.code)) || a.name; } catch { return a.name; } };
+export const compass = (deg: number) => ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+export const flag = (cc: string) => /^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map(c => 0x1f1a5 + c.charCodeAt(0))) : '🏳️';
+// Lengviesiems (iki 3,5 t) greitkeliuose reikia vinjetės (ne kelio mokesčio pagal atstumą)
+export const VIGNETTE = new Set(['AT', 'CH', 'CZ', 'SK', 'SI', 'HU', 'BG', 'RO', 'MD']);
 
 /** Artimiausias maršruto taškas: segmento indeksas, atstumas iki linijos (m) ir nueitas atstumas maršrutu (m). */
 export function snap(r: Route, p: LngLat, from = 0): { i: number; off: number; along: number; pt: LngLat } {
@@ -108,11 +243,11 @@ export function snap(r: Route, p: LngLat, from = 0): { i: number; off: number; a
   return best;
 }
 
-export const fmtDist = (m: number) => m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : m < 9500 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000)} km`;
+export const fmtDist = (m: number) => m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : m < 9500 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000).toLocaleString('en')} km`;
 export const fmtTime = (s: number) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + ' min' : ''}`.trim(); };
 
 /** Manevro rodyklės pasukimas laipsniais (0 – tiesiai), arba specialūs ženklai. */
-export function arrowFor(type: number): { rot: number; kind: 'arrow' | 'uturn' | 'flag' | 'round' } {
+export function arrowFor(type: number): { rot: number; kind: 'arrow' | 'uturn' | 'flag' | 'round' | 'ferry' } {
   switch (type) {
     case 4: case 5: case 6: return { rot: 0, kind: 'flag' };
     case 9: case 18: case 20: case 23: case 37: return { rot: 40, kind: 'arrow' };
@@ -124,6 +259,7 @@ export function arrowFor(type: number): { rot: number; kind: 'arrow' | 'uturn' |
     case 15: case 3: return { rot: -90, kind: 'arrow' };
     case 16: case 19: case 21: case 24: case 38: return { rot: -40, kind: 'arrow' };
     case 26: case 27: return { rot: 0, kind: 'round' };
+    case 28: case 29: return { rot: 0, kind: 'ferry' };
     default: return { rot: 0, kind: 'arrow' };
   }
 }

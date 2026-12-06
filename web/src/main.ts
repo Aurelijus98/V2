@@ -48,7 +48,8 @@ setTimeout(() => $('loader').classList.add('hide'), 8000); // niekada neužstrig
 const NO_PAD = { top: 0, bottom: 0, left: 0, right: 0 };
 function resetPadding() { const p = map.getPadding(); if (p.top || p.bottom || p.left || p.right) map.easeTo({ padding: NO_PAD, duration: 600 }); }
 // toli nutolus gaublys visada centre (net jei skydelis dar atidarytas)
-map.on('zoomend', () => { if (map.getZoom() < 4) resetPadding(); });
+// (navigacijos metu ne – ji pati valdo kamerą, pvz. rodo lėktuvo lanką į kitą žemyną)
+map.on('zoomend', () => { let navOn = false; try { navOn = nav.active(); } catch { /* dar nesukurta */ } if (map.getZoom() < 4 && !navOn) resetPadding(); });
 
 // ---------------- Nuotraukos peržiūra ----------------
 const fmtTaken = (s: Spot) => { const d = new Date(s.taken_at!); const solar = new Date(d.getTime() + (s.lon / 15) * 3600e3); return d.toISOString().slice(0, 10) + ' ' + solar.toISOString().slice(11, 16); };
@@ -136,7 +137,7 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   const store = await storeP;
   let s: Spot;
   try { s = await store.get(id); } catch { toast('Photo not found'); return; }
-  markers.select({ n: s.n, thumb: s.thumb, color: s.color, lon: s.lon, lat: s.lat });
+  markers.select({ n: s.n, id: s.id, thumb: s.thumb, color: s.color, lon: s.lon, lat: s.lat });
   history.replaceState(null, '', '?spot=' + encodeURIComponent(s.id) + location.hash);
   const ratio = s.width && s.height ? s.height / s.width : 0.66, c = catOf(s.category);
   const src = s.source && /^https:\/\//.test(s.source) ? s.source : '', story = s.description ? tidy(s.description) : '';

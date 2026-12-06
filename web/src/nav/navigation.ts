@@ -1,10 +1,14 @@
 // Navigacija programoje – be Google. Maršrutas piešiamas mūsų 3D žemėlapyje, kamera seka telefoną (GPS), viršuje – kitas posūkis,
 // nurodymai balsu, nuklydus maršrutas perskaičiuojamas, atvykus – pranešimas. Maršrutai: atvirasis Valhalla (route.ts).
 // Su serveriu GPS taškai keliauja į mūsų Traccar, o „Share live location“ duoda nuorodą, kuria draugas mato tave gyvai.
+// Transportas: pėsčiomis / dviračiu / automobiliu, motociklu, mopedu, kemperiu, sunkvežimiu (matmenys, svoris, ko vengti).
+// Važiuojant – greičio ribos ženklas (OSM), tavo transporto „lubos“ (pvz. sunkvežimio 90 km/h), įspėjimas kertant sieną.
+// Jei kelio nėra (kitas žemynas, sala, per toli pėsčiomis) – paaiškinimas, tiesi linija/lėktuvo lankas ir „Fly there“.
 import maplibregl from 'maplibre-gl';
 import type { Globe } from '../globe/scene';
 import type { GpsApi } from '../spots/store';
-import { getRoute, snap, dist, bearing, fmtDist, fmtTime, arrowFor, type Route, type Mode, type LngLat } from './route';
+import { getRoute, getLimits, explain, greatCircle, countryName, compass, snap, dist, bearing, fmtDist, fmtTime, arrowFor, flag, vehicleOf, defaultProfile, vehicleCap,
+  VEHICLES, BIKES, VIGNETTE, RouteError, type Route, type Mode, type LngLat, type Profile, type VehicleKind, type BikeType, type Limit, type Lane } from './route';
 
 export interface NavDest { lon: number; lat: number; title: string; id?: string }
 export interface NavDeps {
@@ -13,27 +17,48 @@ export interface NavDeps {
   gps: () => Promise<GpsApi | null>;
   toast(msg: string, ms?: number): void;
   onArrive?(d: NavDest): void;
+  onFly?(d: NavDest): void;
 }
 export interface Navigation { start(d: NavDest): void; stop(): void; active(): boolean }
 
 type State = 'idle' | 'locating' | 'preview' | 'nav' | 'arrived';
-const MODES: { id: Mode; icon: string; label: string }[] = [
-  { id: 'pedestrian', icon: '🚶', label: 'Walk' }, { id: 'bicycle', icon: '🚲', label: 'Bike' }, { id: 'auto', icon: '🚗', label: 'Drive' }];
+const PREFS = 'vm-route-prefs';
+function loadProfile(): Profile {
+  const d = defaultProfile();
+  try {
+    const j = JSON.parse(localStorage.getItem(PREFS) || 'null');
+    if (j && VEHICLES[j.vehicle?.kind as VehicleKind]) return { ...d, ...j, mode: 'pedestrian', vehicle: { ...vehicleOf(j.vehicle.kind), ...j.vehicle }, avoid: { ...d.avoid, ...j.avoid }, bike: BIKES[j.bike as BikeType] ? j.bike : d.bike };
+  } catch { /* */ }
+  return d;
+}
+const num = (v: string, lo: number, hi: number, dflt: number) => { const n = parseFloat(v.replace(',', '.')); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt; };
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const svg = (d: string, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
 function maneuverIcon(type: number) {
   const a = arrowFor(type);
   if (a.kind === 'flag') return svg('<path d="M6 21V4h11l-2 4 2 4H6"/>');
   if (a.kind === 'uturn') return svg('<path d="M15 20V10a4 4 0 0 0-8 0v4"/><path d="m4 11 3 3 3-3"/>', type === 12 ? 'style="transform:scaleX(-1)"' : '');
+  if (a.kind === 'ferry') return svg('<path d="M3 17c2 1.5 4 1.5 6 0 2 1.5 4 1.5 6 0 2 1.5 4 1.5 6 0"/><path d="M5 14 4 10h16l-1 4M8 10V6h8v4M12 6V3"/>');
   if (a.kind === 'round') return svg('<circle cx="12" cy="9" r="4"/><path d="M12 13v8M16 9h5M18.5 6.5 21 9l-2.5 2.5"/>');
   if (Math.abs(a.rot) === 90) return svg('<path d="M7 21v-7a4 4 0 0 1 4-4h9"/><path d="m16 6 4 4-4 4"/>', a.rot < 0 ? 'style="transform:scaleX(-1)"' : '');
   return svg('<path d="M12 21V4"/><path d="m5.5 10.5 6.5-6.5 6.5 6.5"/>', a.rot ? `style="transform:rotate(${a.rot}deg)"` : '');
+}
+// Juostos: kiekvienai – viena rodyklė; aktyvi (geriausia) balta, tinkama – pusiau, kitos – blankios
+const LANE_ROT: [number, number][] = [[2, 0], [16, -45], [8, -90], [4, -135], [32, 45], [64, 90], [128, 135], [256, 180], [1, 0]];
+function lanesHtml(lanes: Lane[]) {
+  return `<div class="nt-lanes">${lanes.map(l => {
+    const pick = l.active || l.valid || l.dirs || 1, rot = LANE_ROT.find(([b]) => pick & b)?.[1] ?? 0;
+    return `<i class="${l.active ? 'on' : l.valid ? 'ok' : ''}">${svg('<path d="M12 21V5"/><path d="m6.5 10.5 5.5-5.5 5.5 5.5"/>', `style="transform:rotate(${rot}deg)"`)}</i>`;
+  }).join('')}</div>`;
 }
 const clock = (sec: number) => new Date(Date.now() + sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 export function createNavigation(d: NavDeps): Navigation {
   const { map } = d.globe;
-  let state: State = 'idle', dest: NavDest | null = null, mode: Mode = 'pedestrian', route: Route | null = null, err = '';
+  let state: State = 'idle', dest: NavDest | null = null, route: Route | null = null, err = '';
+  let prof = loadProfile(), mode: Mode = prof.mode, options = false;
+  let fail: (ReturnType<typeof explain> & { far: number }) | null = null; // kelio nėra – rodom tiesią liniją
+  let limits: Limit[] = [], limitsTo = 0, limitsBusy = false, crossed = 0;
   let pos: LngLat | null = null, acc = 999, speed = 0, gpsHeading: number | null = null, watchId = -1;
   let follow = true, lastIdx = 0, along = 0, offCount = 0, lastReroute = 0, spoken = -1, abort: AbortController | null = null;
   let voice = (() => { try { return localStorage.getItem('vm-voice') !== '0'; } catch { return true; } })();
@@ -44,7 +69,10 @@ export function createNavigation(d: NavDeps): Navigation {
   const top = Object.assign(document.createElement('div'), { id: 'nav-top', hidden: true });
   const panel = Object.assign(document.createElement('div'), { id: 'nav-panel', hidden: true });
   const recenter = Object.assign(document.createElement('button'), { id: 'nav-recenter', hidden: true, textContent: '◎  Re-center' });
-  document.body.append(top, panel, recenter);
+  const speedo = Object.assign(document.createElement('div'), { id: 'nav-speed', hidden: true });
+  const notice = Object.assign(document.createElement('div'), { id: 'nav-notice', hidden: true });
+  document.body.append(top, panel, recenter, speedo, notice);
+  const saveProfile = () => { try { localStorage.setItem(PREFS, JSON.stringify({ vehicle: prof.vehicle, bike: prof.bike, avoid: prof.avoid })); } catch { /* */ } };
   const puckEl = document.createElement('div'); puckEl.className = 'nav-me'; puckEl.innerHTML = '<i class="cone"></i><i class="dot"></i>';
   const puck = new maplibregl.Marker({ element: puckEl, rotationAlignment: 'map', pitchAlignment: 'map' });
 
@@ -55,11 +83,14 @@ export function createNavigation(d: NavDeps): Navigation {
     if (map.getSource(SRC)) return;
     map.addSource(SRC, { type: 'geojson', data: empty });
     const before = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
-    const line = ['==', ['geometry-type'], 'LineString'] as any;
+    const line = ['all', ['==', ['geometry-type'], 'LineString'], ['!=', ['get', 'k'], 'direct']] as any;
     map.addLayer({ id: 'nav-casing', type: 'line', source: SRC, filter: line, layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': '#0b2a63', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 8, 4, 13, 8, 16, 13, 19, 30] } }, before);
     map.addLayer({ id: 'nav-line', type: 'line', source: SRC, filter: line, layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': '#3b8cff', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 8, 2.5, 13, 5, 16, 8.5, 19, 21] } }, before);
+    // kelio nėra: tiesi linija / lėktuvo lankas – brūkšninė, šilta spalva
+    map.addLayer({ id: 'nav-direct', type: 'line', source: SRC, filter: ['==', ['get', 'k'], 'direct'] as any, layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#ffb454', 'line-width': ['interpolate', ['linear'], ['zoom'], 2, 2.5, 12, 4, 18, 7], 'line-dasharray': [2, 1.6] } }, before);
     map.addLayer({ id: 'nav-end', type: 'circle', source: SRC, filter: ['==', ['geometry-type'], 'Point'] as any,
       paint: { 'circle-radius': 7, 'circle-color': '#ffffff', 'circle-stroke-color': '#0b2a63', 'circle-stroke-width': 3.5, 'circle-pitch-alignment': 'map' } });
     d.globe.addRttSource(SRC);
@@ -74,8 +105,31 @@ export function createNavigation(d: NavDeps): Navigation {
       ? ['interpolate', ['exponential', 1.6], ['zoom'], 8, 4, 13, 7, 16, 11, 19, 26]
       : ['interpolate', ['exponential', 1.6], ['zoom'], 8, 2.5, 13, 5, 16, 8.5, 19, 21]);
   }
+  function drawDirect() {
+    if (!pos || !dest) return;
+    const arc = greatCircle(pos, [dest.lon, dest.lat], fail && fail.far > 50e3 ? 160 : 24);
+    (map.getSource(SRC) as any)?.setData({ type: 'FeatureCollection', features: [
+      { type: 'Feature', properties: { k: 'direct' }, geometry: { type: 'LineString', coordinates: arc } },
+      { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: arc[arc.length - 1] } }] });
+    return arc;
+  }
+  function fitDirect(arc: LngLat[]) {
+    map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+    const ph = panel.getBoundingClientRect().height || 260, far = fail?.far ?? 0;
+    if (far > 1500e3) { // per pusę gaublio – rodom visą lanką iš toli (fitBounds gaublyje per dideliems atstumams netinka)
+      // gaublio spindulys ekrane = 512·2^z / (2π·cos φ) (MapLibre globe); lanko styga = 2R·sin(θ/2) turi tilpti į laisvą plotą
+      const mid = arc[Math.floor(arc.length / 2)], th = Math.min(far / 6371008.8, 2.6);
+      const W = Math.min(innerWidth, innerHeight - ph - 70) * 0.82, Rpx = W / (2 * Math.sin(th / 2));
+      const z = Math.log2(Rpx * 2 * Math.PI * Math.cos(Math.min(80, Math.abs(mid[1])) * Math.PI / 180) / 512);
+      map.easeTo({ center: [((mid[0] + 540) % 360) - 180, mid[1]], zoom: Math.max(0, Math.min(5, z)), pitch: 0, bearing: 0,
+        padding: { top: 50, bottom: ph + 20, left: 0, right: 0 }, duration: 1600 });
+      return;
+    }
+    const b = new maplibregl.LngLatBounds(arc[0], arc[0]); for (const c of arc) b.extend(c);
+    map.fitBounds(b, { padding: { top: 90, bottom: ph + 40, left: 50, right: 50 }, pitch: 0, bearing: 0, maxZoom: 16, duration: 1200 });
+  }
   function drawRoute(force = false) {
-    if (!route) { (map.getSource(SRC) as any)?.setData(empty); return; }
+    if (!route) { if (!fail) (map.getSource(SRC) as any)?.setData(empty); return; }
     const now = performance.now();
     if (!force && now - lastLine < 4000) return; // GeoJSON perpjaustymas + reljefo RTT – ne dažniau nei kas 4 s
     lastLine = now;
@@ -100,6 +154,7 @@ export function createNavigation(d: NavDeps): Navigation {
     top.hidden = state !== 'nav';
     panel.hidden = state === 'idle';
     recenter.hidden = !(state === 'nav' && !follow);
+    if (state !== 'nav') { speedo.hidden = true; notice.hidden = true; }
     if (state === 'idle') return;
     const total = route ? route.cum[route.cum.length - 1] : 0, left = Math.max(0, total - along);
     const secLeft = route ? route.time * (total ? left / total : 0) : 0;
@@ -117,15 +172,70 @@ export function createNavigation(d: NavDeps): Navigation {
       return;
     }
     // locating / preview
-    const sum = err ? `<div class="np-err">${esc(err)}</div>`
-      : state === 'locating' ? `<div class="np-wait"><i class="spin"></i>${gotFix ? 'Finding the best route…' : 'Finding your location…'}</div>`
-      : route ? `<div class="np-sum"><div><b>${fmtTime(route.time)}</b><small>${fmtDist(route.dist)} · arrive ${clock(route.time)}</small></div></div>`
-      : `<div class="np-wait"><i class="spin"></i>Finding the best route…</div>`;
-    panel.innerHTML = `<div class="np-head"><div><small>Directions to</small><b>${esc(dest!.title)}</b></div><button class="np-x" data-a="end" aria-label="Close">✕</button></div>
-      <div class="np-modes">${MODES.map(m => `<button data-mode="${m.id}" class="${m.id === mode ? 'on' : ''}"><span>${m.icon}</span>${m.label}</button>`).join('')}</div>
-      ${sum}
-      <div class="np-row"><button class="btn wide" data-a="go" ${route && !err ? '' : 'disabled'}>Start</button></div>
-      ${shareBtn && route ? `<div class="np-row">${shareBtn}</div>` : ''}`;
+    const v = VEHICLES[prof.vehicle.kind];
+    const modes = [{ id: 'pedestrian' as Mode, icon: '🚶', label: 'Walk' }, { id: 'bicycle' as Mode, icon: '🚲', label: prof.bike === 'ebike' ? 'E-bike' : 'Bike' }, { id: 'auto' as Mode, icon: v.icon, label: v.label }];
+    const head = `<div class="np-head"><div><small>Directions to</small><b>${esc(dest!.title)}</b></div><button class="np-x" data-a="end" aria-label="Close">✕</button></div>
+      <div class="np-modes">${modes.map(m => `<button data-mode="${m.id}" class="${m.id === mode ? 'on' : ''}"><span>${m.icon}</span>${m.label}</button>`).join('')}</div>`;
+    if (options) {
+      const a = document.activeElement as HTMLElement | null;
+      if (a?.tagName === 'INPUT' && panel.contains(a) && panel.querySelector('.np-opts')) return; // neperpiešiam, kol žmogus veda skaičių
+      panel.innerHTML = head + optionsHtml(); return;
+    }
+    let sum: string;
+    if (fail) {
+      sum = `<div class="np-fail"><b>${esc(fail.title)}</b><p>${esc(fail.text)}</p>${fail.direct ? `<small>${directHint()}</small>` : ''}</div>`;
+    } else if (err) sum = `<div class="np-err">${esc(err)}</div>`;
+    else if (state === 'locating' || !route) sum = `<div class="np-wait"><i class="spin"></i>${gotFix || state !== 'locating' ? 'Finding the best route…' : 'Finding your location…'}</div>`;
+    else sum = `<div class="np-sum"><div><b>${fmtTime(route.time)}</b><small>${fmtDist(route.dist)} · arrive ${clock(route.time)}</small></div>
+        <button class="np-opt" data-a="options" aria-label="Route options">${svg('<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>')}</button></div>${chips(route)}`;
+    const actions = fail
+      ? `<div class="np-row">${fail.offerDrive ? `<button class="np-btn" data-a="drive">${v.icon} Try ${v.label.toLowerCase()}</button>` : ''}<button class="btn wide" data-a="fly">✈ Fly there</button></div>`
+      : `<div class="np-row"><button class="btn wide" data-a="go" ${route && !err ? '' : 'disabled'}>Start</button></div>`;
+    panel.innerHTML = head + sum + actions + (shareBtn && route && !fail ? `<div class="np-row">${shareBtn}</div>` : '');
+  }
+  // tiesi linija: lėktuvu (~800 km/h + 40 min) arba kryptis pėsčiam („1.2 km to the northwest“)
+  function directHint() {
+    if (!fail || !pos || !dest) return '';
+    const far = dist(pos, [dest.lon, dest.lat]);
+    return far > 300e3 ? `✈ About ${fmtTime(far / 222 + 2400)} by plane` : `${fmtDist(far)} in a straight line, to the ${compass(bearing(pos, [dest.lon, dest.lat]))}`;
+  }
+  // Ką maršrutas apima: mokami keliai, keltas, greitkeliai, sienos (vinjetė), laiko apribojimai, transporto matmenys
+  function chips(r: Route) {
+    const c: string[] = [];
+    if (r.crossings.length) {
+      const seq = [r.crossings[0].from, ...r.crossings.map(x => x.to)].map(a => flag(a.code)), shown = seq.length > 5 ? [...seq.slice(0, 2), '…', ...seq.slice(-2)] : seq;
+      c.push(`<span class="chip">${shown.join(' → ')} ${r.crossings.length === 1 ? 'Border crossing' : r.crossings.length + ' borders'}</span>`);
+    }
+    if (r.ferry) c.push('<span class="chip warn">⛴ Ferry – check times</span>');
+    if (r.tolls) c.push('<span class="chip">💰 Tolls</span>');
+    const light = r.mode === 'auto' && (prof.vehicle.kind !== 'truck') && prof.vehicle.weight <= 3.5;
+    const vig = light && r.highways ? r.admins.filter(a => VIGNETTE.has(a.code)) : [];
+    if (vig.length) c.push(`<span class="chip warn">🎫 Vignette: ${vig.map(a => esc(countryName(a))).join(', ')}</span>`);
+    else if (r.highways && r.mode === 'auto') c.push('<span class="chip">🛣 Motorways</span>');
+    if (r.restricted) c.push('<span class="chip">⏱ Time-restricted roads</span>');
+    if (r.mode === 'auto' && VEHICLES[prof.vehicle.kind].dims) { const x = prof.vehicle; c.push(`<span class="chip ok">✓ Fits ${x.height} m · ${x.weight} t · ${x.length} m${x.hazmat ? ' · hazmat' : ''}</span>`); }
+    const avoided = [prof.avoid.tolls && 'tolls', prof.avoid.highways && 'motorways', prof.avoid.ferries && 'ferries', prof.avoid.unpaved && r.mode === 'auto' && 'unpaved'].filter(Boolean);
+    if (avoided.length) c.push(`<span class="chip dim">Avoiding ${avoided.join(', ')}</span>`);
+    return c.length ? `<div class="np-chips">${c.join('')}</div>` : '';
+  }
+  function optionsHtml() {
+    const x = prof.vehicle, field = (k: string, label: string, unit: string, val: number, step = 0.1) =>
+      `<label class="np-f"><span>${label}</span><input inputmode="decimal" type="number" step="${step}" data-f="${k}" value="${val}"/><i>${unit}</i></label>`;
+    const tog = (k: keyof Profile['avoid'], label: string) => `<button class="np-tog${prof.avoid[k] ? ' on' : ''}" data-avoid="${k}">${label}</button>`;
+    let body = '';
+    if (mode === 'auto') {
+      body += `<div class="np-sec">Vehicle</div><div class="np-veh">${(Object.keys(VEHICLES) as VehicleKind[]).map(k => `<button data-veh="${k}" class="${k === x.kind ? 'on' : ''}"><span>${VEHICLES[k].icon}</span>${VEHICLES[k].label}</button>`).join('')}</div>`;
+      if (VEHICLES[x.kind].dims) body += `<div class="np-grid">${field('height', 'Height', 'm', x.height)}${field('width', 'Width', 'm', x.width)}${field('length', 'Length', 'm', x.length)}${field('weight', 'Weight', 't', x.weight)}
+        ${x.kind === 'truck' ? field('axleLoad', 'Axle load', 't', x.axleLoad) : ''}${field('maxSpeed', 'Max speed', 'km/h', x.maxSpeed, 5)}</div>
+        ${x.kind === 'truck' ? `<button class="np-tog wide${x.hazmat ? ' on' : ''}" data-a="hazmat">☢ Hazardous goods (ADR)</button>` : ''}
+        <p class="np-note">Low bridges, weight limits and roads closed to ${x.kind === 'truck' ? 'trucks' : 'large vehicles'} are avoided.</p>`;
+      if (x.kind === 'moped') body += `<div class="np-grid">${field('maxSpeed', 'Max speed', 'km/h', x.maxSpeed, 5)}</div>`;
+      body += `<div class="np-sec">Avoid</div><div class="np-togs">${tog('tolls', '💰 Tolls')}${tog('highways', '🛣 Motorways')}${tog('ferries', '⛴ Ferries')}${tog('unpaved', '🪨 Unpaved')}</div>`;
+    } else if (mode === 'bicycle') {
+      body += `<div class="np-sec">Bike</div><div class="np-veh">${(Object.keys(BIKES) as BikeType[]).map(k => `<button data-bike="${k}" class="${k === prof.bike ? 'on' : ''}">${BIKES[k].label}</button>`).join('')}</div>
+        <div class="np-sec">Avoid</div><div class="np-togs">${tog('ferries', '⛴ Ferries')}</div>`;
+    } else body += `<div class="np-sec">Avoid</div><div class="np-togs">${tog('ferries', '⛴ Ferries')}</div>`;
+    return `<div class="np-opts">${body}</div><div class="np-row"><button class="btn wide" data-a="opts-done">Done</button></div>`;
   }
   function renderTop() {
     if (!route) return;
@@ -133,17 +243,33 @@ export function createNavigation(d: NavDeps): Navigation {
     const step = k >= 0 ? route.steps[k] : route.steps[route.steps.length - 1];
     const toStep = k >= 0 ? route.cum[step.at] - along : 0;
     const then = k >= 0 && route.steps[k + 1] && route.cum[route.steps[k + 1].at] - route.cum[step.at] < 120 ? route.steps[k + 1] : null;
+    const lanes = k >= 0 && step.lanes && toStep < 600 ? lanesHtml(step.lanes) : '';
     top.innerHTML = `<div class="nt-ico">${maneuverIcon(step.type)}</div><div class="nt-txt"><b>${k >= 0 ? fmtDist(toStep) : 'Arriving'}</b><span>${esc(step.text.replace(/\.$/, ''))}</span></div>
-      ${then ? `<div class="nt-then">Then ${maneuverIcon(then.type)}</div>` : ''}`;
+      ${lanes || (then ? `<div class="nt-then">Then ${maneuverIcon(then.type)}</div>` : '')}`;
+    top.classList.toggle('has-lanes', !!lanes);
     // balsas: šiek tiek prieš manevrą (pėsčiomis ~25 m, dviračiu ~60 m, mašina – pagal greitį)
     const near = mode === 'pedestrian' ? 25 : mode === 'bicycle' ? 60 : Math.max(120, speed * 9);
+    renderSpeed();
     if (k >= 0 && k !== spoken && toStep < near) { spoken = k; say(step.verbal); }
   }
   panel.addEventListener('click', e => {
     const t = (e.target as HTMLElement).closest('button'); if (!t) return;
     const m = t.dataset.mode as Mode | undefined;
-    if (m && m !== mode) { mode = m; modeChosen = true; route = null; err = ''; styleForMode(); render(); if (pos) plan('new'); return; }
+    if (m) {
+      if (m === mode && state === 'preview' && !options) { options = true; render(); return; } // dar kartą – nustatymai (transportas, ko vengti)
+      if (m !== mode) setMode(m);
+      return;
+    }
+    const replan = () => { saveProfile(); route = null; fail = null; err = ''; if (!options) render(); if (pos) plan('new'); };
+    if (t.dataset.veh) { const k = t.dataset.veh as VehicleKind; if (k !== prof.vehicle.kind) { prof.vehicle = vehicleOf(k); render(); replan(); } return; }
+    if (t.dataset.bike) { prof.bike = t.dataset.bike as BikeType; render(); replan(); return; }
+    if (t.dataset.avoid) { const k = t.dataset.avoid as keyof Profile['avoid']; prof.avoid[k] = !prof.avoid[k]; render(); replan(); return; }
     switch (t.dataset.a) {
+      case 'options': options = true; render(); break;
+      case 'opts-done': options = false; render(); if (route) fitRoute(); break;
+      case 'hazmat': prof.vehicle.hazmat = !prof.vehicle.hazmat; render(); replan(); break;
+      case 'drive': setMode('auto'); break;
+      case 'fly': { const dd = dest; stop(); if (dd) d.onFly?.(dd); break; }
       case 'go': go(); break;
       case 'end': stop(); break;
       case 'done': { const dd = dest; stop(); if (dd) d.onArrive?.(dd); break; }
@@ -151,6 +277,16 @@ export function createNavigation(d: NavDeps): Navigation {
       case 'share': share ? stopShare(true) : startShare(); break;
     }
   });
+  // matmenų laukai: perskaičiuojam, kai baigia vesti
+  panel.addEventListener('change', e => {
+    const inp = e.target as HTMLInputElement, f = inp.dataset?.f as keyof Profile['vehicle'] | undefined; if (!f) return;
+    const lim: Record<string, [number, number]> = { height: [1, 5], width: [1, 3.5], length: [2, 30], weight: [0.5, 60], axleLoad: [1, 20], maxSpeed: [20, 180] };
+    (prof.vehicle as any)[f] = num(inp.value, ...lim[f], (prof.vehicle as any)[f]); inp.value = String((prof.vehicle as any)[f]);
+    saveProfile(); route = null; fail = null; err = ''; if (pos) plan('new');
+  });
+  function setMode(m: Mode) {
+    mode = prof.mode = m; modeChosen = true; route = null; fail = null; err = ''; options = false; styleForMode(); render(); if (pos) plan('new');
+  }
   recenter.addEventListener('click', () => { follow = true; render(); camera(true); });
 
   function say(text: string) {
@@ -162,18 +298,27 @@ export function createNavigation(d: NavDeps): Navigation {
   async function plan(why: 'new' | 'reroute') {
     if (!pos || !dest) return;
     abort?.abort(); abort = new AbortController();
-    if (why === 'new') { state = state === 'nav' ? 'nav' : 'locating'; render(); }
+    if (why === 'new') { state = state === 'nav' ? 'nav' : 'locating'; if (state !== 'nav') (map.getSource(SRC) as any)?.setData(empty); render(); }
     try {
-      const r = await getRoute(pos, [dest.lon, dest.lat], mode, { server: d.server(), heading: why === 'reroute' ? gpsHeading : null, signal: abort.signal });
-      route = r; lastIdx = 0; along = 0; offCount = 0; spoken = -1; err = '';
+      prof.mode = mode;
+      const r = await getRoute(pos, [dest.lon, dest.lat], { ...prof, avoid: { ...prof.avoid }, vehicle: { ...prof.vehicle } }, { server: d.server(), heading: why === 'reroute' ? gpsHeading : null, signal: abort.signal });
+      route = r; lastIdx = 0; along = 0; offCount = 0; spoken = -1; err = ''; fail = null; limits = []; limitsTo = 0; crossed = 0;
       if (state === 'locating') state = 'preview';
       ensureLayers(); styleForMode(); drawRoute(true);
-      if (state === 'preview') fitRoute(); else { progress(); camera(true); }
+      if (state === 'preview') { if (!options) fitRoute(); } else { progress(); camera(true); }
       render();
     } catch (e: any) {
       if (e?.name === 'AbortError') return;
-      err = e?.message || 'No route'; if (state === 'locating') state = 'preview';
-      render();
+      if (state === 'locating') state = 'preview';
+      if (e instanceof RouteError && e.code && dest) {
+        // kelio nėra: paaiškinam kodėl ir parodom tiesią liniją (lėktuvo lanką), siūlom skristi gaublyje ar važiuoti
+        if (state === 'nav') { d.toast('No route from here – ' + (e.message || ''), 4000); return; }
+        route = null; err = '';
+        const far = dist(pos, [dest.lon, dest.lat]);
+        fail = { ...explain(e, prof, far), far };
+        ensureLayers(); render();
+        const arc = drawDirect(); if (arc && !options) fitDirect(arc);
+      } else { err = e?.message || 'No route'; render(); }
     }
   }
   function go() {
@@ -184,6 +329,47 @@ export function createNavigation(d: NavDeps): Navigation {
     progress(); drawRoute(true); render(); camera(true);
     say(route.steps[0]?.verbal || '');
     report(true);
+    loadLimits();
+  }
+
+  // ---------- kelių taisyklės važiuojant: greičio ribos ir sienos ----------
+  async function loadLimits() {
+    if (!route || mode !== 'auto' || limitsBusy || (limitsTo && along < limitsTo - 15000) || limitsTo >= route.cum[route.cum.length - 1]) return;
+    limitsBusy = true; const r = route, from = Math.max(0, along - 200);
+    try { const got = await getLimits(r, from, 60000); if (r === route) { limits = [...limits.filter(l => l.to <= from), ...got]; limitsTo = got.length ? got[got.length - 1].to : from + 60000; } }
+    catch { if (r === route) limitsTo = from + 60000; } // nėra paslaugos – ženklo nerodom
+    finally { limitsBusy = false; renderSpeed(); }
+  }
+  function limitHere() {
+    const l = limits.find(x => along >= x.from && along < x.to);
+    return l?.kph ?? 0;
+  }
+  function renderSpeed() {
+    if (state !== 'nav' || mode !== 'auto') { speedo.hidden = true; return; }
+    const posted = limitHere(), cap = vehicleCap(prof);
+    const lim = posted && posted < 999 ? (cap ? Math.min(posted, cap) : posted) : cap && posted === 999 ? cap : 0;
+    const kmh = Math.round(speed * 3.6);
+    if (!lim && kmh < 3) { speedo.hidden = true; return; }
+    speedo.hidden = false;
+    speedo.style.setProperty('--np-h', (panel.getBoundingClientRect().height || 120) + 'px');
+    const over = lim > 0 && kmh > lim + Math.max(3, lim * 0.05);
+    speedo.className = over ? 'over' : '';
+    speedo.innerHTML = `${lim ? `<div class="sl${cap && lim === cap && (!posted || posted > cap) ? ' cap' : ''}" title="Speed limit"><b>${lim}</b>${cap && lim === cap && (!posted || posted > cap) ? `<small>${VEHICLES[prof.vehicle.kind].icon}</small>` : ''}</div>`
+      : posted === 999 ? '<div class="sl end"><b>∞</b></div>' : ''}${kmh >= 3 ? `<div class="cur"><b>${kmh}</b><small>km/h</small></div>` : ''}`;
+  }
+  function checkBorder() {
+    if (!route || !route.crossings.length) return;
+    while (crossed < route.crossings.length && route.cum[route.crossings[crossed].at] <= along + 10) {
+      const x = route.crossings[crossed++], light = prof.vehicle.kind !== 'truck' && prof.vehicle.weight <= 3.5;
+      const vig = mode === 'auto' && light && VIGNETTE.has(x.to.code) ? ' Motorways need a vignette here.' : '';
+      showNotice(`${flag(x.to.code)} Welcome to ${esc(countryName(x.to))}`, `Traffic rules and speed limits change – follow the road signs.${vig}`);
+      say(`You are entering ${countryName(x.to)}.`);
+    }
+  }
+  let noticeT = 0;
+  function showNotice(title: string, text: string) {
+    notice.innerHTML = `<b>${title}</b><span>${text}</span>`; notice.hidden = false;
+    clearTimeout(noticeT); noticeT = window.setTimeout(() => { notice.hidden = true; }, 9000);
   }
 
   // ---------- GPS ----------
@@ -195,12 +381,12 @@ export function createNavigation(d: NavDeps): Navigation {
     if (!gotFix) {
       gotFix = true; err = ''; puck.setLngLat(pos).addTo(map);
       // numatytas būdas pagal tikrą atstumą: iki 3 km – pėsčiomis, toliau – automobiliu (galima perjungti)
-      if (!modeChosen && dest) { mode = dist(pos, [dest.lon, dest.lat]) > 3000 ? 'auto' : 'pedestrian'; styleForMode(); }
+      if (!modeChosen && dest) { mode = prof.mode = dist(pos, [dest.lon, dest.lat]) > 3000 ? 'auto' : 'pedestrian'; styleForMode(); }
       if (state === 'locating') plan('new');
     }
-    if (state === 'nav') { progress(); camera(false); drawRoute(); renderTop(); updateSummary(); checkOffRoute(); checkArrival(); }
-    else if (state === 'arrived') puck.setLngLat(pos);
+    if (state === 'nav') { progress(); camera(false); drawRoute(); renderTop(); updateSummary(); checkBorder(); loadLimits(); checkOffRoute(); checkArrival(); }
     else puck.setLngLat(pos);
+    if (fail && state === 'preview' && prev && dist(prev, pos) > 15) { drawDirect(); const sm = panel.querySelector('.np-fail small'); if (sm) sm.textContent = directHint(); }
     report(false);
   }
   function onGpsError(e: GeolocationPositionError) {
@@ -302,7 +488,8 @@ export function createNavigation(d: NavDeps): Navigation {
   // ---------- viešas API ----------
   async function start(dd: NavDest) {
     if (state !== 'idle') stop();
-    dest = dd; route = null; err = ''; gotFix = false; along = 0; lastIdx = 0; follow = true; modeChosen = false;
+    dest = dd; route = null; err = ''; fail = null; options = false; gotFix = false; along = 0; lastIdx = 0; follow = true; modeChosen = false;
+    limits = []; limitsTo = 0; crossed = 0;
     ensureLayers();
     state = 'locating'; render();
     styleForMode();
@@ -315,7 +502,7 @@ export function createNavigation(d: NavDeps): Navigation {
     abort?.abort(); stopWatch(); releaseWake(); stopShare(false);
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     const was = state;
-    state = 'idle'; route = null; dest = null; err = ''; pos = null; gotFix = false;
+    state = 'idle'; route = null; dest = null; err = ''; fail = null; options = false; pos = null; gotFix = false;
     (map.getSource(SRC) as any)?.setData(empty);
     puck.remove();
     render();
