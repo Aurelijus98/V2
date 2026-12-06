@@ -18,6 +18,14 @@ export const welcomeCopy = {
       note: 'Free. No sign-up – pick a nickname and go.',
     },
     cta: { start: 'Start exploring', feed: 'Browse the feed', add: 'Add a photo' },
+    demo: {
+      label: 'A short look at VeroMaps',
+      scenes: [
+        { title: 'Scroll the stories', text: 'A feed of places, each with its photo, category and story.' },
+        { title: 'Find it on the map', text: 'Every place sits on one living globe, with the ones around it.' },
+        { title: 'Watch the light change', text: 'Scrub the time slider – the sun, shadows and night lights follow.' },
+      ],
+    },
     how: {
       title: 'How it works',
       steps: [
@@ -54,6 +62,14 @@ export const welcomeCopy = {
       note: 'Nemokamai. Be registracijos – pasirink slapyvardį ir pirmyn.',
     },
     cta: { start: 'Pradėti tyrinėti', feed: 'Naršyti srautą', add: 'Pridėti nuotrauką' },
+    demo: {
+      label: 'Trumpai apie VeroMaps',
+      scenes: [
+        { title: 'Naršyk istorijas', text: 'Vietų srautas: kiekviena su nuotrauka, kategorija ir istorija.' },
+        { title: 'Rask žemėlapyje', text: 'Visos vietos viename gyvame gaublyje, kartu su aplinkinėmis.' },
+        { title: 'Stebėk šviesą', text: 'Suk laiko slankiklį – Saulė, šešėliai ir nakties žiburiai juda kartu.' },
+      ],
+    },
     how: {
       title: 'Kaip tai veikia',
       steps: [

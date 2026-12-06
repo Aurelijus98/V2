@@ -274,9 +274,10 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) addEventListener('load
 setTab(Q.get('view') === 'feed' ? 'feed' : 'map');
 
 // ---------------- Sveikinimo puslapis (pirmas apsilankymas; vėl atveriamas paspaudus logo) ----------------
-const enterFromWelcome = (a?: 'feed' | 'add') => {
+const enterFromWelcome = (a?: 'feed' | 'add' | { fly: [number, number] }) => {
   if (a === 'feed') setTab('feed');
-  if (a === 'add') { showMap(); $('b-add').click(); }
+  else if (a === 'add') { showMap(); $('b-add').click(); }
+  else if (a && typeof a === 'object') { showMap(); flyToSpot(a.fly[0], a.fly[1], false); }
 };
 if (!welcomeSeen() || Q.has('welcome')) mountWelcome(enterFromWelcome);
 $('brand').addEventListener('click', () => mountWelcome(enterFromWelcome));
