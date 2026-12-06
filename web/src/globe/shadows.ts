@@ -10,8 +10,8 @@ const mercY = (lat: number) => (180 - (180 / Math.PI) * Math.log(Math.tan(Math.P
 const MASK_VS = `attribute vec3 a_pos; uniform mat4 u_matrix;
 void main() {
   vec4 p = u_matrix * vec4(a_pos, 1.0);
-  // pastumia gylį link kameros (~1-4 m tolerancija DEM tinkleliui arti, bet kalnai 20-1000 m priekyje vis tiek 100% užstoja)
-  p.z -= 0.0005 * p.w;
+  // pastumia tik clip-space gylį (be x/y poslinkio ore!) – šešėlis prigludęs prie sienos, nedingsta arti, o kalnai užstoja
+  p.z -= 0.0006 * p.w;
   gl_Position = p;
 }`;
 const MASK_FS = `precision mediump float; void main() { gl_FragColor = vec4(1.0); }`;
@@ -78,82 +78,108 @@ export function createShadows(map: MLMap) {
       const rings: number[][][] = g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((c: any) => c[0]) : [];
       for (const ring of rings) {
         if (ring.length < 4) continue;
+        const m = ring.length - 1;
         const cosLat = Math.cos(ring[0][1] * R);
         const s = 1 / (40075016.686 * cosLat);
         const kLon = ux / (111320 * cosLat), kLat = uy / 110540;
         const kMx = ux * s, kMy = -uy * s;
         // tas pats reach() ir h, ir h0 – gretimo aukšto apačia tiksliai sutampa su žemesnio viršūne (jokiu tarpų)
         const Lflat = Math.min(h / tanAlt, h * LEN_CAP, MAX_LEN), L0flat = Math.min(h0 / tanAlt, h0 * LEN_CAP, MAX_LEN);
+
+        // MapLibre fill-extrusion stogo aukštį skaičiuoja nuo poligono centro (get_elevation(a_centroid) + height)
+        let cLon = 0, cLat = 0;
+        for (let i = 0; i < m; i++) { cLon += ring[i][0]; cLat += ring[i][1]; }
+        cLon /= m; cLat /= m;
+
+        let isFlat = !hasTerrain, bldgElev = 0;
+        if (hasTerrain) {
+          bldgElev = map.queryTerrainElevation([cLon, cLat]) ?? 0;
+          const e0 = map.queryTerrainElevation([ring[0][0], ring[0][1]]) ?? bldgElev;
+          const mid = ring[m >> 1];
+          const eB = map.queryTerrainElevation([mid[0], mid[1]]) ?? bldgElev;
+          const eTip = map.queryTerrainElevation([cLon + Lflat * kLon, cLat + Lflat * kLat]) ?? bldgElev;
+          if (Math.abs(e0 - bldgElev) < 1.2 && Math.abs(eB - bldgElev) < 1.2 && Math.abs(eTip - bldgElev) < 1.2) isFlat = true;
+        }
+
+        let poly: [number, number][] = [];
         const x0: number[] = [], y0: number[] = [], z0: number[] = [];
         const x1: number[] = [], y1: number[] = [], z1: number[] = [];
 
-        // Greitasis kelias lygiai vietovei (95% miesto pastatų): tik 2-3 reljefo užklausos vietoj 40+
-        let isFlat = !hasTerrain, flatZ = 0, bldgElev = 0;
-        if (hasTerrain) {
-          const eA = map.queryTerrainElevation([ring[0][0], ring[0][1]]) ?? 0;
-          const mid = ring[ring.length >> 1];
-          const eB = map.queryTerrainElevation([mid[0], mid[1]]) ?? eA;
-          const eTip = map.queryTerrainElevation([ring[0][0] + Lflat * kLon, ring[0][1] + Lflat * kLat]) ?? eA;
-          if (Math.abs(eB - eA) < 1.5 && Math.abs(eTip - eA) < 1.5) {
-            isFlat = true;
-            flatZ = (Math.max(eA, eB, eTip) + 1.2) * sZ;
-          } else {
-            bldgElev = Math.max(eA, eB);
-            for (const [lon, lat] of ring) bldgElev = Math.max(bldgElev, map.queryTerrainElevation([lon, lat]) ?? 0);
-          }
-        }
         if (isFlat) {
+          const flatZ = bldgElev * sZ;
           const dx0 = L0flat * kMx, dy0 = L0flat * kMy, dx1 = Lflat * kMx, dy1 = Lflat * kMy;
-          for (const [lon, lat] of ring) {
+          for (let i = 0; i < m; i++) {
+            const [lon, lat] = ring[i];
+            poly.push([lon, lat]);
             const bx = mercX(lon) - originX, by = mercY(lat) - originY;
             x0.push(bx + dx0); y0.push(by + dy0); z0.push(flatZ);
             x1.push(bx + dx1); y1.push(by + dy1); z1.push(flatZ);
           }
         } else {
-          // Kalnuotas šlaitas: saulės spindulio sankirta su 3D reljefu, kad šešėlis gultų ant šlaito
-          const perVert = ring.length <= 16;
-          const projectOnSlope = (lon: number, lat: number, hRel: number, lFlat: number): [number, number] => {
-            if (hRel <= 0) return [0, (map.queryTerrainElevation([lon, lat]) ?? bldgElev) + 1.2];
-            const topElev = bldgElev + hRel;
-            const cap = Math.min(hRel * LEN_CAP * 1.4, MAX_LEN);
-            let t = Math.min(lFlat, cap), gv = bldgElev;
+          // Kalnuotas šlaitas: nukerpam po šlaitu panirusią pastato dalį (roofAlt <= ground), kad šešėlis niekada nekiltų virš stogo
+          const roofAlt = bldgElev + h, baseAlt = bldgElev + h0;
+          const gElev: number[] = [];
+          let anyAbove = false, allAbove = true;
+          for (let i = 0; i < m; i++) {
+            const ev = map.queryTerrainElevation([ring[i][0], ring[i][1]]) ?? bldgElev;
+            gElev.push(ev);
+            if (roofAlt > ev + 0.1) anyAbove = true; else allAbove = false;
+          }
+          if (!anyAbove) continue;
+          const clippedG: number[] = [];
+          if (allAbove) {
+            for (let i = 0; i < m; i++) { poly.push([ring[i][0], ring[i][1]]); clippedG.push(gElev[i]); }
+          } else {
+            // Sutherland–Hodgman kirpimas ties lygmeniu roofAlt - gElev == 0 (tik virš žemės išlindusi pastato dalis)
+            for (let i = 0; i < m; i++) {
+              const j = (i + 1) % m;
+              const di = roofAlt - gElev[i], dj = roofAlt - gElev[j];
+              if (di > 0) { poly.push([ring[i][0], ring[i][1]]); clippedG.push(gElev[i]); }
+              if ((di > 0) !== (dj > 0)) {
+                const u = di / (di - dj);
+                poly.push([ring[i][0] + (ring[j][0] - ring[i][0]) * u, ring[i][1] + (ring[j][1] - ring[i][1]) * u]);
+                clippedG.push(roofAlt);
+              }
+            }
+          }
+          if (poly.length < 3) continue;
+
+          const projectAlt = (lon: number, lat: number, topAlt: number, gStart: number, cap: number): [number, number] => {
+            const dh = topAlt - gStart;
+            if (dh <= 0.05) return [0, gStart];
+            let t = Math.min(dh / tanAlt, cap), gv = gStart;
             for (let k = 0; k < 3; k++) {
-              gv = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? bldgElev;
-              const nt = Math.max(0, Math.min(cap, (topElev - gv) / tanAlt));
-              if (Math.abs(nt - t) < 0.4) { t = nt; break; }
+              gv = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? gStart;
+              const nt = Math.max(0, Math.min(cap, (topAlt - gv) / tanAlt));
+              if (Math.abs(nt - t) < 0.35) { t = nt; break; }
               t += (nt - t) * 0.6;
             }
             gv = map.queryTerrainElevation([lon + t * kLon, lat + t * kLat]) ?? gv;
-            return [t, gv + 1.2];
+            return [t, gv];
           };
-          const [defT0] = perVert ? [0] : projectOnSlope(ring[0][0], ring[0][1], h0, L0flat);
-          const [defT1] = perVert ? [0] : projectOnSlope(ring[0][0], ring[0][1], h, Lflat);
-          for (const [lon, lat] of ring) {
+          const cap1 = Math.min(h * LEN_CAP * 1.4, MAX_LEN), cap0 = Math.min(h0 * LEN_CAP * 1.4, MAX_LEN);
+          for (let i = 0; i < poly.length; i++) {
+            const [lon, lat] = poly[i], g0 = clippedG[i];
             const bx = mercX(lon) - originX, by = mercY(lat) - originY;
-            let t0: number, e0: number, t1: number, e1: number;
-            if (perVert) {
-              [t0, e0] = projectOnSlope(lon, lat, h0, L0flat);
-              [t1, e1] = projectOnSlope(lon, lat, h, Lflat);
-            } else {
-              t0 = defT0; t1 = defT1;
-              e0 = (map.queryTerrainElevation([lon + t0 * kLon, lat + t0 * kLat]) ?? bldgElev) + 1.2;
-              e1 = (map.queryTerrainElevation([lon + t1 * kLon, lat + t1 * kLat]) ?? bldgElev) + 1.2;
-            }
+            const [t0, e0] = h0 > 0 ? projectAlt(lon, lat, baseAlt, g0, cap0) : [0, g0];
+            const [t1, e1] = projectAlt(lon, lat, roofAlt, g0, cap1);
             x0.push(bx + t0 * kMx); y0.push(by + t0 * kMy); z0.push(e0 * sZ);
             x1.push(bx + t1 * kMx); y1.push(by + t1 * kMy); z1.push(e1 * sZ);
           }
         }
+
+        const pm = poly.length;
         const flat: number[] = [];
-        for (let i = 0; i < ring.length - 1; i++) flat.push(ring[i][0], ring[i][1]);
+        for (let i = 0; i < pm; i++) flat.push(poly[i][0], poly[i][1]);
         const idx = earcut(flat);
         for (let i = 0; i < idx.length; i += 3) {
           const a = idx[i], b = idx[i + 1], c = idx[i + 2];
-          // abu pėdsakai ant žemės: apatinis ties min_height projekcija, viršutinis ties height projekcija
-          verts.push(x0[a], y0[a], z0[a], x0[b], y0[b], z0[b], x0[c], y0[c], z0[c]);
+          // stogo šešėlis (ir apatinio pado projekcija tik pakeltoms building:part dalims – ant žemės stovintis padas slepiasi po pačiu pastatu)
+          if (h0 > 0) verts.push(x0[a], y0[a], z0[a], x0[b], y0[b], z0[b], x0[c], y0[c], z0[c]);
           verts.push(x1[a], y1[a], z1[a], x1[b], y1[b], z1[b], x1[c], y1[c], z1[c]);
         }
-        for (let i = 0; i < ring.length - 1; i++) {
-          const j = i + 1;
+        for (let i = 0; i < pm; i++) {
+          const j = (i + 1) % pm;
           verts.push(
             x0[i], y0[i], z0[i], x0[j], y0[j], z0[j], x1[j], y1[j], z1[j],
             x0[i], y0[i], z0[i], x1[j], y1[j], z1[j], x1[i], y1[i], z1[i],
