@@ -258,6 +258,16 @@ export function createGlobe(container: string): Globe {
     const afterLastRtt = layers[lastRttIdx + 1]?.id;
     for (const id of midSymbols) map.moveLayer(id, afterLastRtt);
 
+    // Vienpusio eismo rodyklės: simboliai piešiami virš 3D pastatų, todėl gatvių po/už pastatais rodyklės matėsi kiaurai stogus.
+    // Žemėlapyje nuotraukoms jos nereikalingos (Apple Maps jų irgi nerodo) → išmetam.
+    for (const l of map.getStyle().layers) if (l.type === 'symbol' && /one_?way|oneway/.test(l.id)) map.removeLayer(l.id);
+    // Požeminių kelių ir takų (layer < 0, pvz. „Commodus passage“ po Koliziejumi) užrašai guli pastatų viduje: 3D sienos juos
+    // uždengdavo per pusę ir raidės atrodė sulūžusios. Po žeme esančių gatvių pavadinimai žemėlapyje nuotraukoms nereikalingi.
+    for (const l of map.getStyle().layers as any[]) {
+      if (l.type !== 'symbol' || l['source-layer'] !== 'transportation_name') continue;
+      const f = map.getFilter(l.id), above = ['>=', ['coalesce', ['get', 'layer'], 0], 0];
+      map.setFilter(l.id, (f ? ['all', f, above] : above) as any);
+    }
     const curLayers = map.getStyle().layers as LayerSpecification[];
     const firstSymbol = curLayers.find(l => l.type === 'symbol')?.id;
 

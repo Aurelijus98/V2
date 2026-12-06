@@ -9,7 +9,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;color:var(--txt);
 button{font:inherit;color:inherit;cursor:pointer}
 .muted{color:var(--muted);font-weight:400}
 
-#brand{position:fixed;top:calc(12px + var(--sat));left:12px;padding:6px 12px 6px 10px;border-radius:99px;background:rgba(10,14,26,.45);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid var(--line);font-weight:700;font-size:20px;letter-spacing:.3px;display:flex;gap:8px;align-items:center;text-shadow:0 2px 12px rgba(0,0,0,.6);pointer-events:none}
+#brand{position:fixed;top:calc(12px + var(--sat));left:12px;padding:6px 12px 6px 10px;border-radius:99px;background:rgba(10,14,26,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid var(--line);font-weight:700;font-size:20px;letter-spacing:.3px;display:flex;gap:8px;align-items:center;text-shadow:0 2px 12px rgba(0,0,0,.6);pointer-events:none}
 #brand{pointer-events:auto;cursor:pointer}
 #brand .logo{color:var(--acc);font-size:22px}
 #brand .logo-img{width:26px;height:26px;border-radius:7px;flex:none}
@@ -32,29 +32,27 @@ button{font:inherit;color:inherit;cursor:pointer}
 .fab.primary{width:60px;height:60px;font-size:30px;background:linear-gradient(135deg,#ffd76e,#ff8a5b);color:#1b1206;box-shadow:0 10px 30px rgba(255,140,90,.45);transition:transform .15s}
 .fab.primary:active{transform:scale(.92)}
 
-#sheet{position:fixed;z-index:20;color:var(--txt);transition:transform .35s cubic-bezier(.2,.9,.3,1),opacity .35s;opacity:0;pointer-events:none;overflow:hidden;display:flex;flex-direction:column}
+#sheet{position:fixed;z-index:20;color:var(--txt);transition:transform .35s cubic-bezier(.2,.9,.3,1),opacity .35s,height .35s cubic-bezier(.2,.9,.3,1);opacity:0;pointer-events:none;overflow:hidden;display:flex;flex-direction:column}
 #sheet.open{opacity:1;pointer-events:auto}
-#sheet .content{overflow:auto;padding:4px 18px 22px;-webkit-overflow-scrolling:touch}
-#sheet .close{position:absolute;top:10px;right:10px;width:34px;height:34px;border-radius:50%;border:0;background:rgba(0,0,0,.45);z-index:2}
-#sheet .grip{height:22px;flex:none;cursor:grab;touch-action:none;display:grid;place-items:center}
-#sheet .grip::after{content:"";width:40px;height:5px;border-radius:9px;background:rgba(255,255,255,.3)}
+#sheet .content{flex:1;min-height:0;overflow:auto;padding:0;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#sheet[data-size=mid] .content{overflow:hidden}
+#sheet .close{position:absolute;top:12px;right:12px;width:32px;height:32px;border-radius:50%;border:0;background:rgba(8,11,20,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:#fff;font-size:14px;line-height:1;z-index:3;display:grid;place-items:center}
+#sheet .grip{position:absolute;top:0;left:0;right:0;height:24px;z-index:2;cursor:grab;display:grid;place-items:center}
+#sheet .grip::after{content:"";width:38px;height:5px;border-radius:9px;background:rgba(255,255,255,.75);box-shadow:0 1px 4px rgba(0,0,0,.45)}
 @media (min-width:760px){
   #sheet{top:16px;right:16px;bottom:16px;width:400px;border-radius:22px;transform:translateX(30px)}
   #sheet.open{transform:none}
   #sheet .grip{display:none}
-  #sheet .content{padding-top:16px}
 }
 @media (max-width:759px){
-  #sheet{left:0;right:0;bottom:0;max-height:78vh;border-radius:22px 22px 0 0;transform:translateY(100%);padding-bottom:var(--sab)}
+  #sheet{left:0;right:0;bottom:0;height:60vh;border-radius:24px 24px 0 0;transform:translateY(100%);padding-bottom:var(--sab)}
   #sheet.open{transform:none}
   #timebar{left:16px;transform:none}
   .maplibregl-ctrl-top-right{top:var(--sat)}
 }
 
-.spot .photo,.add .photo{width:100%;border-radius:16px;background-size:cover;background-position:center;position:relative;overflow:hidden;max-height:52vh}
-.spot .photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .5s}
-.spot .photo img.in{opacity:1}
-.spot h2{margin:14px 0 4px;font-size:22px;line-height:1.2}
+.add .photo{width:100%;border-radius:16px;background-size:cover;background-position:center;position:relative;overflow:hidden;max-height:52vh}
+.spot h2{margin:0;font-size:25px;line-height:1.15;font-weight:750;letter-spacing:-.3px;flex:1;min-width:0;overflow-wrap:anywhere}
 .meta{color:var(--muted);font-size:13px;margin:0 0 10px}
 .desc{line-height:1.5;margin:0 0 14px;white-space:pre-wrap}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
@@ -62,6 +60,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .btn.ghost{background:rgba(255,255,255,.1);color:var(--txt);border:1px solid var(--line)}
 .btn.wide{width:100%;justify-content:center;padding:14px;margin-top:6px}
 .btn:disabled{opacity:.6}
+.add{padding:16px 18px 22px}
+.add .ftitle{margin:0 44px 14px 2px;font-size:20px;line-height:32px;font-weight:700}
 .add label{display:block;font-size:13px;font-weight:600;margin:12px 0 0}
 .add input,.add textarea{display:block;width:100%;margin-top:6px;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.3);color:var(--txt);font:inherit;font-size:16px}
 .add .photo{max-height:34vh}
@@ -96,7 +96,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 }
 
 /* ---------- Skirtukai ---------- */
-#tabs{position:fixed;top:calc(12px + var(--sat));left:50%;transform:translateX(-50%);display:flex;padding:3px;border-radius:99px;z-index:30}
+#tabs{position:fixed;top:calc(12px + var(--sat));left:50%;transform:translateX(-50%);display:flex;padding:3px;border-radius:99px;z-index:30;background:rgba(10,14,26,.72)}
 #tabs button{border:0;background:none;padding:7px 14px;border-radius:99px;font-size:14px;font-weight:600;color:var(--muted)}
 #tabs button.on{background:rgba(255,255,255,.16);color:var(--txt)}
 body[data-tab=feed] #timebar, body[data-tab=feed] #b-globe, body[data-tab=feed] #b-locate, body[data-tab=feed] .maplibregl-ctrl-top-right, body[data-tab=feed] .maplibregl-ctrl-bottom-left{display:none}
@@ -153,14 +153,46 @@ body[data-tab=feed] #b-add{width:46px;height:46px;font-size:24px}
 .vote.vertical b{color:#fff;font-size:13px}
 
 /* ---------- Detalės / komentarai / forma ---------- */
-.spot .row-top{display:flex;gap:6px;align-items:center;margin-top:12px}
-.spot .row-top .slot-vote{margin-left:auto}
-.spot h3.sec{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin:14px 0 6px}
-.comments{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
-.comments h3{font-size:16px;margin:0 0 8px}
-.comments ul{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:10px}
-.comments li p{margin:2px 0 0;line-height:1.4;white-space:pre-wrap}
-.comments form{display:flex;gap:8px;position:sticky;bottom:0;padding:10px 0 4px;background:rgba(16,20,34,.97);margin:0 -18px;padding-left:18px;padding-right:18px}
+/* vietos kortelė: nuotrauka per visą plotį → žymos → pavadinimas + balsai → autorius → veiksmai → istorija → detalės → komentarai */
+.spot .hero{position:relative;width:100%;max-height:44vh;min-height:150px;background-size:cover;background-position:center;overflow:hidden;cursor:zoom-in}
+.spot .hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .5s}
+.spot .hero img.in{opacity:1}
+.spot .hero::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.32),transparent 26%);pointer-events:none}
+.spot .body{padding:14px 20px 0}
+.spot .tags{gap:6px;margin-bottom:8px}
+.spot .tag{display:inline-flex;align-items:center;gap:4px;backdrop-filter:none;background:rgba(255,255,255,.08);color:#d6dcea;font-size:12px;padding:4px 10px}
+.spot .tag svg{width:13px;height:13px}
+.spot .tag.cat{background:rgba(255,207,90,.13);color:#ffd77a}
+.spot .head{display:flex;gap:12px;align-items:flex-start}
+.spot .head .vote{flex:none;margin-top:1px}
+.spot .meta{margin:6px 0 0;font-size:13.5px}
+.spot .meta b{color:#cfd6e6;font-weight:600}
+.acts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin:16px 0 0}
+.act{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;height:62px;border:0;border-radius:15px;background:rgba(255,255,255,.07);color:var(--txt);font-size:12px;font-weight:600;text-decoration:none;transition:transform .12s,background .2s}
+.act svg{width:21px;height:21px}
+.act:active{transform:scale(.95);background:rgba(255,255,255,.12)}
+.act.primary{background:linear-gradient(135deg,#ffd76e,#ff8a5b);color:#1b1206}
+.spot h3.sec{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;font-weight:650;margin:24px 0 8px}
+.spot .desc{font-size:15px;line-height:1.6;color:#d9deea;margin:0;white-space:normal}
+.spot .desc.clamp{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.spot .more{border:0;background:none;color:var(--acc);font-weight:650;font-size:14px;padding:8px 0 0}
+.list{margin-top:22px;border-radius:16px;background:rgba(255,255,255,.05);overflow:hidden}
+.li{display:flex;align-items:center;gap:13px;width:100%;padding:12px 14px;border:0;background:none;color:var(--txt);text-align:left;font-size:14px;line-height:1.35;text-decoration:none}
+.li+.li{border-top:1px solid rgba(255,255,255,.06)}
+button.li:active,a.li:active{background:rgba(255,255,255,.06)}
+.li>svg{width:20px;height:20px;flex:none;color:var(--muted)}
+.li>span{flex:1;min-width:0}
+.li small{display:block;font-size:12px;color:var(--muted);margin-bottom:1px}
+.li i{display:grid;opacity:.55}.li i svg{width:17px;height:17px}
+.li.warn,.li.warn>svg{color:#ff9090}
+.comments{margin-top:26px;padding-bottom:4px}
+.comments h3{font-size:17px;margin:0 0 12px}
+.comments ul{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:14px}
+.comments li{display:flex;gap:10px;font-size:14px}
+.comments li.empty{display:block;padding:14px;border-radius:14px;background:rgba(255,255,255,.04);font-size:14px;line-height:1.45}
+.comments .av{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px;color:#fff}
+.comments li p{margin:2px 0 0;line-height:1.45;white-space:pre-wrap;color:#d9deea}
+.comments form{display:flex;gap:8px;position:sticky;bottom:0;padding:10px 20px 14px;background:#0f1320;margin:0 -20px;box-shadow:0 -10px 16px -8px rgba(15,19,32,.9)}
 .comments input{flex:1;min-width:0;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.3);color:var(--txt);font:inherit;font-size:16px}
 .chips.pick{flex-wrap:wrap;padding:0;margin-top:6px}
 .chips.pick label{margin:0;font-weight:500}
@@ -189,7 +221,7 @@ body[data-tab=feed] #b-add{width:46px;height:46px;font-size:24px}
 .card{height:100%}
 
 /* CSS containment: laikrodžio ar skaitliuko atnaujinimas niekada neperskaičiuoja viso puslapio išdėstymo */
-#brand,#tabs,#timebar,#fabs{contain:layout style paint}
+#brand,#tabs,#timebar,#fabs{contain:layout style}
 .maplibregl-ctrl-group,.maplibregl-ctrl-attrib.maplibregl-compact{backdrop-filter:blur(8px) saturate(1.2);-webkit-backdrop-filter:blur(8px) saturate(1.2)}
 /* Feed skirtuke paslepiam WebGL žemėlapį, kad Android/PC kompozitorius nebekomponuotų 3D drobės po reels */
 body[data-tab=feed] #map,body[data-tab=feed] #stars{visibility:hidden!important}
@@ -201,3 +233,15 @@ body[data-tab=feed] #map,body[data-tab=feed] #stars{visibility:hidden!important}
     background:rgba(14,18,32,.82)!important;
   }
 }
+
+/* Skydelis nepermatomas: pro stiklą matėsi žemėlapio užrašai, rodyklės ir mygtukai, tekstas tapdavo neįskaitomas */
+#sheet.glass{background:#0f1320!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border-color:rgba(255,255,255,.07);box-shadow:0 -8px 40px rgba(0,0,0,.5)}
+#fabs,#timebar,.maplibregl-ctrl-bottom-left{transition:opacity .25s,right .35s cubic-bezier(.2,.9,.3,1)}
+@media (max-width:759px){body.sheet-open #fabs,body.sheet-open #timebar,body.sheet-open .maplibregl-ctrl-bottom-left{opacity:0;pointer-events:none}}
+@media (min-width:760px){body.sheet-open #fabs{right:432px}}
+
+/* Nuotrauka per visą ekraną */
+#lightbox{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.94);display:grid;place-items:center;opacity:0;transition:opacity .22s;cursor:zoom-out}
+#lightbox.in{opacity:1}
+#lightbox img{max-width:100%;max-height:100%;object-fit:contain}
+#lightbox .close{position:absolute;top:calc(14px + var(--sat));right:14px;width:38px;height:38px;border-radius:50%;border:0;background:rgba(255,255,255,.14);color:#fff;font-size:16px}

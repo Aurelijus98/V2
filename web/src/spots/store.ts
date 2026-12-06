@@ -15,6 +15,8 @@ export interface Spot extends SpotLite {
   title: string; description: string; author: string; photo: string; photo_m?: string | null; width?: number; height?: number;
   created_at: string; taken_at?: string | null; lon: number; lat: number;
   score: number; comments_count: number; my_vote: number; approx?: boolean; mine?: boolean; distance?: number | null; local?: boolean;
+  /** Original photo page (e.g. Wikimedia Commons) for attribution. */
+  source?: string | null;
 }
 export interface Comment { id: string; body: string; author: string; created_at: string; mine?: boolean }
 export interface NewSpot { title: string; description: string; author: string; lat: number; lon: number; taken_at?: string | null;

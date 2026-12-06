@@ -11,7 +11,7 @@ import { readGps, readTakenAt, preparePhoto } from './spots/image';
 import { createLandmarks } from './three/landmarks';
 import { createShadows } from './globe/shadows';
 import { PHOTOREAL_KEY, enablePhotoreal } from './three/photoreal';
-import { openSheet, closeSheet, sheetHeight, toast, esc } from './ui/sheet';
+import { openSheet, closeSheet, sheetHeight, expandSheet, openLightbox, toast, esc } from './ui/sheet';
 import { mountWelcome, welcomeSeen } from './pages/welcome';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -104,6 +104,32 @@ function flyToSpot(lon: number, lat: number, detail = true) {
   }
 }
 
+// Linijinės ikonos (vienodos visose platformose – emoji/unikodo rodyklės kiekviename telefone atrodė skirtingai)
+const I = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICO = {
+  dir: I('<path d="M3.5 10.5 20 4l-6.5 16.5-2.2-7.3z"/>'),
+  map: I('<path d="M12 21s-7-6.1-7-11.2a7 7 0 0 1 14 0C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.8" r="2.6"/>'),
+  share: I('<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6.5"/>'),
+  chat: I('<path d="M20.5 11.5a8.5 8.5 0 0 1-12.4 7.6L3.5 20.5l1.4-4.4A8.5 8.5 0 1 1 20.5 11.5z"/>'),
+  pin: I('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3"/><circle cx="12" cy="12" r="1.6"/>'),
+  copy: I('<rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M5.5 15H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h8.5A1.5 1.5 0 0 1 15 5v.5"/>'),
+  ext: I('<path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>'),
+  cam: I('<path d="M4 8.5h3l1.8-2.5h6.4L17 8.5h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.2" r="3.4"/>'),
+  clock: I('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+  flag: I('<path d="M5.5 21V4M5.5 4.5h11l-2.2 4 2.2 4h-11"/>'),
+  eye: I('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>'),
+};
+// Vikipedijos tarimo skliaustai („( KOL-ə-SEE-əm; Italian: Colosseo [kolosˈsɛːo])“) – skaitytojui tik triukšmas
+const IPA = /\s*\((?=[^()]*[ˈˌəɛɔʊʃʒθðŋɪæɑːɐʁ])[^()]*\)/g;
+const tidy = (t: string) => t.replace(IPA, '').replace(IPA, '').replace(/[ \t]{2,}/g, ' ').replace(/ ([,.;:])/g, '$1').trim();
+const fmtCoord = (lat: number, lon: number) => `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(4)}° ${lon >= 0 ? 'E' : 'W'}`;
+const fmtWhen = (iso: string) => {
+  const d = new Date(iso); if (isNaN(+d)) return '';
+  if (Date.now() - +d < 30 * 864e5) { const a = ago(iso); return a === 'now' ? 'just now' : a + ' ago'; }
+  return d.toLocaleDateString('en', { month: 'short', year: 'numeric' });
+};
+const sourceName = (u: string) => { try { const h = new URL(u).hostname.replace(/^www\./, ''); return /wikimedia|wikipedia/.test(h) ? 'Wikimedia Commons' : h; } catch { return ''; } };
+
 async function showSpot(id: string, fly = false, focusComments = false) {
   const store = await storeP;
   let s: Spot;
@@ -111,34 +137,54 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   markers.select({ n: s.n, thumb: s.thumb, color: s.color, lon: s.lon, lat: s.lat });
   history.replaceState(null, '', '?spot=' + encodeURIComponent(s.id) + location.hash);
   const ratio = s.width && s.height ? s.height / s.width : 0.66, c = catOf(s.category);
+  const src = s.source && /^https:\/\//.test(s.source) ? s.source : '', story = s.description ? tidy(s.description) : '';
   const node = document.createElement('article'); node.className = 'spot';
   node.innerHTML = `
-    <div class="photo" style="background-color:${esc(s.color)};background-image:url('${esc(s.thumb)}');aspect-ratio:${1 / Math.min(1.4, Math.max(0.5, ratio))}">
+    <div class="hero" role="button" aria-label="View photo" style="background-color:${esc(s.color)};background-image:url('${esc(s.thumb)}');aspect-ratio:${1 / Math.min(1.25, Math.max(0.5, ratio))}">
       <img alt="${esc(s.title)}" decoding="async" />
     </div>
-    <div class="row-top"><span class="tag">${c.icon} ${c.label}</span>${s.approx ? '<span class="tag dim" title="The author hid the exact spot">≈ approx. location</span>' : ''}<span class="slot-vote"></span></div>
-    <h2>${esc(s.title)}</h2>
-    <p class="meta">${s.author ? '📷 ' + esc(s.author) + ' · ' : ''}${ago(s.created_at)}${s.approx ? '' : ` · ${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`}</p>
-    ${s.description ? `<h3 class="sec">📜 Story & history</h3><p class="desc">${esc(s.description)}</p>` : ''}
-    ${s.taken_at ? `<span class="chip phototime">🕐 ${fmtTaken(s)}</span>` : ''}
-    <div class="actions">
-      <button class="btn" data-a="fly">✈ Fly there</button>
-      <button class="btn ghost" data-a="share">↗ Share</button>
-      ${s.approx ? '' : `<a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}">⌖ Directions</a>`}
-      <button class="btn ghost" data-a="report" title="Report">⚑</button>
+    <div class="body">
+      <div class="tags"><span class="tag cat cat-${esc(c.id)}">${c.icon} ${c.label}</span>${s.approx ? `<span class="tag dim">${ICO.eye} Approx. location</span>` : ''}</div>
+      <div class="head"><h2>${esc(s.title)}</h2><span class="slot-vote"></span></div>
+      <p class="meta">${s.author ? `by <b>${esc(s.author)}</b> · ` : ''}${fmtWhen(s.created_at)}</p>
+      <div class="acts">
+        ${s.approx ? '' : `<a class="act primary" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}">${ICO.dir}<span>Directions</span></a>`}
+        <button class="act${s.approx ? ' primary' : ''}" data-a="fly">${ICO.map}<span>On map</span></button>
+        <button class="act" data-a="share">${ICO.share}<span>Share</span></button>
+        <button class="act" data-a="talk">${ICO.chat}<span>Comment</span></button>
+      </div>
+      ${story ? `<section class="about"><h3 class="sec">Story &amp; history</h3><p class="desc clamp">${esc(story)}</p><button class="more" hidden>Read more</button></section>` : ''}
+      <div class="list">
+        ${s.approx ? `<div class="li">${ICO.eye}<span><small>Location</small>Approximate – the author keeps the exact spot secret</span></div>`
+          : `<button class="li" data-a="copy">${ICO.pin}<span><small>Coordinates</small>${fmtCoord(s.lat, s.lon)}</span><i>${ICO.copy}</i></button>`}
+        ${s.taken_at ? `<div class="li">${ICO.clock}<span><small>Taken</small>${fmtTaken(s)} <span class="muted">local solar time</span></span></div>` : ''}
+        ${src ? `<a class="li" href="${esc(src)}" target="_blank" rel="noopener">${ICO.cam}<span><small>Photo source</small>${esc(sourceName(src))}</span><i>${ICO.ext}</i></a>` : ''}
+        <button class="li warn" data-a="report">${ICO.flag}<span>Report this photo</span></button>
+      </div>
     </div>`;
+  const body = node.querySelector('.body')!;
   node.querySelector('.slot-vote')!.append(voteWidget(s, store));
-  const cs = commentsSection(s, store); node.append(cs);
-  const img = node.querySelector('img')!;
+  const cs = commentsSection(s, store); body.append(cs);
+  const img = node.querySelector('img')!, full = s.photo || s.photo_m || s.thumb;
   img.onload = () => img.classList.add('in'); img.src = s.photo_m || s.photo;
-  node.querySelector('[data-a=fly]')!.addEventListener('click', () => { showMap(); flyToSpot(s.lon, s.lat); });
-  node.querySelector('[data-a=share]')!.addEventListener('click', () => shareSpot(s));
-  node.querySelector('[data-a=report]')!.addEventListener('click', async () => {
+  node.querySelector('.hero')!.addEventListener('click', () => openLightbox(full, s.title));
+  const on = (a: string, f: () => void) => node.querySelector(`[data-a=${a}]`)?.addEventListener('click', f);
+  on('fly', () => { showMap(); flyToSpot(s.lon, s.lat); });
+  on('share', () => shareSpot(s));
+  on('talk', () => { expandSheet(); setTimeout(() => { cs.scrollIntoView({ block: 'start', behavior: 'smooth' }); cs.querySelector('input')?.focus({ preventScroll: true }); }, 380); });
+  on('copy', async () => { try { await navigator.clipboard.writeText(`${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`); toast('Coordinates copied'); } catch { toast(`${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`); } });
+  on('report', async () => {
     const reason = prompt('Why are you reporting this photo? (spam, wrong place, private property, inappropriate…)');
     if (reason) { await store.report(s.id, reason).catch(() => {}); toast('Thanks – a moderator will review it'); }
   });
   openSheet(node, () => { markers.select(null); history.replaceState(null, '', location.pathname + location.hash); resetPadding(); });
-  if (focusComments) requestAnimationFrame(() => cs.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  // ilgą istoriją rodom 5 eilutėmis + „Read more“ (išskleidžia ir patį skydelį)
+  const desc = node.querySelector<HTMLElement>('.desc'), more = node.querySelector<HTMLButtonElement>('.more');
+  if (desc && more) {
+    if (desc.scrollHeight > desc.clientHeight + 4) more.hidden = false; else desc.classList.remove('clamp');
+    more.onclick = () => { desc.classList.remove('clamp'); more.remove(); expandSheet(); };
+  }
+  if (focusComments) { expandSheet(); setTimeout(() => cs.scrollIntoView({ block: 'start', behavior: 'smooth' }), 380); }
   if (fly) requestAnimationFrame(() => flyToSpot(s.lon, s.lat));
 }
 markers.onClick((s: SpotLite) => showSpot(s.id, false));
@@ -156,6 +202,7 @@ fileInput.addEventListener('change', async () => {
   let loc = pos;
   const form = document.createElement('form'); form.className = 'add';
   form.innerHTML = `
+    <h2 class="ftitle">New photo</h2>
     <div class="photo" style="background-image:url('${prep.preview}');aspect-ratio:${prep.width / prep.height}"></div>
     <p class="loc"></p>
     <label>Title<input name="title" required maxlength="120" placeholder="Sunrise over the old town" /></label>

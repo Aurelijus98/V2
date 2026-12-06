@@ -60,7 +60,12 @@ export function commentsSection(s: Spot, store: Store, onCount?: (n: number) => 
   el.innerHTML = `<h3>Comments <span class="muted"></span></h3><ul></ul>
     <form><input name="c" maxlength="1000" placeholder="Add a comment, a tip or a memory…" autocomplete="off" /><button class="btn" type="submit">Post</button></form>`;
   const ul = el.querySelector('ul')!, cnt = el.querySelector('h3 span')!, form = el.querySelector('form')!, inp = form.querySelector('input')!;
-  const row = (c: Comment) => { const li = document.createElement('li'); li.innerHTML = `<b>${esc(c.author)}</b> <span class="muted">${ago(c.created_at)}</span><p>${esc(c.body)}</p>`; return li; };
+  const row = (c: Comment) => {
+    const li = document.createElement('li'), name = c.author || 'Guest';
+    let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
+    li.innerHTML = `<span class="av" style="background:hsl(${h} 45% 38%)">${esc([...name][0].toUpperCase())}</span><div><b>${esc(name)}</b> <span class="muted">${ago(c.created_at)}</span><p>${esc(c.body)}</p></div>`;
+    return li;
+  };
   let n = 0;
   store.comments(s.id).then(list => { n = list.length; cnt.textContent = n ? String(n) : ''; ul.replaceChildren(...list.map(row)); if (!n) ul.innerHTML = '<li class="muted empty">Be the first to share what you know about this place.</li>'; });
   form.onsubmit = async e => {
