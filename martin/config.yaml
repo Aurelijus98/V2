@@ -1,6 +1,0 @@
-listen_addresses: '0.0.0.0:3000'
-base_path: /tiles
-# Spot tiles are served by the API (/tiles/spots, clustered in PostGIS). Martin only serves an optional self-hosted basemap.
-pmtiles:
-  paths:
-    - /data/tiles   # put e.g. planet.pmtiles here -> served at /tiles/planet (set VITE_PROTOMAPS_TILEJSON=/tiles/planet)

@@ -1,58 +1,40 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html>
+<html lang="lt">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
-  <meta name="theme-color" content="#05070f" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="description" content="VeroMaps – a living 3D globe of photos and the stories of places from every corner of the world." />
-  <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" href="./logo.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="./logo.svg" />
-  <link rel="preconnect" href="https://api.protomaps.com" crossorigin />
-  <link rel="preconnect" href="https://protomaps.github.io" crossorigin />
-  <link rel="preconnect" href="https://tiles.mapterhorn.com" crossorigin />
-  <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin />
-  <link rel="preconnect" href="https://gibs.earthdata.nasa.gov" crossorigin />
-  <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
-  <title>VeroMaps · discover secret places & their stories</title>
+  <!-- No <base>: assets resolve relative to this page, so the build works
+       from any path (artifact host, sub-folder, file server). -->
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Aurora Globe: 3D gaublys su realaus laiko saulės šviesa, laiko zonomis ir stiklo HUD.">
+  <title>Aurora Globe</title>
+  <meta name="claude:search" content="Interactive web preview of the Aurora Globe Flutter app: a rotatable Earth globe with a live day-night terminator, local clock, sunrise and sunset times. Drag to spin, scroll or pinch to zoom, scrub a 24-hour time slider and jump to cities. Dark OLED style with frosted-glass panels, like a mobile globe or world clock app.">
+  <meta name="theme-color" content="#000000">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Aurora Globe">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    #boot {
+      position: fixed; inset: 0; display: grid; place-content: center; gap: 14px;
+      justify-items: center; color: rgba(245, 247, 250, .6);
+      font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      letter-spacing: .4px; transition: opacity .6s ease;
+    }
+    #boot i {
+      width: 22px; height: 22px; border-radius: 50%;
+      border: 1.6px solid rgba(255, 198, 92, .25); border-top-color: #FFC65C;
+      animation: spin 1s linear infinite;
+    }
+    #boot.gone { opacity: 0; pointer-events: none; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { #boot i { animation: none; } }
+  </style>
 </head>
 <body>
-  <canvas id="stars"></canvas>
-  <div id="map"></div>
-
-  <header id="brand" title="About VeroMaps"><img class="logo-img" src="./logo.svg" alt="" /> VeroMaps <span id="count" class="pill"></span><span id="mode" class="pill warn" hidden>offline</span></header>
-  <nav id="tabs" class="glass" aria-label="View"><button data-tab="map" class="on">🌍 Map</button><button data-tab="feed">▦ Feed</button></nav>
-  <section id="feed" hidden aria-label="Feed"></section>
-  <dialog id="namedlg" class="glass"><form method="dialog">
-    <h3>What should we call you?</h3><p class="muted">Shown next to your photos, votes and comments.</p>
-    <input maxlength="40" required placeholder="Your name or nickname" autocomplete="nickname" />
-    <div class="row"><button type="button" class="btn ghost" data-a="cancel">Cancel</button><button class="btn" type="submit">Continue</button></div>
-  </form></dialog>
-
-  <div id="loader"><div class="ring"></div><div>Waking up the planet…</div></div>
-
-  <div id="timebar" class="glass"><span id="t-label"></span></div>
-
-  <!-- veiksmai -->
-  <div id="fabs">
-    <button id="b-sat" class="fab sm glass" hidden aria-label="Map view" title="Map view">🗺️</button>
-    <button id="b-globe" class="fab sm glass" aria-label="Whole globe" title="Whole globe">🌍</button>
-    <button id="b-locate" class="fab sm glass" aria-label="My location" title="My location">◎</button>
-    <button id="b-add" class="fab primary" aria-label="Add photo">＋</button>
-  </div>
-
-  <!-- detalės / įkėlimas – bottom sheet (mobilus) / šoninis (desktop) -->
-  <section id="sheet" class="glass" aria-hidden="true">
-    <div class="grip"></div>
-    <button class="close" aria-label="Close">✕</button>
-    <div class="content"></div>
-  </section>
-
-  <div id="placehint" class="glass" hidden>Tap the globe to place your photo · <button class="chip" id="place-cancel">Cancel</button></div>
-  <div id="toast" hidden></div>
-  <input id="file" type="file" accept="image/*" hidden />
-  <script type="module" src="/src/main.ts"></script>
+  <div id="boot"><i></i><span id="boot-text">Kraunamas Aurora Globe…</span></div>
+  <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

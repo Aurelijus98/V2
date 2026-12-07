@@ -1,0 +1,46 @@
+name: aurora_globe
+description: >-
+  AAA 3D globe core: Mapbox Standard 3D globe with terrain, real-time solar
+  lighting and shadows, offline timezone tracking and a glassmorphism HUD.
+  Foundation for the social platform (photos, secret spots, groups, chat).
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Material Design library (decoupled from the framework since Flutter 3.47).
+  material_ui: ^1.12.0
+
+  # Mapbox Maps SDK v11 for Flutter (2.x line, Standard 3D style, globe, lights).
+  mapbox_maps_flutter: ^2.31.3
+
+  # State management.
+  flutter_riverpod: ^3.5.0
+
+  # 100% offline timezone resolution: polygon lookup + embedded IANA database.
+  lat_lng_to_timezone: ^0.2.0
+  timezone: ^0.11.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  # Preview globe for the web build (the Mapbox Flutter SDK is mobile-only).
+  shaders:
+    - shaders/preview_globe.frag
+
+  assets:
+    - path: assets/preview/
+      platforms: [web]
+    - path: assets/fonts/web/
+      platforms: [web]
