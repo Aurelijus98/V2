@@ -1,6 +1,6 @@
 // Navigacijos 3D transportas (Tesla stiliumi): automobilis / kemperis / sunkvežimis / motociklas (.glb iš scripts/gen-vehicles.mjs).
 // • three.js custom sluoksnis žemėlapio viršuje: transportas visada matomas (gylis išvalomas – pastatai ir kalvos jo neuždengia).
-// • Pastovus dydis ekrane: arti – tikras mastelis, toliau – padidinamas, kad liktų gerai matomas (kaip simbolis).
+// • Dydis: arti – beveik tikras (≤1,5–2,4 karto), toliau – padidinamas, kad matytųsi (automagistralėje kamera aukštai).
 // • Šviesa pritvirtinta prie pasaulio (ne prie mašinos), po mašina – minkštas šešėlis; stabdant ryškėja galiniai žibintai.
 // • three.js ir modelis kraunami tik pirmą kartą pradėjus važiuoti.
 import type { Map as MLMap, CustomLayerInterface, CustomRenderMethodInput } from 'maplibre-gl';
@@ -14,6 +14,13 @@ const SIZE: Record<VehicleModel, { len: number; wid: number; px: number }> = {
   car: { len: 4.7, wid: 1.85, px: 70 }, van: { len: 7.5, wid: 2.35, px: 84 }, truck: { len: 16.5, wid: 2.55, px: 118 }, moto: { len: 2.1, wid: 0.8, px: 54 },
 };
 const ID = 'nav-vehicle';
+const MAX_SCALE: [number, number][] = [[15.5, 7], [16.5, 4.5], [17.5, 2.4], [18.5, 1.6], [19, 1.45]];
+function maxScale(z: number) {
+  const t = MAX_SCALE;
+  if (z <= t[0][0]) return t[0][1];
+  for (let i = 1; i < t.length; i++) if (z <= t[i][0]) { const [a, va] = t[i - 1], [b, vb] = t[i]; return va + (vb - va) * (z - a) / (b - a); }
+  return t[t.length - 1][1];
+}
 
 export interface VehicleLayer {
   /** Rodyti transportą (null – paslėpti). */
@@ -86,7 +93,8 @@ export function createVehicle(map: MLMap): VehicleLayer {
       const T = THREE, s = SIZE[want];
       // metrai viename CSS px žemėlapio centre (MapLibre: 512 px plytelės)
       const mpp = 78271.517 * Math.cos(at[1] * Math.PI / 180) / 2 ** z;
-      const scale = Math.max(1, s.px * mpp / s.len);
+      // kiek kartų didinam: arti (mieste) – beveik tikras dydis, kad nebūtų pastato dydžio; toli (automagistralėje) – daugiau, kad matytųsi
+      const scale = Math.max(1, Math.min(s.px * mpp / s.len, maxScale(z)));
       const elev = map.queryTerrainElevation(at) ?? 0;
       const mc = maplibregl.MercatorCoordinate.fromLngLat(at, elev);
       const u = mc.meterInMercatorCoordinateUnits() * scale;

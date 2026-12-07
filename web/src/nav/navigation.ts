@@ -56,7 +56,7 @@ function lanesHtml(lanes: Lane[]) {
   }).join('')}</div>`;
 }
 // Sekimo kamera važiuojant pagal greitį (km/h): greitkelyje – toliau ir stačiau, mieste – arčiau
-const ZOOM: [number, number][] = [[0, 17.5], [30, 17.2], [50, 16.8], [70, 16.4], [90, 16], [110, 15.6], [130, 15.3]];
+const ZOOM: [number, number][] = [[0, 18.9], [30, 18.6], [50, 18.2], [70, 17.6], [90, 17], [110, 16.5], [130, 16.1]]; // arti – kad transportas būtų beveik tikro dydžio
 const PITCH: [number, number][] = [[0, 54], [50, 58], [90, 62], [130, 65]];
 const TOP: [number, number][] = [[0, 0.4], [50, 0.44], [90, 0.49], [130, 0.53]]; // dalis ekrano aukščio virš transporto (žiūrim toliau į priekį)
 const table = (t: [number, number][], x: number) => {
@@ -524,7 +524,7 @@ export function createNavigation(d: NavDeps): Navigation {
     const want = driving() && kmh > 8 && posted ? Math.max(kmh, 0.7 * (posted >= 999 ? 130 : posted)) : kmh;
     cKmh += (want - cKmh) * k(3);
     const g = camTargets(v), tn = turnNear(v);
-    cZoom += (g.zoom + 0.55 * tn - cZoom) * k(1.2);
+    cZoom += (Math.min(19.2, g.zoom + 0.55 * tn) - cZoom) * k(1.2);
     cPitch += (g.pitch - 7 * tn - cPitch) * k(1.2);
     cTop += (g.top - cTop) * k(1.5);
     cBrg = angLerp(cBrg, dBrg, k(0.45));
