@@ -472,7 +472,7 @@ onCommand(function handle(c) {
 });
 if (EMBED) {
   const cam = () => { const c = map.getCenter(); post({ type: 'camera', zoom: Math.round(map.getZoom() * 10) / 10, sat: globe.isSatellite(), lon: +c.lng.toFixed(5), lat: +c.lat.toFixed(5), pitch: Math.round(map.getPitch()) }); };
-  map.on('moveend', cam); map.on('load', cam);
+  map.on('moveend', e => { if (!(e as any).navFrame) cam(); }); map.on('load', cam); // navigacijos metu – kartą per sekundę
 }
 
 // Programėlės „akis“: nuotraukų žymekliai paslepiami, kad matytųsi švarus žemėlapis

@@ -35,7 +35,7 @@ export function createLandmarks(map: MLMap) {
     for (const l of visible) ensureLoaded(l);
     map.triggerRepaint();
   }
-  map.on('moveend', cull);
+  map.on('moveend', e => { if (!(e as any).navFrame) cull(); }); // navigacijos kadrai – ne kas kadrą
   map.on('style.load', () => { if (visible.length && !map.getLayer('landmarks-3d')) map.addLayer(layer); });
 
   async function ensureLoaded(l: Landmark) {

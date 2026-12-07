@@ -9,6 +9,7 @@ import type { Globe } from '../globe/scene';
 import type { GpsApi } from '../spots/store';
 import { getRoute, getLimits, explain, greatCircle, countryName, compass, snap, dist, bearing, fmtDist, fmtTime, arrowFor, flag, vehicleOf, defaultProfile, vehicleCap,
   VEHICLES, BIKES, VIGNETTE, RouteError, type Route, type Mode, type LngLat, type Profile, type VehicleKind, type BikeType, type Limit, type Lane } from './route';
+import { createVehicle } from './vehicle';
 
 export interface NavDest { lon: number; lat: number; title: string; id?: string }
 export interface NavDeps {
@@ -53,6 +54,23 @@ function lanesHtml(lanes: Lane[]) {
     return `<i class="${l.active ? 'on' : l.valid ? 'ok' : ''}">${svg('<path d="M12 21V5"/><path d="m6.5 10.5 5.5-5.5 5.5 5.5"/>', `style="transform:rotate(${rot}deg)"`)}</i>`;
   }).join('')}</div>`;
 }
+// Sekimo kamera važiuojant pagal greitį (km/h): greitkelyje – toliau ir stačiau, mieste – arčiau
+const ZOOM: [number, number][] = [[0, 17.5], [30, 17.2], [50, 16.8], [70, 16.4], [90, 16], [110, 15.6], [130, 15.3]];
+const PITCH: [number, number][] = [[0, 54], [50, 58], [90, 62], [130, 65]];
+const TOP: [number, number][] = [[0, 0.4], [50, 0.44], [90, 0.49], [130, 0.53]]; // dalis ekrano aukščio virš transporto (žiūrim toliau į priekį)
+const table = (t: [number, number][], x: number) => {
+  if (x <= t[0][0]) return t[0][1];
+  for (let i = 1; i < t.length; i++) if (x <= t[i][0]) { const [a, va] = t[i - 1], [b, vb] = t[i]; return va + (vb - va) * (x - a) / (b - a); }
+  return t[t.length - 1][1];
+};
+const angLerp = (a: number, b: number, k: number) => a + ((((b - a) % 360) + 540) % 360 - 180) * k;
+const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+/** Taškas `m` metrų kryptimi `brg` nuo `p` (mažiems atstumams pakanka plokščio artinio). */
+const offset = (p: LngLat, brg: number, m: number): LngLat => {
+  const r = brg * Math.PI / 180, dy = m * Math.cos(r) / 111320, dx = m * Math.sin(r) / (111320 * Math.cos(p[1] * Math.PI / 180));
+  return [p[0] + dx, p[1] + dy];
+};
+type Cam = { center: LngLat; zoom: number; bearing: number; pitch: number; top: number; bottom: number };
 const clock = (sec: number) => new Date(Date.now() + sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 export function createNavigation(d: NavDeps): Navigation {
@@ -66,6 +84,7 @@ export function createNavigation(d: NavDeps): Navigation {
   let voice = (() => { try { return localStorage.getItem('vm-voice') !== '0'; } catch { return true; } })();
   let wake: any = null, gps: GpsApi | null = null, share: { token: string; url: string } | null = null;
   let lastReport = 0, lastReportPos: LngLat | null = null, lastLine = 0, gotFix = false, modeChosen = false;
+  let fixTime = 0, brakeOn = 0;
 
   // ---------- DOM ----------
   const top = Object.assign(document.createElement('div'), { id: 'nav-top', hidden: true });
@@ -177,6 +196,7 @@ export function createNavigation(d: NavDeps): Navigation {
       panel.innerHTML = `<div class="np-sum"><div><b>${fmtTime(secLeft)}</b><small>${fmtDist(left)} · arrive ${clock(secLeft)}</small></div>
         <button class="np-ico" data-a="voice" aria-label="Voice guidance">${voice ? '🔊' : '🔇'}</button>
         <button class="np-end" data-a="end">End</button></div>${shareBtn ? `<div class="np-row">${shareBtn}</div>` : ''}`;
+      panelH = panel.getBoundingClientRect().height || 120;
       renderTop();
       return;
     }
@@ -298,7 +318,7 @@ export function createNavigation(d: NavDeps): Navigation {
   function setMode(m: Mode) {
     mode = prof.mode = m; modeChosen = true; route = null; fail = null; err = ''; options = false; styleForMode(); render(); if (pos) plan('new');
   }
-  recenter.addEventListener('click', () => { follow = true; render(); camera(true); });
+  recenter.addEventListener('click', () => { follow = true; render(); startFollow(900); });
 
   function say(text: string) {
     if (!voice || !text || !('speechSynthesis' in window)) return;
@@ -316,7 +336,7 @@ export function createNavigation(d: NavDeps): Navigation {
       route = r; lastIdx = 0; along = 0; offCount = 0; spoken = -1; err = ''; fail = null; limits = []; limitsTo = 0; crossed = 0;
       if (state === 'locating') state = 'preview';
       ensureLayers(); styleForMode(); drawRoute(true);
-      if (state === 'preview') { if (!options) fitRoute(); } else { progress(); camera(true); }
+      if (state === 'preview') { if (!options) fitRoute(); } else { hintI = 0; resync = true; progress(); } // naujas maršrutas: vieta perskaičiuojama, kamera tęsia
       render();
     } catch (e: any) {
       if (e?.name === 'AbortError') return;
@@ -337,8 +357,9 @@ export function createNavigation(d: NavDeps): Navigation {
     state = 'nav'; follow = true; spoken = -1;
     if (!map.getLayer('nav-line')) ensureLayers();
     requestWake();
-    progress(); drawRoute(true); render(); camera(true);
-    setTimeout(() => camera(true), 1300); // dar kartą, kai po nauju vaizdu įsikelia reljefas (iš toli skrendant aukštis pasikeičia)
+    hintI = 0; progress(); initFollow(); drawRoute(true); render();
+    if (driving()) { puck.remove(); vehicle.show(prof.vehicle.kind); } // važiuojant – 3D transportas vietoj taško
+    startFollow(1400);
     say(route.steps[0]?.verbal || '');
     report(true);
     loadLimits();
@@ -387,8 +408,13 @@ export function createNavigation(d: NavDeps): Navigation {
   // ---------- GPS ----------
   function onFix(p: GeolocationPosition) {
     const c = p.coords;
-    const prev = pos;
-    pos = [c.longitude, c.latitude]; acc = c.accuracy || 999; speed = c.speed ?? speed;
+    const prev = pos, prevSpeed = speed, prevTime = fixTime;
+    pos = [c.longitude, c.latitude]; acc = c.accuracy || 999; fixTime = p.timestamp || Date.now();
+    const dtFix = (fixTime - prevTime) / 1000;
+    if (c.speed != null && !isNaN(c.speed)) speed = c.speed;
+    else if (prev && prevTime && dtFix > 0.2 && dtFix < 6) { const v = dist(prev, pos) / dtFix; if (v < 70) speed = speed * 0.4 + v * 0.6; } // naršyklė greičio neduoda – iš dviejų taškų
+    else speed = 0;
+    brakeOn = dtFix > 0 && dtFix < 6 && (prevSpeed - speed) / dtFix > 1.1 && speed > 0.5 ? 1 : 0; // stabdo (> 1.1 m/s²) – galiniai žibintai ryškėja
     gpsHeading = c.heading != null && !isNaN(c.heading) && (c.speed ?? 0) > 0.7 ? c.heading : (prev && dist(prev, pos) > 4 ? bearing(prev, pos) : gpsHeading);
     if (!gotFix) {
       gotFix = true; err = ''; puck.setLngLat(pos).addTo(map);
@@ -396,7 +422,7 @@ export function createNavigation(d: NavDeps): Navigation {
       if (!modeChosen && dest) { mode = prof.mode = dist(pos, [dest.lon, dest.lat]) > 3000 ? 'auto' : 'pedestrian'; styleForMode(); }
       if (state === 'locating') plan('new');
     }
-    if (state === 'nav') { progress(); camera(false); drawRoute(); renderTop(); updateSummary(); checkBorder(); loadLimits(); checkOffRoute(); checkArrival(); }
+    if (state === 'nav') { progress(); drawRoute(); renderTop(); updateSummary(); checkBorder(); loadLimits(); checkOffRoute(); checkArrival(); }
     else puck.setLngLat(pos);
     if (fail && state === 'preview' && prev && dist(prev, pos) > 15) { drawDirect(); const sm = panel.querySelector('.np-fail small'); if (sm) sm.textContent = directHint(); }
     report(false);
@@ -409,22 +435,134 @@ export function createNavigation(d: NavDeps): Navigation {
     if (!route || !pos) return;
     const s = snap(route, pos, lastIdx);
     if (s.off < Math.max(40, acc)) { lastIdx = s.i; along = Math.max(along - 20, s.along); } // atgal šokinėjimo nedaug toleruojam
-    const onLine = s.off < 25 ? s.pt : pos;
-    puck.setLngLat(onLine).setRotation(heading(s.i));
+    fixOn = s.off < 25; fixAlong = along; fixPos = fixOn ? s.pt : pos; fixT = performance.now();
+    if (!raf) raf = requestAnimationFrame(frame);
   }
-  function heading(i: number) {
-    if (gpsHeading != null && speed > 1.5) return gpsHeading;
-    if (route && route.coords[i + 1]) return bearing(route.coords[i], route.coords[Math.min(route.coords.length - 1, i + 1)]);
-    return gpsHeading ?? map.getBearing();
+
+  // ---------- sklandus judėjimas (kas kadrą) ir sekimo kamera ----------
+  // GPS ateina ~1 k/s, todėl tarp taškų transportas juda maršrutu pagal greitį (ne daugiau 2 s į priekį) ir švelniai pasitaiso.
+  // Kamera kas kadrą centruojama ant to paties taško – transportas stovi vietoje ekrane, juda pasaulis (kaip Tesla).
+  const vehicle = createVehicle(map);
+  let raf = 0, lastT = 0, fixT = 0, fixAlong = 0, fixOn = false, fixPos: LngLat | null = null, resync = true, wasOn = false;
+  let dAlong = 0, dVel = 0, dPos: LngLat | null = null, shown: LngLat | null = null, dBrg = 0, hintI = 0, brake = 0;
+  let cBrg = 0, cZoom = 17, cPitch = 56, cTop = 0.42, cKmh = 0, blend: { t0: number; dur: number; from: Cam } | null = null;
+  let lastCam: Cam | null = null, lastFlagged = false, lastFull = 0, panelH = 120;
+  const pointers = new Set<number>(); let downT = 0;
+  const driving = () => mode === 'auto';
+  /** Taškas maršrute `d` metrų nuo pradžios (indeksas prisimenamas – kas kadrą nereikia ieškoti nuo pradžių). */
+  function alongPt(d: number): LngLat {
+    const r = route!, c = r.cum;
+    let i = Math.min(hintI, c.length - 2);
+    while (i < c.length - 2 && c[i + 1] < d) i++;
+    while (i > 0 && c[i] > d) i--;
+    hintI = i;
+    const a = r.coords[i], b = r.coords[i + 1], t = Math.max(0, Math.min(1, (d - c[i]) / (c[i + 1] - c[i] || 1)));
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   }
-  function camera(force: boolean) {
-    if (state !== 'nav' || !follow || !pos || !route) return;
-    const s = snap(route, pos, lastIdx), center = s.off < 25 ? s.pt : pos;
-    const z = mode === 'auto' ? (speed > 20 ? 15.6 : speed > 11 ? 16.2 : 16.8) : mode === 'bicycle' ? 17.2 : 17.8;
-    const ph = panel.getBoundingClientRect().height || 120;
-    map.easeTo({ center, bearing: heading(s.i), pitch: 58, zoom: z, padding: { top: Math.round(innerHeight * 0.42), bottom: ph + 16, left: 0, right: 0 },
-      duration: force ? 900 : 1000, easing: (t: number) => t, essential: true });
+  function routeBrg(d: number) {
+    const a = alongPt(d - 3), b = alongPt(d + 9);
+    return a[0] === b[0] && a[1] === b[1] ? null : bearing(a, b);
   }
+  function frame(t: number) {
+    raf = 0;
+    if (state !== 'nav' || !route || !fixPos) { lastT = 0; return; }
+    const dt = lastT ? Math.min(0.1, (t - lastT) / 1000) : 1 / 60; lastT = t;
+    const k = (tau: number) => 1 - Math.exp(-dt / tau);
+    const v = speed > 0.5 ? speed : 0, since = Math.min(2, (t - fixT) / 1000);
+    if (fixOn) {
+      const total = route.cum[route.cum.length - 1], pred = Math.min(total, fixAlong + v * since), err = pred - dAlong;
+      if (resync || !wasOn || Math.abs(err) > 80) { dAlong = pred; dVel = v; resync = false; }
+      else { dVel += (Math.max(0, v + err / 0.8) - dVel) * k(0.3); dAlong = Math.min(total, dAlong + dVel * dt); } // atgal nevažiuojam – tik sulėtėjam
+      dPos = alongPt(dAlong);
+      const b = routeBrg(dAlong); if (b != null) dBrg = angLerp(dBrg, b, k(0.12));
+    } else {
+      const h = gpsHeading ?? dBrg, target = v * since > 0.3 ? offset(fixPos, h, v * since) : fixPos;
+      dPos = dPos && !resync ? [lerp(dPos[0], target[0], k(0.35)), lerp(dPos[1], target[1], k(0.35))] : target; resync = false;
+      if (gpsHeading != null && v > 1) dBrg = angLerp(dBrg, gpsHeading, k(0.3));
+      dVel = v;
+    }
+    wasOn = fixOn;
+    // galutinis švelninimas: perėjimai (nuo kelio į maršrutą, naujas maršrutas) tampa trumpu slinkimu, ne šuoliu
+    shown = !shown || dist(shown, dPos) > 150 ? dPos : [lerp(shown[0], dPos[0], k(0.08)), lerp(shown[1], dPos[1], k(0.08))];
+    brake += (brakeOn - brake) * k(0.25);
+    if (driving()) vehicle.set(shown, dBrg, brake); else puck.setLngLat(shown).setRotation(dBrg);
+    if (pointers.size && performance.now() - downT > 15000) pointers.clear(); // dingęs pointerup (programa nuėjo į foną ir pan.)
+    if (follow && !pointers.size) followCam(t, dt, v);
+    raf = requestAnimationFrame(frame);
+  }
+  /** Artėjant prie posūkio (ar finišo) – 0..1: kamera priartėja ir pakyla, kad matytųsi sankryža. */
+  function turnNear(v: number) {
+    if (!route) return 0;
+    const st = route.steps.find(x => route!.cum[x.at] > dAlong + 3);
+    if (!st) return 0;
+    const a = arrowFor(st.type);
+    if (a.kind === 'arrow' && Math.abs(a.rot) < 40 || a.kind === 'ferry') return 0;
+    const d = route.cum[st.at] - dAlong, near = Math.min(260, Math.max(90, v * 9));
+    return d < near ? 1 - d / near : 0;
+  }
+  function camTargets(v: number) {
+    if (!driving()) return mode === 'bicycle' ? { zoom: 17.3, pitch: 56, top: 0.42 } : { zoom: 17.8, pitch: 55, top: 0.4 };
+    const big = prof.vehicle.kind === 'truck' ? 0.35 : prof.vehicle.kind === 'camper' ? 0.15 : 0;
+    return { zoom: table(ZOOM, cKmh) - big, pitch: table(PITCH, cKmh), top: table(TOP, cKmh) };
+  }
+  function followCam(t: number, dt: number, v: number) {
+    const k = (tau: number) => 1 - Math.exp(-dt / tau);
+    // greitkelyje kamera lieka atitraukta ir spūstyje (pagal leistiną greitį), kad matytųsi nuvažiavimai
+    const kmh = v * 3.6, posted = limitHere();
+    const want = driving() && kmh > 8 && posted ? Math.max(kmh, 0.7 * (posted >= 999 ? 130 : posted)) : kmh;
+    cKmh += (want - cKmh) * k(3);
+    const g = camTargets(v), tn = turnNear(v);
+    cZoom += (g.zoom + 0.55 * tn - cZoom) * k(1.2);
+    cPitch += (g.pitch - 7 * tn - cPitch) * k(1.2);
+    cTop += (g.top - cTop) * k(1.5);
+    cBrg = angLerp(cBrg, dBrg, k(0.45));
+    let cam: Cam = { center: shown!, zoom: cZoom, bearing: cBrg, pitch: cPitch, top: innerHeight * cTop, bottom: panelH + 16 };
+    if (blend) {
+      const b = Math.min(1, (t - blend.t0) / blend.dur), e = b * b * (3 - 2 * b), f = blend.from;
+      cam = { center: [lerp(f.center[0], cam.center[0], e), lerp(f.center[1], cam.center[1], e)], zoom: lerp(f.zoom, cam.zoom, e), bearing: angLerp(f.bearing, cam.bearing, e),
+        pitch: lerp(f.pitch, cam.pitch, e), top: lerp(f.top, cam.top, e), bottom: lerp(f.bottom, cam.bottom, e) };
+      if (b >= 1) blend = null;
+    }
+    applyCam(cam, t);
+  }
+  // Kamera kas kadrą (jumpTo). Sunkūs „moveend“ klausytojai (šešėliai, 3D modeliai, programėlės tiltas) kadrus su navFrame praleidžia,
+  // o kartą per sekundę gauna įprastą moveend. Kai niekas nesikeičia – nejudinam (žemėlapis ilsisi, taupoma baterija).
+  function applyCam(c: Cam, t: number) {
+    const l = lastCam;
+    if (l && Math.abs(l.center[0] - c.center[0]) < 1e-7 && Math.abs(l.center[1] - c.center[1]) < 1e-7 && Math.abs(l.zoom - c.zoom) < 1e-3
+      && Math.abs(l.bearing - c.bearing) < 0.02 && Math.abs(l.pitch - c.pitch) < 0.02 && Math.abs(l.top - c.top) < 0.5 && Math.abs(l.bottom - c.bottom) < 0.5) {
+      if (lastFlagged) { lastFlagged = false; jump(l, false); }
+      return;
+    }
+    const full = t - lastFull > 1000; if (full) lastFull = t;
+    lastCam = c; lastFlagged = !full;
+    jump(c, !full);
+  }
+  function jump(c: Cam, flagged: boolean) {
+    map.jumpTo({ center: c.center, zoom: c.zoom, bearing: c.bearing, pitch: c.pitch, padding: { top: Math.round(c.top), bottom: Math.round(c.bottom), left: 0, right: 0 } },
+      flagged ? { navFrame: true } : undefined);
+  }
+  function currentCam(): Cam {
+    const c = map.getCenter(), p = map.getPadding();
+    return { center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), top: p.top ?? 0, bottom: p.bottom ?? 0 };
+  }
+  /** Pradėti sekti (Start, Re-center, paleidus pirštą): švelniai nuo dabartinio vaizdo iki sekimo kameros. */
+  function startFollow(dur: number) {
+    blend = { t0: performance.now(), dur, from: currentCam() }; lastCam = null;
+    if (!raf && state === 'nav') raf = requestAnimationFrame(frame);
+  }
+  function initFollow() {
+    cKmh = speed * 3.6; const g = camTargets(speed); cZoom = g.zoom; cPitch = g.pitch; cTop = g.top;
+    resync = true; shown = null; dBrg = cBrg = route && fixOn ? (routeBrg(fixAlong) ?? gpsHeading ?? map.getBearing()) : gpsHeading ?? map.getBearing();
+  }
+  function stopFrames() { if (raf) cancelAnimationFrame(raf); raf = 0; lastT = 0; blend = null; lastCam = null; vehicle.show(null); }
+  // pirštas ant žemėlapio – kameros nejudinam (kitaip jumpTo nutrauktų tempimą); patempus – sekimas išsijungia (dragstart)
+  const cc = map.getCanvasContainer();
+  cc.addEventListener('pointerdown', e => { pointers.add(e.pointerId); downT = performance.now(); }, { passive: true });
+  const up = (e: PointerEvent) => { if (pointers.delete(e.pointerId) && !pointers.size && state === 'nav' && follow) startFollow(500); };
+  addEventListener('pointerup', up, { passive: true }); addEventListener('pointercancel', up, { passive: true });
+  cc.addEventListener('wheel', () => { if (state === 'nav' && follow) { follow = false; render(); } }, { passive: true });
+  addEventListener('resize', () => { if (state === 'nav') panelH = panel.getBoundingClientRect().height || 120; });
   function updateSummary() {
     if (!route) return;
     const total = route.cum[route.cum.length - 1], left = Math.max(0, total - along), sec = route.time * (total ? left / total : 0);
@@ -446,7 +584,7 @@ export function createNavigation(d: NavDeps): Navigation {
     if (!route || !pos || !dest) return;
     const total = route.cum[route.cum.length - 1];
     if (dist(pos, [dest.lon, dest.lat]) < (mode === 'auto' ? 40 : 22) || total - along < 12) {
-      state = 'arrived'; releaseWake();
+      state = 'arrived'; releaseWake(); stopFrames(); puck.setLngLat(pos).addTo(map);
       say(`You have arrived at ${dest.title}`);
       (map.getSource(SRC) as any)?.setData(empty);
       map.easeTo({ center: [dest.lon, dest.lat], zoom: 17.5, pitch: 55, padding: { top: 0, bottom: 200, left: 0, right: 0 }, duration: 1500 });
@@ -511,7 +649,7 @@ export function createNavigation(d: NavDeps): Navigation {
     render();
   }
   function stop() {
-    abort?.abort(); stopWatch(); releaseWake(); stopShare(false);
+    abort?.abort(); stopWatch(); releaseWake(); stopShare(false); stopFrames();
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     const was = state;
     state = 'idle'; route = null; dest = null; err = ''; fail = null; options = false; pos = null; gotFix = false;

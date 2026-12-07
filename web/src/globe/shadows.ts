@@ -337,8 +337,9 @@ export function createShadows(map: MLMap) {
   }
 
   const schedule = (delay = 180) => { clearTimeout(timer); timer = window.setTimeout(rebuild, delay); };
-  map.on('moveend', () => schedule(180));
-  map.on('zoomend', () => schedule(120));
+  // navigacijos kadrai (navFrame, kas kadrą) praleidžiami – perstatom kartą per sekundę, kai ateina įprastas moveend
+  map.on('moveend', e => { if (!(e as any).navFrame) schedule(180); });
+  map.on('zoomend', e => { if (!(e as any).navFrame) schedule(120); });
   map.on('sourcedata', e => {
     const ev = e as any;
     if (ev.isSourceLoaded && ev.sourceDataType !== 'metadata' && map.getZoom() >= MIN_ZOOM && (ev.sourceId === 'dem' || !bldgSource || ev.sourceId === bldgSource)) {

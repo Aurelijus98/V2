@@ -60,6 +60,7 @@ On start the API applies any new files in `api/migrations/` (in order, once each
 **Directions** opens navigation inside the app, on our own 3D map:
 - the route is drawn on the map (dotted when walking), with walk / bike / drive and the time, distance and arrival time;
 - **Start** follows the phone's GPS: the next turn is shown at the top, with optional voice guidance; the screen stays on;
+- **driving view**: a 3D model of your vehicle (car, camper, truck or motorcycle) instead of the dot, moving smoothly between GPS fixes; the camera pulls back and tilts at motorway speed, comes closer before turns, and the brake lights glow when you slow down; drag the map to look around, **Re-center** to follow again;
 - leaving the route recalculates it; on arrival you get a message and the place's card;
 - **vehicles**: car, motorcycle, moped, camper and truck (height, width, length, weight, axle load, hazardous goods), so low bridges, weight limits and truck bans are avoided; bike types (hybrid, road, mountain, e-bike); avoid tolls, motorways, ferries or unpaved roads;
 - the route summary shows border crossings, ferries, tolls, vignette countries, motorways and time-restricted roads; while driving: the speed limit (red when you are faster), lane arrows and a notice at each border;

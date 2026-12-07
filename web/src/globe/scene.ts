@@ -901,7 +901,7 @@ export function createGlobe(container: string): Globe {
     requestAnimationFrame(clampCamera);
   };
   map.on('move', queueClamp);
-  map.on('moveend', () => { lastClampT = 0; queueClamp(); });
+  map.on('moveend', e => { if ((e as any).navFrame) return; lastClampT = 0; queueClamp(); }); // navigacijos kadrams užtenka „move“ ritmo
   map.on('sourcedata', e => { if ((e as any).sourceId === 'dem' && (e as any).isSourceLoaded) queueClamp(); });
   // RTT kešą valom tik tikrose palydovo/daynight crossfade juostose (be 30× perpiešimo zoominant)
   const inFadeBand = (z: number) => (z >= 3.5 && z <= 5.5) || (z >= 12.85 && z <= 14.35);
@@ -945,7 +945,7 @@ export function createGlobe(container: string): Globe {
 
   let queued = false, lastMoveUpd = 0;
   const schedule = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; update(); }); };
-  map.on('moveend', schedule);
+  map.on('moveend', e => { if (!(e as any).navFrame) schedule(); });
   map.on('move', () => {
     if (map.getZoom() <= 3.5) return;
     const now = performance.now();
