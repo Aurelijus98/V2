@@ -1,0 +1,137 @@
+name: terra
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    # Tuned for a 2–4 GB server with SSD storage; raise PG_SHARED_BUFFERS to ~25% of RAM on bigger machines.
+    command: >
+      postgres
+      -c shared_buffers=${PG_SHARED_BUFFERS:-512MB}
+      -c effective_cache_size=${PG_EFFECTIVE_CACHE:-1536MB}
+      -c work_mem=16MB -c maintenance_work_mem=128MB
+      -c random_page_cost=1.1 -c effective_io_concurrency=200
+      -c max_connections=200 -c jit=off
+    shm_size: 256mb
+    environment: { POSTGRES_USER: terra, POSTGRES_PASSWORD: terra, POSTGRES_DB: terra }
+    volumes: [pgdata:/var/lib/postgresql/data]   # schema: api/migrations, applied by the API at start
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U terra"], interval: 3s, retries: 30 }
+    restart: unless-stopped
+  api:
+    build: ./api
+    environment:
+      DATABASE_URL: postgresql://terra:terra@db/terra
+      UPLOAD_DIR: /data/uploads
+      PUBLIC_UPLOAD_URL: /uploads
+      PG_POOL_MAX: "20"
+      SEED: "1"
+      # GPS: our own Traccar server (see the traccar service). The API creates this admin account on first start.
+      TRACCAR_URL: http://traccar:8082
+      TRACCAR_OSMAND_URL: http://traccar:5055
+      TRACCAR_USER: ${TRACCAR_USER:-api@veromaps.local}
+      TRACCAR_PASSWORD: ${TRACCAR_PASSWORD:-change-me-in-dot-env}
+      # "For you" feed: our own Gorse recommender (see the gorse service). Unset GORSE_URL → the feed falls back to "hot".
+      GORSE_URL: http://gorse:8088
+      GORSE_API_KEY: ${GORSE_API_KEY:-change-me-in-dot-env}
+      # Messaging: our Matrix server (see the synapse service). The API hands out short-lived logins and creates the official channels.
+      MATRIX_URL: http://synapse:8008
+      MATRIX_SERVER_NAME: ${MATRIX_SERVER_NAME:-veromaps.local}
+      MATRIX_JWT_SECRET: ${MATRIX_JWT_SECRET:-change-me-in-dot-env}
+      MATRIX_PUBLIC_URL: ${MATRIX_PUBLIC_URL:-}   # empty = same address as the API (nginx forwards /_matrix/)
+    volumes: [uploads:/data/uploads]
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+  web:
+    build: ./web
+    ports: ["8080:80"]
+    volumes: [uploads:/data/uploads:ro, webcache:/var/cache/nginx]
+    depends_on: { api: { condition: service_healthy } }
+    restart: unless-stopped
+  # ---- GPS: our own Traccar server (https://www.traccar.org) instead of Google ----
+  # Phones send their position while navigating or sharing a live location (through the API, OsmAnd protocol);
+  # live-location links read it back. Data lives in a separate "traccar" database on the same Postgres.
+  traccar-db:   # one-shot: creates the "traccar" database if it does not exist yet
+    image: postgis/postgis:16-3.4
+    entrypoint: ["sh", "-c", "psql -h db -U terra -d terra -tAc \"SELECT 1 FROM pg_database WHERE datname='traccar'\" | grep -q 1 || psql -h db -U terra -d terra -c 'CREATE DATABASE traccar'"]
+    environment: { PGPASSWORD: terra }
+    depends_on: { db: { condition: service_healthy } }
+    restart: on-failure
+  traccar:
+    image: traccar/traccar:6.18-alpine
+    environment:
+      CONFIG_USE_ENVIRONMENT_VARIABLES: "true"
+      PROTOCOLS_ENABLE: osmand            # only the phone protocol (port 5055), not the 200+ hardware tracker ports
+      DATABASE_DRIVER: org.postgresql.Driver
+      DATABASE_URL: jdbc:postgresql://db:5432/traccar
+      DATABASE_USER: terra
+      DATABASE_PASSWORD: terra
+    ports:
+      - "5055:5055"              # optional: the free "Traccar Client" app (background tracking) can send here too
+      - "127.0.0.1:8082:8082"    # Traccar's own admin web UI – local only (SSH tunnel), log in with TRACCAR_USER
+    volumes: [traccarlogs:/opt/traccar/logs]
+    depends_on: { traccar-db: { condition: service_completed_successfully } }
+    healthcheck: { test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/api/server >/dev/null"], interval: 10s, start_period: 60s, retries: 12 }
+    restart: unless-stopped
+  # ---- "For you" feed: our own Gorse recommender (https://gorse.io) ----
+  # Learns from likes, comments, shares, opens, Directions/Fly and how long a card was on screen;
+  # the API syncs places and feedback and asks it for each person's feed. Data lives in a separate "gorse" database.
+  gorse-db:   # one-shot: creates the "gorse" database if it does not exist yet
+    image: postgis/postgis:16-3.4
+    entrypoint: ["sh", "-c", "psql -h db -U terra -d terra -tAc \"SELECT 1 FROM pg_database WHERE datname='gorse'\" | grep -q 1 || psql -h db -U terra -d terra -c 'CREATE DATABASE gorse'"]
+    environment: { PGPASSWORD: terra }
+    depends_on: { db: { condition: service_healthy } }
+    restart: on-failure
+  gorse:
+    image: zhenghaoz/gorse-in-one:0.5.11
+    environment:
+      GORSE_DATA_STORE: postgres://terra:terra@db:5432/gorse?sslmode=disable
+      GORSE_CACHE_STORE: postgres://terra:terra@db:5432/gorse?sslmode=disable
+      GORSE_SERVER_API_KEY: ${GORSE_API_KEY:-change-me-in-dot-env}
+      GORSE_DASHBOARD_USER_NAME: ${GORSE_DASHBOARD_USER:-admin}
+      GORSE_DASHBOARD_PASSWORD: ${GORSE_DASHBOARD_PASSWORD:-change-me-in-dot-env}
+    volumes: [./gorse/config.toml:/etc/gorse/config.toml:ro]
+    ports: ["127.0.0.1:8088:8088"]   # Gorse dashboard (models, what it recommends) – local only (SSH tunnel)
+    depends_on: { gorse-db: { condition: service_completed_successfully } }
+    restart: unless-stopped
+  # ---- Messaging: our own Matrix server (Synapse, https://matrix.org) ----
+  # Direct messages, official city/topic channels (created by the API) and private friend groups; no room per photo
+  # (places keep their comments). Login only through the app (JWT from the API); no open registration, no federation.
+  synapse-db:   # one-shot: creates the "synapse" database (Synapse needs C collation)
+    image: postgis/postgis:16-3.4
+    entrypoint: ["sh", "-c", "psql -h db -U terra -d terra -tAc \"SELECT 1 FROM pg_database WHERE datname='synapse'\" | grep -q 1 || psql -h db -U terra -d terra -c \"CREATE DATABASE synapse ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0\""]
+    environment: { PGPASSWORD: terra }
+    depends_on: { db: { condition: service_healthy } }
+    restart: on-failure
+  synapse:
+    image: matrixdotorg/synapse:v1.166.0
+    entrypoint: ["/vm-start.sh"]
+    environment:
+      MATRIX_SERVER_NAME: ${MATRIX_SERVER_NAME:-veromaps.local}   # permanent: part of every chat id – set it before the first start
+      MATRIX_JWT_SECRET: ${MATRIX_JWT_SECRET:-change-me-in-dot-env}
+      MATRIX_FEDERATION: ${MATRIX_FEDERATION:-0}
+    volumes: [./matrix/start.sh:/vm-start.sh:ro, synapse:/data]
+    depends_on: { synapse-db: { condition: service_completed_successfully } }
+    healthcheck: { test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8008/health >/dev/null"], interval: 10s, start_period: 30s, retries: 12 }
+    restart: unless-stopped
+  # ---- Own routing (Valhalla, OpenStreetMap) – optional: `docker compose --profile routing up -d` ----
+  # First start downloads ROUTING_PBF and builds routing tiles (a country: minutes; a continent: hours, lots of RAM).
+  # Without it the app uses the public FOSSGIS Valhalla server (fine for small traffic).
+  valhalla:
+    profiles: [routing]
+    image: ghcr.io/valhalla/valhalla-scripted:latest
+    environment:
+      tile_urls: ${ROUTING_PBF:-https://download.geofabrik.de/europe/lithuania-latest.osm.pbf}
+      use_tiles_ignore_pbf: "True"
+      build_admins: "True"
+      build_time_zones: "True"
+      serve_tiles: "True"
+      server_threads: "2"
+    volumes: [valhalla:/custom_files]
+    restart: unless-stopped
+  # Optional: self-hosted basemap. Put e.g. planet.pmtiles in ./data/tiles, run `docker compose --profile basemap up -d`
+  # and build the web app with VITE_PROTOMAPS_TILEJSON=/tiles/planet.
+  martin:
+    profiles: [basemap]
+    image: ghcr.io/maplibre/martin:v0.14.2
+    command: ["--config", "/config.yaml"]
+    volumes: [./martin/config.yaml:/config.yaml:ro, ./data/tiles:/data/tiles:ro]
+    restart: unless-stopped
+volumes: { pgdata: {}, uploads: {}, webcache: {}, traccarlogs: {}, valhalla: {}, synapse: {} }

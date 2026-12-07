@@ -1,0 +1,16 @@
+{
+  "name": "VeroMaps – photos on a living globe",
+  "short_name": "VeroMaps",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#05070f",
+  "theme_color": "#05070f",
+  "icons": [
+    {
+      "src": "logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

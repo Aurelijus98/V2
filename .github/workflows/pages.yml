@@ -1,48 +1,54 @@
-name: Web preview → GitHub Pages
+name: Deploy VeroMaps to GitHub Pages
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
   pages: write
   id-token: write
-# One deploy at a time: a newer push waits instead of racing the previous upload.
+# one deploy at a time: a newer push waits instead of racing the previous upload
 concurrency:
-  group: pages-${{ github.ref }}
+  group: pages
   cancel-in-progress: false
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.50.2
-          cache: true
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test
-      # Self-contained build (CanvasKit, fonts, shader, texture): no CDN at runtime.
-      # web/index.html has no <base>, so it works from /<repo>/ as-is.
-      - run: flutter build web --release --no-web-resources-cdn
-      - if: github.ref == 'refs/heads/main'
-        uses: actions/configure-pages@v5
-      - if: github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: build/web
   deploy:
-    if: github.ref == 'refs/heads/main'
-    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.d1.outputs.page_url || steps.d2.outputs.page_url }}
     steps:
-      # GitHub sometimes cannot see a just-uploaded artifact yet: retry once.
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npm test && npm run build
+        working-directory: web
+        env:
+          # Settings → Secrets and variables → Actions → Variables
+          VITE_PROTOMAPS_KEY: ${{ vars.PROTOMAPS_KEY }}
+          VITE_PMTILES_URL: ${{ vars.PMTILES_URL }}
+      # The Flutter app (same app as Android/iOS) → …/app/. It shows the globe above from ../ (?embed=1).
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+          cache: true
+      - name: Flutter web app
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build web --release --no-web-resources-cdn --base-href "/${{ github.event.repository.name }}/app/" \
+            --dart-define=MAP_URL=../ --dart-define=APP_VERSION=1.0.${{ github.run_number }}
+          cp -r build/web ../web/dist/app
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+      # GitHub sometimes cannot see the artifact uploaded a second ago yet ("No artifacts named github-pages"):
+      # wait and try once more instead of failing the run
       - id: d1
         uses: actions/deploy-pages@v4
         continue-on-error: true
