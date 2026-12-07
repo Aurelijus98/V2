@@ -11,7 +11,7 @@ export type VehicleModel = 'car' | 'van' | 'truck' | 'moto';
 export const modelFor = (k: VehicleKind): VehicleModel => k === 'truck' ? 'truck' : k === 'camper' ? 'van' : k === 'motorcycle' || k === 'moped' ? 'moto' : 'car';
 // modelio ilgis (m) ir norimas ilgis ekrane (CSS px) iš viršaus – sunkesniam daugiau, kad būtų aišku, kas važiuoja
 const SIZE: Record<VehicleModel, { len: number; wid: number; px: number }> = {
-  car: { len: 4.7, wid: 1.85, px: 112 }, van: { len: 7.5, wid: 2.35, px: 130 }, truck: { len: 16.5, wid: 2.55, px: 175 }, moto: { len: 2.1, wid: 0.8, px: 84 },
+  car: { len: 4.7, wid: 1.85, px: 70 }, van: { len: 7.5, wid: 2.35, px: 84 }, truck: { len: 16.5, wid: 2.55, px: 118 }, moto: { len: 2.1, wid: 0.8, px: 54 },
 };
 const ID = 'nav-vehicle';
 
