@@ -45,7 +45,10 @@ const showCount = () => { $('count').textContent = compact.format(photoCount) + 
   showCount(); post({ type: 'count', n: photoCount });
 })().catch(e => toast('Could not load photos: ' + e.message));
 
-globe.ready.then(() => { $('loader').classList.add('hide'); startSpin(); post({ type: 'ready' }); });
+// Kamera judinama tik paruošus stilių: jį įkėlus įjungiama globe projekcija ir MapLibre pakeičia transformaciją –
+// anksčiau pradėtas skrydis toliau „skristų“ sena transformacija ir žemėlapis liktų vietoje (giliųjų nuorodų ?spot= klaida)
+let mapReady = false;
+globe.ready.then(() => { mapReady = true; $('loader').classList.add('hide'); startSpin(); post({ type: 'ready' }); });
 setTimeout(() => $('loader').classList.add('hide'), 8000); // niekada neužstrigti
 
 // ---------------- Padding: skydelis paslenka centrą tik kol atidarytas ----------------
@@ -53,7 +56,11 @@ const NO_PAD = { top: 0, bottom: 0, left: 0, right: 0 };
 function resetPadding() { const p = map.getPadding(); if (p.top || p.bottom || p.left || p.right) map.easeTo({ padding: NO_PAD, duration: 600 }); }
 // toli nutolus gaublys visada centre (net jei skydelis dar atidarytas)
 // (navigacijos metu ne – ji pati valdo kamerą, pvz. rodo lėktuvo lanką į kitą žemyną)
-map.on('zoomend', () => { let navOn = false; try { navOn = nav.active(); } catch { /* dar nesukurta */ } if (map.getZoom() < 4 && !navOn) resetPadding(); });
+// (atidėta: zoomend ateina ir nutraukus ankstesnį judesį naujam skrydžiui – tada skrydis jau vyksta ir jo neliečiam)
+map.on('zoomend', () => setTimeout(() => {
+  let navOn = false; try { navOn = nav.active(); } catch { /* dar nesukurta */ }
+  if (map.getZoom() < 4 && !navOn && !map.isMoving()) resetPadding();
+}, 0));
 
 // ---------------- Nuotraukos peržiūra ----------------
 const fmtTaken = (s: Spot) => { const d = new Date(s.taken_at!); const solar = new Date(d.getTime() + (s.lon / 15) * 3600e3); return d.toISOString().slice(0, 10) + ' ' + solar.toISOString().slice(11, 16); };
@@ -72,6 +79,8 @@ function terrainRelief(lon: number, lat: number): number {
   return hi - lo;
 }
 function flyToSpot(lon: number, lat: number, detail = true) {
+  if (!mapReady) { globe.ready.then(() => flyToSpot(lon, lat, detail)); return; }
+  stopSpin();
   flyWatch?.(); flyWatch = null;
   const pad = EMBED ? { bottom: detail ? embedPad.bottom * 0.9 : 0, right: detail ? embedPad.right : 0, top: 0, left: 0 }
     : { bottom: detail ? sheetHeight() * 0.9 : 0, right: detail && innerWidth >= 760 ? 420 : 0, top: 0, left: 0 };
@@ -192,7 +201,7 @@ async function showSpot(id: string, fly = false, focusComments = false) {
     if (reason) { await store.report(s.id, reason).catch(() => {}); toast('Thanks – a moderator will review it'); }
   });
   openSheet(node, () => {
-    history.replaceState(null, '', location.pathname + location.hash);
+    if (!EMBED) history.replaceState(null, '', location.pathname + location.hash);
     if (!flyingAway) { markers.select(null); resetPadding(); } // resetPadding (easeTo) nutrauktų ką tik pradėtą skrydį
   });
   // ilgą istoriją rodom 5 eilutėmis + „Read more“ (išskleidžia ir patį skydelį)
@@ -317,7 +326,7 @@ function setTab(t: 'map' | 'feed') {
   document.body.dataset.tab = t;
   document.querySelectorAll<HTMLButtonElement>('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   if (t === 'feed') { closeSheet(); spinning = false; feed.show(); } else feed.hide();
-  history.replaceState(null, '', (t === 'feed' ? '?view=feed' : location.pathname) + location.hash);
+  if (!EMBED) history.replaceState(null, '', (t === 'feed' ? '?view=feed' : location.pathname) + location.hash); // programėlėje ?embed=1 turi likti (WebView perkrovimui)
 }
 function showMap() { if (document.body.dataset.tab === 'feed') setTab('map'); }
 document.querySelectorAll<HTMLButtonElement>('#tabs [data-tab]').forEach(b => b.onclick = () => setTab(b.dataset.tab as any));
@@ -440,7 +449,9 @@ if (!EMBED && (!welcomeSeen() || Q.has('welcome'))) mountWelcome(enterFromWelcom
 $('brand').addEventListener('click', () => mountWelcome(enterFromWelcome));
 
 // ---------------- Flutter programėlė (?embed=1): komandos iš programėlės ----------------
-onCommand(c => {
+const CAMERA_CMDS = new Set(['deselect', 'view', 'fit', 'tilt']);
+onCommand(function handle(c) {
+  if (!mapReady && CAMERA_CMDS.has(c.cmd)) { globe.ready.then(() => handle(c)); return; }
   switch (c.cmd) {
     case 'open': showSpot(String(c.id), !!c.fly); break;
     case 'deselect': markers.select(null); embedPad = { bottom: 0, right: 0 }; resetPadding(); break;

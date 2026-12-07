@@ -918,9 +918,13 @@ export function createGlobe(container: string): Globe {
     syncStars(z);
     if (z < 6.5) ensureDayNight();
     // žemiau z7 tolygiai atleidžiam pitch (rūkas); aukščiau – pastovus 80, be setPitch kick atleidus pirštus
-    map.setMaxPitch(z < 7 ? Math.max(0, (z - 4) / 3) * 55 : 80);
+    // Animacijos metu ribos nekerpam: tada setMaxPitch iššauna moveend, MapLibre ištrina skrydžio kameros būseną ir
+    // flyTo iš gaublio „užstringa“ ~z1 (pvz. giliosios nuorodos ?spot= programėlėje). Kitaip – iškart; likusi – per moveend.
+    const maxP = z < 7 ? Math.max(0, (z - 4) / 3) * 55 : 80;
+    if (!map.isEasing() || map.getPitch() <= maxP) map.setMaxPitch(maxP);
     freeRtt(false);
   });
+  map.on('moveend', () => { if (!map.isEasing()) { const z = map.getZoom(); map.setMaxPitch(z < 7 ? Math.max(0, (z - 4) / 3) * 55 : 80); } });
   map.on('zoomend', () => { const z = map.getZoom(); syncStars(z); if (z < 6.5) ensureDayNight(); if (inFadeBand(z) || inFadeBand(lastRttZ)) freeRtt(true); });
 
   // Mobilus pinch release: vienas pirštas pakyla ~30-80 ms anksčiau → MapLibre perduoda 1-piršto pan/inertia kick.
