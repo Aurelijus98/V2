@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'data/store.dart';
 import 'map/map_controller.dart';
+import 'ui/home.dart';
 import 'ui/shell.dart';
 import 'ui/widgets.dart';
 
@@ -42,11 +43,15 @@ class _Boot extends StatefulWidget {
 
 class _BootState extends State<_Boot> {
   late final Future<Store> _store = connectStore();
+  bool? _home; // pirmą kartą (ar ?welcome) – pagrindinis puslapis, paskui žemėlapis
+  HomeAction? _then;
   @override
   Widget build(BuildContext context) => FutureBuilder<Store>(
         future: _store,
         builder: (c, snap) => snap.hasData
-            ? Shell(store: snap.data!)
+            ? ((_home ??= homeFirst())
+                ? HomePage(store: snap.data!, onEnter: (a) => setState(() { _home = false; _then = a; }))
+                : Shell(store: snap.data!, initial: _then))
             : const Scaffold(
                 backgroundColor: C.bg,
                 body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [

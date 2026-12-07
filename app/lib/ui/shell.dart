@@ -22,6 +22,7 @@ import '../models.dart';
 import 'add.dart';
 import 'chat.dart';
 import 'explore.dart';
+import 'home.dart';
 import 'menu.dart';
 import 'place_sheet.dart';
 import 'search.dart';
@@ -32,7 +33,9 @@ enum Tab { explore, map, chat, profile }
 
 class Shell extends StatefulWidget {
   final Store store;
-  const Shell({super.key, required this.store});
+  /// Ką daryti atėjus iš pagrindinio puslapio (Start exploring / Browse the feed / Add a photo / atspaudas)
+  final HomeAction? initial;
+  const Shell({super.key, required this.store, this.initial});
   @override
   State<Shell> createState() => _ShellState();
 }
@@ -75,6 +78,8 @@ class _ShellState extends State<Shell> {
     _tick = Timer.periodic(const Duration(seconds: 30), (_) => _carCheck());
     final deep = Uri.base.queryParameters['spot'];
     if (deep != null) WidgetsBinding.instance.addPostFrameCallback((_) => _show(deep, fly: true));
+    final first = widget.initial;
+    if (first != null) WidgetsBinding.instance.addPostFrameCallback((_) => _fromHome(first));
     _syncPins();
   }
 
@@ -246,6 +251,27 @@ class _ShellState extends State<Shell> {
     if (t != Tab.map) map.deselect();
   }
 
+  // ---------- pagrindinis puslapis (▦ → About VeroMaps, logotipas) ----------
+  void _openHome() => Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (c) => HomePage(store: store, onEnter: (a) { Navigator.of(c).pop(); _fromHome(a); }),
+      ));
+
+  void _fromHome(HomeAction a) {
+    if (!mounted) return;
+    switch (a) {
+      case HomeStart():
+        _setTab(Tab.map);
+      case HomeFeed():
+        _setTab(Tab.explore);
+      case HomeAdd():
+        _setTab(Tab.map);
+        _addSpot(SpotDraft());
+      case HomeFly(:final spot):
+        _setTab(Tab.map);
+        _show(spot.id, fly: true);
+    }
+  }
+
   // ---------- vietos parinkimas žemėlapyje (Add Pin, Pick on map, pranešimai apie žemėlapį) ----------
   Future<({double lat, double lon})?> _pickLocation(String title, String button) {
     _pick?.done.complete(null);
@@ -392,7 +418,7 @@ class _ShellState extends State<Shell> {
         key: _scaffold,
         backgroundColor: C.bg,
         resizeToAvoidBottomInset: false,
-        drawer: PointerInterceptor(child: AppDrawer(store: store)),
+        drawer: PointerInterceptor(child: AppDrawer(store: store, onAbout: _openHome)),
         onDrawerChanged: (open) => map.block(open),
         body: Stack(children: [
           Positioned.fill(child: MapView(controller: map)),
@@ -438,7 +464,10 @@ class _ShellState extends State<Shell> {
             radius: 18,
             padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
             child: Row(children: [
-              ClipRRect(borderRadius: BorderRadius.circular(8), child: SvgPicture.asset('assets/logo.svg', width: 30, height: 30)),
+              Tooltip(message: 'About VeroMaps', child: GestureDetector(
+                onTap: _openHome,
+                child: ClipRRect(borderRadius: BorderRadius.circular(8), child: SvgPicture.asset('assets/logo.svg', width: 30, height: 30)),
+              )),
               const SizedBox(width: 10),
               const Icon(Icons.search, color: C.muted, size: 20),
               const SizedBox(width: 6),

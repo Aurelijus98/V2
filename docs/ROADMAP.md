@@ -8,9 +8,10 @@ The whole app is moving to **Flutter** (one codebase: web, Android, iOS), in `ap
   - Why: MapLibre Native (what the Flutter map plugins use on phones) has no globe or 3D terrain yet, so a fully native map would lose the look of the app.
   - The bridge lets us swap in a native map later without touching the rest of the app.
 - **Done in Flutter** (look and features from the old VeroMaps):
+  - home page (veromaps.com idea, the same as the website's welcome page): hero with the globe bot, photo prints of real places, skyline, live phone preview, how it works, features, “Add a photo”; EN/LT, light/dark; shown on the first start and from ▦ → About VeroMaps or the logo;
   - bottom bar: ▦ menu · Explore · Map · Chat · Profile;
   - Map: search (our places + Photon), weather chip, toolbar (layers, 3D, show/hide photos, my location, more), ＋;
-  - ＋ menu: Add Spot (photo, GPS from EXIF, story, category, secret spot), Add Pin, Park Car (meter countdown), Suggest a place / Report a map error (OpenStreetMap notes);
+  - ＋ menu: Add Spot (photo, GPS from EXIF, story, category, secret spot), Add Pin, Park Car (meter countdown), Suggest a place / Report a map error (in-app form → our server, for moderators);
   - full weather panel (Open-Meteo): hourly, 24 h chart, 10 days, wind, pressure, UV, visibility, sun, moon, air quality, pollen;
   - Explore: For You (feed), official Groups (by theme, each with its chat channel), Saved;
   - Chat (Matrix): city and topic channels, direct messages (“Message” under a comment), private friend groups, invitations;

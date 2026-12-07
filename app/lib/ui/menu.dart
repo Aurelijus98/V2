@@ -17,7 +17,8 @@ Future<void> _open(String url) => launchUrl(Uri.parse(url), mode: LaunchMode.ext
 
 class AppDrawer extends StatelessWidget {
   final Store store;
-  const AppDrawer({super.key, required this.store});
+  final VoidCallback onAbout;
+  const AppDrawer({super.key, required this.store, required this.onAbout});
   @override
   Widget build(BuildContext context) => Drawer(
         backgroundColor: const Color(0xFF0B1020),
@@ -32,7 +33,7 @@ class AppDrawer extends StatelessWidget {
               ]),
             ),
             const Divider(color: C.line, height: 1),
-            _item(Icons.public, 'About VeroMaps', () => _open(mapBase.replace(queryParameters: {'welcome': '1'}).toString())),
+            _item(Icons.public, 'About VeroMaps', () { Navigator.pop(context); onAbout(); }),
             _item(Icons.mail_outline, 'Contact', () => _contact(context)),
             _item(Icons.privacy_tip_outlined, 'Privacy Policy', () => _open(mapBase.resolve('privacy.html').toString())),
             _item(Icons.menu_book_outlined, 'Sources & licences', () {

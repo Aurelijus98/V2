@@ -168,6 +168,7 @@ API: `GET /api/chat/status`, `POST /api/chat/login` → `{jwt, user_id}` (then `
 
 ## The app (Flutter: web, Android, iOS)
 `app/` is the VeroMaps app in Flutter – one codebase for the browser, Android and iPhone. The 3D globe is this website's map, embedded (`?embed=1`); everything around it is Flutter.
+- **Home page** (`app/lib/ui/home.dart`): the veromaps.com landing page, shown on the first start (or with `?welcome`), then the map opens directly.
 - **Web**: GitHub Pages builds it into `/app/` (e.g. https://aurelijus98.github.io/V2/app/).
 - **Android**: every push to `main` builds an APK and publishes it as the release `app-latest` (`veromaps.apk`). Optional secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` give it a fixed signing key.
 - **iOS**: built without signing on every push (an Apple developer account is needed to install it).
