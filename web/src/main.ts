@@ -15,6 +15,7 @@ import { openSheet, closeSheet, sheetHeight, expandSheet, openLightbox, toast, e
 import { mountWelcome, welcomeSeen } from './pages/welcome';
 import { createNavigation } from './nav/navigation';
 import { followLive } from './nav/live';
+import { EMBED, post, onCommand } from './embed';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const Q = new URLSearchParams(location.search);
@@ -26,6 +27,8 @@ const landmarks = createLandmarks(map);
 const shadows = createShadows(map);
 (window as any).__terra = { map, globe, landmarks }; // derinimui konsolėje
 const storeP = connectStore();
+if (EMBED) document.body.classList.add('embed'); // Flutter programėlės viduje: tik gaublys + navigacija
+let embedPad = { bottom: 0, right: 0 }; // Flutter vietos kortelės dydis (kad žymeklis neliktų po ja)
 
 // ---------------- Duomenys ----------------
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
@@ -35,13 +38,14 @@ const showCount = () => { $('count').textContent = compact.format(photoCount) + 
 (async () => {
   const store = await storeP;
   if (store.mode === 'offline') { $('mode').hidden = false; $('mode').title = 'No server connected – your photos stay on this device'; }
+  post({ type: 'mode', mode: store.mode });
   markers.setSource(await store.mapSource());
   const deep = Q.get('spot'); if (deep) showSpot(deep, true);
   photoCount = await store.count();
-  showCount();
+  showCount(); post({ type: 'count', n: photoCount });
 })().catch(e => toast('Could not load photos: ' + e.message));
 
-globe.ready.then(() => { $('loader').classList.add('hide'); startSpin(); });
+globe.ready.then(() => { $('loader').classList.add('hide'); startSpin(); post({ type: 'ready' }); });
 setTimeout(() => $('loader').classList.add('hide'), 8000); // niekada neužstrigti
 
 // ---------------- Padding: skydelis paslenka centrą tik kol atidarytas ----------------
@@ -69,7 +73,8 @@ function terrainRelief(lon: number, lat: number): number {
 }
 function flyToSpot(lon: number, lat: number, detail = true) {
   flyWatch?.(); flyWatch = null;
-  const pad = { bottom: detail ? sheetHeight() * 0.9 : 0, right: detail && innerWidth >= 760 ? 420 : 0, top: 0, left: 0 };
+  const pad = EMBED ? { bottom: detail ? embedPad.bottom * 0.9 : 0, right: detail ? embedPad.right : 0, top: 0, left: 0 }
+    : { bottom: detail ? sheetHeight() * 0.9 : 0, right: detail && innerWidth >= 760 ? 420 : 0, top: 0, left: 0 };
   const targetFor = (rel: number) => {
     const k = Math.min(1, Math.max(0, (rel - 60) / 340));
     return { z: 14.5 - k * 1.8, p: 55 - k * 11 }; // 14.5/55° lygumoje → 12.7/44° stačiuose kalnuose
@@ -138,6 +143,8 @@ async function showSpot(id: string, fly = false, focusComments = false) {
   let s: Spot;
   try { s = await store.get(id); } catch { toast('Photo not found'); return; }
   markers.select({ n: s.n, id: s.id, thumb: s.thumb, color: s.color, lon: s.lon, lat: s.lat });
+  // programėlėje kortelę piešia Flutter – čia tik paryškinam žymeklį (ir nuskrendam, jei paprašė)
+  if (EMBED) { post({ type: 'spot', id: s.id, lon: s.lon, lat: s.lat }); if (fly) requestAnimationFrame(() => flyToSpot(s.lon, s.lat)); return; }
   history.replaceState(null, '', '?spot=' + encodeURIComponent(s.id) + location.hash);
   store.track({ type: 'open', id: s.id });
   const ratio = s.width && s.height ? s.height / s.width : 0.66, c = catOf(s.category);
@@ -202,7 +209,7 @@ markers.onClick((s: SpotLite) => showSpot(s.id, false));
 map.on('click', e => {
   if (document.body.classList.contains('sheet-open')) return;
   const layers = ['spot-selected', 'spot-local', 'spot-points', 'spot-clusters'].filter(l => map.getLayer(l));
-  if (!layers.length || !map.queryRenderedFeatures(e.point, { layers }).length) markers.select(null);
+  if (!layers.length || !map.queryRenderedFeatures(e.point, { layers }).length) { markers.select(null); post({ type: 'deselect' }); }
 });
 
 // ---------------- Navigacija + gyva vieta (mūsų Traccar) ----------------
@@ -213,6 +220,7 @@ const nav = createNavigation({
   server: () => storeMode === 'api',
   gps: async () => (await storeP).gps ?? null,
   onArrive: dd => { if (dd.id) showSpot(dd.id); },
+  onState: st => { document.body.dataset.nav = st; post({ type: 'nav', state: st }); },
 });
 (window as any).__terra.nav = nav;
 if (Q.get('follow')) storeP.then(async st => {
@@ -428,5 +436,51 @@ const enterFromWelcome = (a?: 'feed' | 'add' | { fly: [number, number] }) => {
   else if (a === 'add') { showMap(); $('b-add').click(); }
   else if (a && typeof a === 'object') { showMap(); flyToSpot(a.fly[0], a.fly[1], false); }
 };
-if (!welcomeSeen() || Q.has('welcome')) mountWelcome(enterFromWelcome);
+if (!EMBED && (!welcomeSeen() || Q.has('welcome'))) mountWelcome(enterFromWelcome);
 $('brand').addEventListener('click', () => mountWelcome(enterFromWelcome));
+
+// ---------------- Flutter programėlė (?embed=1): komandos iš programėlės ----------------
+onCommand(c => {
+  switch (c.cmd) {
+    case 'open': showSpot(String(c.id), !!c.fly); break;
+    case 'deselect': markers.select(null); embedPad = { bottom: 0, right: 0 }; resetPadding(); break;
+    case 'fly': flyToSpot(+c.lon, +c.lat, false); break;
+    case 'directions': nav.start({ lon: +c.lon, lat: +c.lat, title: String(c.title || ''), id: c.id ? String(c.id) : undefined }); break;
+    case 'locate': $('b-locate').click(); break;
+    case 'globe': $('b-globe').click(); break;
+    case 'satellite': bSat.click(); break;
+    case 'sheet': embedPad = { bottom: Math.max(0, +c.bottom || 0), right: Math.max(0, +c.right || 0) }; break;
+    case 'view': map.flyTo({ center: [+c.lon, +c.lat], zoom: +c.zoom || 14, pitch: Math.min(map.getPitch(), 45), duration: 3000, essential: true,
+      padding: c.pad ? { top: 0, left: 0, bottom: embedPad.bottom * 0.9, right: embedPad.right } : NO_PAD }); break;
+    case 'fit': map.fitBounds(c.bbox, { padding: 60, maxZoom: 15, duration: 2500 }); break;
+    case 'pins': setPins(Array.isArray(c.items) ? c.items : []); break;
+    case 'tilt': map.easeTo({ pitch: Math.max(0, Math.min(70, +c.pitch || 0)), duration: 900 }); break;
+    case 'photos': photosHidden = !c.show; showPhotos(); break;
+    case 'refresh': storeP.then(async st => { markers.setSource(await st.mapSource()); photoCount = await st.count(); showCount(); post({ type: 'count', n: photoCount }); }); break;
+  }
+});
+if (EMBED) {
+  const cam = () => { const c = map.getCenter(); post({ type: 'camera', zoom: Math.round(map.getZoom() * 10) / 10, sat: globe.isSatellite(), lon: +c.lng.toFixed(5), lat: +c.lat.toFixed(5), pitch: Math.round(map.getPitch()) }); };
+  map.on('moveend', cam); map.on('load', cam);
+}
+
+// Programėlės „akis“: nuotraukų žymekliai paslepiami, kad matytųsi švarus žemėlapis
+let photosHidden = false;
+function showPhotos() {
+  for (const l of ['spot-clusters', 'spot-points', 'spot-local']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', photosHidden ? 'none' : 'visible');
+}
+map.on('styledata', () => { if (photosHidden) showPhotos(); });
+
+// Programėlės asmeniniai taškai (Add Pin, Park Car, telefone pridėtos vietos): paprasti žymekliai su ženkliuku
+const pinMarkers = new Map<string, maplibregl.Marker>();
+function setPins(items: { id: string; lon: number; lat: number; icon?: string; label?: string; img?: string }[]) {
+  const keep = new Set(items.map(p => String(p.id)));
+  for (const [id, m] of pinMarkers) if (!keep.has(id)) { m.remove(); pinMarkers.delete(id); }
+  for (const p of items) {
+    const id = String(p.id); pinMarkers.get(id)?.remove();
+    const el = document.createElement('button'); el.className = 'app-pin'; el.type = 'button';
+    el.innerHTML = `${p.img ? `<i style="background-image:url('${esc(p.img)}')"></i>` : `<b>${esc(p.icon || '📌')}</b>`}${p.label ? `<span>${esc(p.label)}</span>` : ''}`;
+    el.addEventListener('click', e => { e.stopPropagation(); post({ type: 'pin', id }); });
+    pinMarkers.set(id, new maplibregl.Marker({ element: el, anchor: 'bottom', opacity: '1', opacityWhenCovered: '1' }).setLngLat([+p.lon, +p.lat]).addTo(map));
+  }
+}

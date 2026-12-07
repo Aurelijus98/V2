@@ -18,6 +18,8 @@ export interface NavDeps {
   toast(msg: string, ms?: number): void;
   onArrive?(d: NavDest): void;
   onFly?(d: NavDest): void;
+  /** Būsenos pokytis (Flutter programėlė slepia savo juostas navigacijos metu). */
+  onState?(s: string): void;
 }
 export interface Navigation { start(d: NavDest): void; stop(): void; active(): boolean }
 
@@ -153,7 +155,9 @@ export function createNavigation(d: NavDeps): Navigation {
   }
 
   // ---------- UI ----------
+  let lastState = '';
   function render() {
+    if (state !== lastState) { lastState = state; d.onState?.(state); }
     document.body.classList.toggle('nav-on', state !== 'idle');
     document.body.classList.toggle('nav-driving', state === 'nav');
     top.hidden = state !== 'nav';

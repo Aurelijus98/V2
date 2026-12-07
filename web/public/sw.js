@@ -1,6 +1,6 @@
 // Terra service worker: app shell + map tile cache + photo cache (offline / faster repeat visits).
 // Every runtime cache is capped, so storage stays bounded however much someone browses.
-const V = 'terra-v6', TILES = 'terra-tiles-v1', IMGS = 'terra-img-v1';
+const V = 'terra-v7', TILES = 'terra-tiles-v1', IMGS = 'terra-img-v1';
 const LIMITS = { [TILES]: 2000, [IMGS]: 400 };
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html']))); });
 self.addEventListener('activate', e => e.waitUntil((async () => {
@@ -14,6 +14,7 @@ self.addEventListener('fetch', e => {
   const req = e.request; if (req.method !== 'GET') return;
   const url = req.url;
   if (url.includes('/api/') || url.includes('/tiles/spots/')) return; // live data: always the network (HTTP cache still applies)
+  if (new URL(url).pathname.includes('/app/')) return; // the Flutter app (…/app/) has its own service worker
   const bucket = isTile(url) ? TILES : isImg(url) ? IMGS : /\/assets\//.test(url) ? V : null;
   if (bucket) {
     e.respondWith((async () => {

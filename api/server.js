@@ -195,8 +195,9 @@ app.get('/api/health', async () => { await db.query('SELECT 1'); return { ok: tr
 
 app.get('/api/stats', async (req, reply) => {
   const stats = await statCache('stats', 60_000, async () => {
-    const { rows } = await db.query('SELECT count(*)::int AS spots FROM spots WHERE NOT hidden');
-    return rows[0];
+    const { rows } = await db.query('SELECT category, count(*)::int AS n FROM spots WHERE NOT hidden GROUP BY category');
+    const categories = Object.fromEntries(rows.map(r => [r.category, r.n]));
+    return { spots: rows.reduce((a, r) => a + r.n, 0), categories };
   });
   reply.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=600');
   return stats;
@@ -276,6 +277,20 @@ async function spotsByIds(ids) {
   const by = new Map(rows.map(r => [r.id, r]));
   return ids.map(id => by.get(id)).filter(Boolean);
 }
+
+// Search by name: prefix matches first, then the closest spellings, then the most liked. Public, cacheable.
+app.get('/api/search', { config: { rateLimit: { max: 600, timeWindow: '1 hour' } } }, async (req, reply) => {
+  const q = String(req.query.q ?? '').trim().toLowerCase().slice(0, 80);
+  const limit = Math.min(Math.max(1, Number(req.query.limit) || 8), 20);
+  if (q.length < 2) return { items: [] };
+  const like = q.replace(/[\\%_]/g, '\\$&');
+  const { rows } = await db.query(`SELECT ${PUBLIC_COLS}, ST_X(s.public_geom) AS lon, ST_Y(s.public_geom) AS lat, NULL::float8 AS distance
+    FROM spots s LEFT JOIN users u ON u.id = s.user_id
+    WHERE NOT s.hidden AND lower(s.title) LIKE $1
+    ORDER BY (lower(s.title) LIKE $2) DESC, similarity(lower(s.title), $3) DESC, s.score DESC LIMIT $4`, ['%' + like + '%', like + '%', q, limit]);
+  reply.header('Cache-Control', PUBLIC);
+  return { items: rows };
+});
 
 app.get('/api/spots/:id', async (req, reply) => {
   if (!isId(req.params.id)) return reply.code(400).send({ error: 'bad id' });

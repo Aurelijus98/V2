@@ -1,0 +1,39 @@
+name: veromaps
+description: "VeroMaps – discover secret places and their stories"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+  # the 3D globe: our MapLibre GL JS map, embedded (WebView on phones, iframe on web)
+  webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.14.1
+  webview_flutter_wkwebview: ^3.27.2
+  web: ^1.1.2
+  http: ^1.6.0
+  cached_network_image: ^4.1.1
+  flutter_svg: ^2.2.0
+  share_plus: ^13.3.1
+  url_launcher: ^6.3.3
+  shared_preferences: ^2.5.6
+  geolocator: ^14.1.2
+  pointer_interceptor: ^0.10.1
+  image_picker: ^1.2.4
+  exif: ^3.3.0
+  image: ^4.13.1
+  http_parser: ^4.1.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/

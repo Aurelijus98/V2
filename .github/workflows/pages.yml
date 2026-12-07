@@ -30,6 +30,19 @@ jobs:
           # Settings → Secrets and variables → Actions → Variables
           VITE_PROTOMAPS_KEY: ${{ vars.PROTOMAPS_KEY }}
           VITE_PMTILES_URL: ${{ vars.PMTILES_URL }}
+      # The Flutter app (same app as Android/iOS) → …/app/. It shows the globe above from ../ (?embed=1).
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+          cache: true
+      - name: Flutter web app
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build web --release --no-web-resources-cdn --base-href "/${{ github.event.repository.name }}/app/" \
+            --dart-define=MAP_URL=../ --dart-define=APP_VERSION=1.0.${{ github.run_number }}
+          cp -r build/web ../web/dist/app
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

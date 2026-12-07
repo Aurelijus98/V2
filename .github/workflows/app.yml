@@ -1,0 +1,78 @@
+name: Build the VeroMaps app (Android APK, iOS)
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/app.yml']
+  workflow_dispatch:
+permissions:
+  contents: write   # publishes the APK as the "app-latest" release
+concurrency:
+  group: app
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+          cache: true
+      # Optional fixed signing key (Settings → Secrets → Actions): ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+      # ANDROID_KEY_ALIAS. Without them the APK is debug-signed: it installs fine, but updates may need a reinstall.
+      - name: Signing key
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > app/android/app/release.jks
+            printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KS_PASS" "$KS_ALIAS" "$KS_PASS" > app/android/key.properties
+          fi
+      - name: Build APK
+        working-directory: app
+        # API_BASE (Settings → Variables) – our server; empty = demo mode with the sample places, like the GitHub Pages site
+        run: |
+          flutter pub get
+          flutter build apk --release --build-number=${{ github.run_number }} \
+            --dart-define=API_BASE=${{ vars.API_BASE }} \
+            --dart-define=MAP_URL=${{ vars.MAP_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }} \
+            --dart-define=APP_VERSION=1.0.${{ github.run_number }}
+          cp build/app/outputs/flutter-apk/app-release.apk veromaps.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veromaps-apk
+          path: app/veromaps.apk
+      - name: Publish for phone download (release "app-latest")
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view app-latest >/dev/null 2>&1 || gh release create app-latest --prerelease --title "VeroMaps app (latest build)" \
+            --notes "Android: download veromaps.apk on your phone and open it (allow installing from your browser). Built automatically from main."
+          gh release upload app-latest app/veromaps.apk --clobber
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+          cache: true
+      # Unsigned build: proves the iOS app compiles. Installing on an iPhone needs an Apple developer account
+      # (TestFlight / App Store signing), which is the next step.
+      - name: Build iOS (no code signing)
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign --build-number=${{ github.run_number }} \
+            --dart-define=API_BASE=${{ vars.API_BASE }} \
+            --dart-define=MAP_URL=${{ vars.MAP_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}

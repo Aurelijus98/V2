@@ -35,6 +35,7 @@ services:
       MATRIX_URL: http://synapse:8008
       MATRIX_SERVER_NAME: ${MATRIX_SERVER_NAME:-veromaps.local}
       MATRIX_JWT_SECRET: ${MATRIX_JWT_SECRET:-change-me-in-dot-env}
+      MATRIX_PUBLIC_URL: ${MATRIX_PUBLIC_URL:-}   # empty = same address as the API (nginx forwards /_matrix/)
     volumes: [uploads:/data/uploads]
     depends_on: { db: { condition: service_healthy } }
     restart: unless-stopped

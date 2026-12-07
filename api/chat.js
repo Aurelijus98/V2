@@ -51,6 +51,12 @@ export function registerChat(app, db, { needUser }) {
     for (const c of loadChannels()) {
       const alias = `#${c.slug}:${MATRIX_SERVER_NAME}`;
       let roomId = await mx('/directory/room/' + encodeURIComponent(alias), { token: bot.access_token }).then(r => r.room_id, e => { if (e.status === 404) return null; throw e; });
+      // Self-healing: a channel whose creation was cut short (alias exists, room has no join rules) cannot be joined → recreate it
+      if (roomId && !(await mx(`/rooms/${encodeURIComponent(roomId)}/state/m.room.join_rules`, { token: bot.access_token }).then(r => r.join_rule === 'public', () => false))) {
+        log.warn(`chat: channel ${alias} is broken, recreating it`);
+        await mx('/directory/room/' + encodeURIComponent(alias), { token: bot.access_token, method: 'DELETE' }).catch(() => {});
+        roomId = null;
+      }
       if (!roomId) {
         roomId = (await mx('/createRoom', { token: bot.access_token, method: 'POST', body: {
           preset: 'public_chat', visibility: 'public', room_alias_name: c.slug, name: c.name, topic: c.topic,
@@ -95,7 +101,8 @@ export function registerChat(app, db, { needUser }) {
     if (!ready) return reply.code(503).send({ error: 'Chat server is not available' });
     reply.header('cache-control', 'no-store');
     const local = localpart(req.user.id);
-    return { jwt: jwt(local, 120), user_id: mxid(local), server: MATRIX_SERVER_NAME, name: req.user.display_name || 'Explorer' };
+    // homeserver: where the app talks to Matrix. Empty = the same address as the API (nginx forwards /_matrix/).
+    return { jwt: jwt(local, 120), user_id: mxid(local), server: MATRIX_SERVER_NAME, homeserver: process.env.MATRIX_PUBLIC_URL || '', name: req.user.display_name || 'Explorer' };
   });
 
   app.get('/api/chat/channels', async (req, reply) => {

@@ -126,7 +126,8 @@ API:
 Public, cacheable by nginx and a CDN (no per-user data):
 - `GET /tiles/spots/{z}/{x}/{y}`: Mapbox Vector Tile, layer `spots`; features `{n, id, thumb, color, count, ez}` (`count > 1` = cluster, `ez` = zoom that splits it)
 - `GET /api/feed?sort=hot|new|top|near&category=&lat=&lon=&cursor=&limit=` → `{items, next}`; pass `next` back as `cursor` (keyset pagination)
-- `GET /api/stats` → `{spots}`
+- `GET /api/stats` → `{spots, categories: {category: count}}`
+- `GET /api/search?q=&limit=` → `{items}` places by name (trigram index: prefix matches first, then closest spellings, then the most liked)
 
 Per user (bearer token):
 - `GET /api/me/votes?ids=a,b,c` → `{id: 1|-1}` (my votes for a feed page)
@@ -163,6 +164,18 @@ Measured with 200,000 spots and 50,000 users in PostGIS 16 (4-core machine):
 - **set `MATRIX_SERVER_NAME` (permanent, part of every chat id) and `MATRIX_JWT_SECRET` in `.env` before the first start**.
 
 API: `GET /api/chat/status`, `POST /api/chat/login` → `{jwt, user_id}` (then `POST /_matrix/client/v3/login {type: "org.matrix.login.jwt", token}`), `GET /api/chat/channels`, `POST /api/chat/contact {comment_id}` → `{user_id, name}` (message a comment's author).
+
+## The app (Flutter: web, Android, iOS)
+`app/` is the VeroMaps app in Flutter – one codebase for the browser, Android and iPhone. The 3D globe is this website's map, embedded (`?embed=1`); everything around it is Flutter.
+- **Web**: GitHub Pages builds it into `/app/` (e.g. https://aurelijus98.github.io/V2/app/).
+- **Android**: every push to `main` builds an APK and publishes it as the release `app-latest` (`veromaps.apk`). Optional secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` give it a fixed signing key.
+- **iOS**: built without signing on every push (an Apple developer account is needed to install it).
+- **Server**: build with `--dart-define=API_BASE=https://your.server/` (Actions variable `API_BASE`). Without it the app runs in demo mode with the sample places, like the static site.
+- Weather: Open-Meteo. Place search: Photon (`--dart-define=PHOTON_URL=…` for our own instance). Chat: our Matrix server (`MATRIX_PUBLIC_URL` if it is not behind the same address as the API).
+
+```
+cd app && flutter pub get && flutter run -d chrome --dart-define=MAP_URL=http://localhost:5173/
+```
 
 ## Next steps
 See [docs/ROADMAP.md](docs/ROADMAP.md): the move to one Flutter app (web, Android, iOS), the chat screen, the Tesla-style driving view, address search (Photon now, Pelias later) and the server stack plan.
