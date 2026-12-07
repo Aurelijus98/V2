@@ -134,6 +134,7 @@ Per user (bearer token):
 - `GET /api/spots/:id` (exact location and `my_vote` for its author)
 - `POST /api/spots` multipart: `title, description, author, lat, lon, category, approx, taken_at, photo` (rate limit 20/h/IP, 20 MB)
 - `POST /api/spots/:id/vote {value}`, `GET|POST /api/spots/:id/comments`, `POST /api/auth/guest`, `GET|PATCH /api/me`, `POST /api/report`
+- `POST /api/map-report {kind: error|place, topic, name, note, lat, lon}` → a map error or a missing place for moderators (`map_reports` table)
 
 ## Performance at scale
 Measured with 200,000 spots and 50,000 users in PostGIS 16 (4-core machine):
