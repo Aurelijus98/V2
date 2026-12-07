@@ -314,6 +314,10 @@ body.nav-driving #brand,body.nav-driving #tabs,body.nav-driving .maplibregl-ctrl
 #nav-speed .sl b{font-size:22px;font-weight:800;color:#111;letter-spacing:-.5px}
 #nav-speed .sl small{position:absolute;bottom:-10px;right:-8px;font-size:16px}
 #nav-speed .sl.end{border-color:#888}
+#nav-speed .sl.def{border-color:#f0797c;box-shadow:0 6px 18px rgba(0,0,0,.4),inset 0 0 0 2px #fff}
+#nav-speed .sl i{position:absolute;bottom:7px;font-size:8.5px;font-style:normal;font-weight:700;color:#444}
+#nav-speed .sl.park{border-radius:12px;border-color:#fff;background:#2563eb}#nav-speed .sl.park b{color:#fff}
+#nav-speed .why{max-width:112px;padding:3px 8px;border-radius:9px;background:rgba(15,19,32,.88);color:#fff;font-size:10.5px;line-height:1.25;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,.35)}
 #nav-speed .cur{min-width:58px;padding:6px 8px;border-radius:14px;background:#0f1320;border:1px solid rgba(255,255,255,.12);text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.4)}
 #nav-speed .cur b{display:block;font-size:22px;font-weight:800;line-height:1;color:#fff}
 #nav-speed .cur small{font-size:10.5px;color:var(--muted)}

@@ -3,7 +3,9 @@
 // (tas pats, kurį naudoja openstreetmap.org; tinka demo/nedideliam srautui). Pirmas veikiantis įsimenamas.
 // Transporto profiliai: pėsčiomis, dviračiu (miesto / plento / kalnų / el.), automobiliu, motociklu, mopedu,
 // kemperiu ir sunkvežimiu – su aukščiu, pločiu, ilgiu, svoriu, ašies apkrova ir pavojingais kroviniais (žemi tiltai,
-// svorio ribos ir draudimai sunkvežimiams apvažiuojami). Greičio ribos ir valstybių sienos – iš tų pačių OSM duomenų.
+// svorio ribos ir draudimai sunkvežimiams apvažiuojami). Greičio ribos (limits.ts) ir valstybių sienos – iš tų pačių OSM duomenų.
+import { keepTag, type EdgeInfo } from './limits';
+
 export type Mode = 'pedestrian' | 'bicycle' | 'auto';
 export type LngLat = [number, number];
 export type VehicleKind = 'car' | 'motorcycle' | 'moped' | 'camper' | 'truck';
@@ -44,7 +46,7 @@ export interface Route {
   tolls: boolean; highways: boolean; ferry: boolean; restricted: boolean; admins: Admin[]; crossings: Crossing[]; router: string;
   stages: number; // >1 – ilga kelionė dviračiu/pėsčiomis, suplanuota etapais (serverio vienos užklausos riba)
 }
-export interface Limit { from: number; to: number; kph: number } // m nuo maršruto pradžios; kph 0 – nežinoma, 999 – be ribos
+export interface Limit { from: number; to: number; edge: EdgeInfo } // m nuo maršruto pradžios; riba – limitFor(edge, transportas, laikas)
 
 const PUBLIC = 'https://valhalla1.openstreetmap.de/route';
 let preferred: string | null = null;
@@ -232,28 +234,72 @@ export function explain(e: RouteError, p: Profile, beeline: number): { title: st
   }
 }
 
-/** Greičio ribos maršruto atkarpai [from, from+len] (m) – Valhalla trace_attributes ant to paties maršruto („edge_walk“). */
+/** Greičio ribų duomenys maršruto atkarpai [from, from+len] (m): Valhalla trace_attributes ant to paties maršruto („edge_walk“) –
+ *  ženklas, kelio klasė, šalis, tankis, OSM kelio ID; tada tų kelių OSM žymos (sąlyginės ribos, sunkiesiems, „LT:urban“) per Overpass.
+ *  Pati riba skaičiuojama važiuojant (limits.ts limitFor) – priklauso nuo laiko, sezono ir transporto. */
 export async function getLimits(r: Route, from: number, len = 60000, signal?: AbortSignal): Promise<Limit[]> {
   let i0 = 0; while (i0 < r.cum.length - 1 && r.cum[i0 + 1] < from - 30) i0++;
   let i1 = i0; while (i1 < r.cum.length - 1 && r.cum[i1 + 1] <= from + len) i1++;
   if (i1 < r.cum.length - 1 && i1 - i0 < 2) i1 = Math.min(r.cum.length - 1, i0 + 2);
   if (i1 <= i0) return [];
-  const body = JSON.stringify({ encoded_polyline: encode6(r.coords.slice(i0, i1 + 1)), ...costingFor(r.profile), shape_match: 'edge_walk',
-    filters: { attributes: ['edge.speed_limit', 'edge.length'], action: 'include' } });
-  // text/plain – „paprasta“ užklausa be CORS preflight; Valhalla JSON skaito nepriklausomai nuo tipo
-  const res = await fetch(r.router.replace(/\/route(\?.*)?$/, '/trace_attributes'), { method: 'POST', body, headers: { 'content-type': 'text/plain' }, signal: signal ?? AbortSignal.timeout(15000) });
-  const j: any = await res.json().catch(() => null);
-  if (!res.ok || !Array.isArray(j?.edges)) throw new Error('no speed limits');
+  const url = r.router.replace(/\/route(\?.*)?$/, '/trace_attributes');
+  const ask = async (attributes: string[]) => {
+    const body = JSON.stringify({ encoded_polyline: encode6(r.coords.slice(i0, i1 + 1)), ...costingFor(r.profile), shape_match: 'edge_walk', filters: { attributes, action: 'include' } });
+    // text/plain – „paprasta“ užklausa be CORS preflight; Valhalla JSON skaito nepriklausomai nuo tipo
+    const res = await fetch(url, { method: 'POST', body, headers: { 'content-type': 'text/plain' }, signal: signal ?? AbortSignal.timeout(15000) });
+    const j: any = await res.json().catch(() => null);
+    return res.ok && Array.isArray(j?.edges) ? j : null;
+  };
+  // senesnis Valhalla gali nežinoti kai kurių laukų – tada tik ženklas ir ilgis
+  const j = await ask(TRACE_FULL) ?? await ask(['edge.speed_limit', 'edge.length']);
+  if (!j) throw new Error('no speed limits');
+  const ids = [...new Set<number>(j.edges.map((e: any) => +e.way_id).filter((x: number) => x > 0))];
+  if (ids.length) await fetchWayTags(ids, signal).catch(() => {}); // be žymų – Valhalla ženklas ir numatytosios taisyklės
   const span = r.cum[i1] - r.cum[i0], total = j.edges.reduce((s: number, e: any) => s + (+e.length || 0), 0) * 1000 || span;
-  const k = span / total, out: Limit[] = [];
-  let a = r.cum[i0];
+  const k = span / total, out: Limit[] = [], admins: any[] = j.admins || [];
+  let a = r.cum[i0], cc = countryAt(r, a);
   for (const e of j.edges) {
-    const L = (+e.length || 0) * 1000 * k, kph = e.speed_limit === 'unlimited' ? 999 : +e.speed_limit || 0;
+    const L = (+e.length || 0) * 1000 * k;
+    const ai = e.end_node?.admin_index;
+    cc = (ai != null && admins[ai]?.country_code ? String(admins[ai].country_code).toUpperCase() : '') || countryAt(r, a + L / 2) || cc;
+    const edge: EdgeInfo = {
+      cc, roadClass: e.road_class || '', use: e.use || 'road',
+      posted: e.speed_limit === 'unlimited' ? 999 : +e.speed_limit || 0, truckPosted: +e.truck_speed || undefined,
+      density: e.density, unpaved: !!e.unpaved, lanes: e.lane_count, forward: e.forward,
+      tags: e.way_id ? wayTags.get(+e.way_id) : undefined,
+    };
     const prev = out[out.length - 1];
-    if (prev && prev.kph === kph) prev.to = a + L; else out.push({ from: a, to: a + L, kph });
+    if (prev && sameEdge(prev.edge, edge)) prev.to = a + L; else out.push({ from: a, to: a + L, edge });
     a += L;
   }
   return out;
+}
+const TRACE_FULL = ['edge.speed_limit', 'edge.length', 'edge.way_id', 'edge.road_class', 'edge.use', 'edge.density', 'edge.unpaved', 'edge.lane_count',
+  'edge.truck_speed', 'edge.forward', 'node.admin_index', 'admin.country_code'];
+const sameEdge = (a: EdgeInfo, b: EdgeInfo) => a.tags === b.tags && a.cc === b.cc && a.posted === b.posted && a.truckPosted === b.truckPosted && a.roadClass === b.roadClass
+  && a.use === b.use && a.unpaved === b.unpaved && a.lanes === b.lanes && a.forward === b.forward && (a.density ?? 0) >= 9 === (b.density ?? 0) >= 9;
+/** Šalis maršruto vietoje (pagal sienų kirtimus), kai Valhalla jos atkarpai nenurodė. */
+function countryAt(r: Route, along: number): string {
+  let cc = r.crossings[0]?.from.code || r.admins[0]?.code || '';
+  for (const x of r.crossings) if (r.cum[x.at] <= along) cc = x.to.code; else break;
+  return cc;
+}
+
+// OSM kelių žymos (Overpass API): tik greičio ribai reikalingos, atmintyje visai sesijai
+const OVERPASS = (import.meta.env.VITE_OVERPASS_URL as string | undefined) || 'https://overpass-api.de/api/interpreter';
+const wayTags = new Map<number, Record<string, string>>();
+async function fetchWayTags(ids: number[], signal?: AbortSignal) {
+  const need = ids.filter(id => !wayTags.has(id));
+  for (let i = 0; i < need.length; i += 400) {
+    const part = need.slice(i, i + 400);
+    // x-www-form-urlencoded – paprasta užklausa (be preflight); Overpass leidžia CORS
+    const res = await fetch(OVERPASS, { method: 'POST', body: 'data=' + encodeURIComponent(`[out:json][timeout:25];way(id:${part.join(',')});out tags;`),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' }, signal: signal ?? AbortSignal.timeout(20000) });
+    if (!res.ok) throw new Error('overpass ' + res.status);
+    const j: any = await res.json();
+    for (const el of j.elements || []) if (el.type === 'way') wayTags.set(el.id, Object.fromEntries(Object.entries(el.tags || {}).filter(([k]) => keepTag(k))) as Record<string, string>);
+    for (const id of part) if (!wayTags.has(id)) wayTags.set(id, {});
+  }
 }
 
 export function encode6(pts: LngLat[]): string {

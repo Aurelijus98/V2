@@ -21,7 +21,7 @@ The whole app is moving to **Flutter** (one codebase: web, Android, iOS), in `ap
 ## Next, in Flutter
 1. **Tesla-style driving view**:
    - done: 3D vehicle models (GLB: car, camper, truck, motorcycle) instead of the dot, a camera that pulls back at motorway speed and zooms in before turns, a smooth position between GPS fixes;
-   - next – exact speed limits: the posted limit from OpenStreetMap, otherwise the country's rules for the road type (motorway, rural road, built-up area, living street, parking area) and the vehicle (car, camper, truck, motorcycle, moped), including limits that depend on the time of day or the season (for example Lithuanian motorways: 130 km/h in summer, 110 km/h from November to March).
+   - done – exact speed limits (more countries can be added to `web/src/nav/limits.ts`): the posted limit from OpenStreetMap, otherwise the country's rules for the road type (motorway, expressway, dual carriageway, rural road, built-up area, living street; parking areas are marked and take the limit from signs) and the vehicle (up to 3.5 t, over 3.5 t, over 7.5 t), including limits that depend on the time of day or the season (for example Lithuanian motorways: 130 km/h in summer, 110 km/h from November to March).
 2. **Push notifications** (ntfy + Matrix Sygnal): new messages, replies, parking meter reminders when the app is closed.
 3. **Following**: follow people and see their new places in Explore.
 

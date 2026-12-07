@@ -10,6 +10,7 @@ import type { GpsApi } from '../spots/store';
 import { getRoute, getLimits, explain, greatCircle, countryName, compass, snap, dist, bearing, fmtDist, fmtTime, arrowFor, flag, vehicleOf, defaultProfile, vehicleCap,
   VEHICLES, BIKES, VIGNETTE, RouteError, type Route, type Mode, type LngLat, type Profile, type VehicleKind, type BikeType, type Limit, type Lane } from './route';
 import { createVehicle } from './vehicle';
+import { limitFor, type LimitInfo } from './limits';
 
 export interface NavDest { lon: number; lat: number; title: string; id?: string }
 export interface NavDeps {
@@ -373,22 +374,33 @@ export function createNavigation(d: NavDeps): Navigation {
     catch { if (r === route) limitsTo = from + 60000; } // nėra paslaugos – ženklo nerodom
     finally { limitsBusy = false; renderSpeed(); }
   }
-  function limitHere() {
+  /** Riba čia ir dabar: ženklas, sąlyginė (laikas/sezonas/svoris) arba šalies taisyklė – perskaičiuojama kiekvieną kartą. */
+  function limitNow(): (LimitInfo & { cc: string }) | null {
     const l = limits.find(x => along >= x.from && along < x.to);
-    return l?.kph ?? 0;
+    return l ? { ...limitFor(l.edge, { kind: prof.vehicle.kind, weight: prof.vehicle.weight }, new Date()), cc: l.edge.cc } : null;
   }
   function renderSpeed() {
     if (state !== 'nav' || mode !== 'auto') { speedo.hidden = true; return; }
-    const posted = limitHere(), cap = vehicleCap(prof);
-    const lim = posted && posted < 999 ? (cap ? Math.min(posted, cap) : posted) : cap && posted === 999 ? cap : 0;
-    const kmh = Math.round(speed * 3.6);
-    if (!lim && kmh < 3) { speedo.hidden = true; return; }
+    const L = limitNow(), cap = vehicleCap(prof), mph = L?.mph ?? false;
+    const conv = (kph: number) => Math.round(mph ? kph / 1.609344 : kph), unit = mph ? 'mph' : 'km/h';
+    // transporto „lubos“ (sunkvežimis 90, mopedas 45 …), jei mažesnės už kelio ribą
+    const capped = !!cap && (!L?.kph || L.kph > cap);
+    const lim = capped ? cap : L?.kph ?? 0;
+    const kmh = Math.round(speed * 3.6), park = !lim && L?.note === 'Parking area';
+    if (!lim && !park && kmh < 3) { speedo.hidden = true; return; }
     speedo.hidden = false;
     speedo.style.setProperty('--np-h', (panel.getBoundingClientRect().height || 120) + 'px');
-    const over = lim > 0 && kmh > lim + Math.max(3, lim * 0.05);
+    const over = lim > 0 && lim < 999 && kmh > lim + Math.max(3, lim * 0.05);
     speedo.className = over ? 'over' : '';
-    speedo.innerHTML = `${lim ? `<div class="sl${cap && lim === cap && (!posted || posted > cap) ? ' cap' : ''}" title="Speed limit"><b>${lim}</b>${cap && lim === cap && (!posted || posted > cap) ? `<small>${VEHICLES[prof.vehicle.kind].icon}</small>` : ''}</div>`
-      : posted === 999 ? '<div class="sl end"><b>∞</b></div>' : ''}${kmh >= 3 ? `<div class="cur"><b>${kmh}</b><small>km/h</small></div>` : ''}`;
+    let sign = '', why = '';
+    if (capped) { sign = `<div class="sl cap" title="Your vehicle's top speed"><b>${conv(cap)}</b><small>${VEHICLES[prof.vehicle.kind].icon}</small></div>`; why = 'Your max'; }
+    else if (lim >= 999) { sign = '<div class="sl end" title="No speed limit"><b>∞</b></div>'; why = L?.advisory ? `${conv(L.advisory)} advised` : ''; }
+    else if (lim && L) {
+      sign = `<div class="sl${L.src === 'default' ? ' def' : ''}" title="${L.src === 'default' ? 'Default limit for this road (no sign in the map data)' : 'Speed limit'}"><b>${L.show}</b>${mph ? '<i>mph</i>' : ''}</div>`;
+      why = (L.src === 'default' ? flag(L.cc) + ' ' : '') + L.note;
+    } else if (park) { sign = '<div class="sl park" title="Parking area"><b>P</b></div>'; why = 'Parking area'; }
+    const wet = !capped && L?.wet ? ` · 🌧 ${conv(L.wet)}` : '';
+    speedo.innerHTML = `${sign}${why || wet ? `<small class="why">${esc(why.trim())}${wet}</small>` : ''}${kmh >= 3 ? `<div class="cur"><b>${conv(kmh)}</b><small>${unit}</small></div>` : ''}`;
   }
   function checkBorder() {
     if (!route || !route.crossings.length) return;
@@ -508,7 +520,7 @@ export function createNavigation(d: NavDeps): Navigation {
   function followCam(t: number, dt: number, v: number) {
     const k = (tau: number) => 1 - Math.exp(-dt / tau);
     // greitkelyje kamera lieka atitraukta ir spūstyje (pagal leistiną greitį), kad matytųsi nuvažiavimai
-    const kmh = v * 3.6, posted = limitHere();
+    const kmh = v * 3.6, posted = limitNow()?.kph ?? 0;
     const want = driving() && kmh > 8 && posted ? Math.max(kmh, 0.7 * (posted >= 999 ? 130 : posted)) : kmh;
     cKmh += (want - cKmh) * k(3);
     const g = camTargets(v), tn = turnNear(v);

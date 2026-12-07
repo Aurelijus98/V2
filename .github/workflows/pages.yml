@@ -24,7 +24,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci && npm run build
+      - run: npm ci && npm test && npm run build
         working-directory: web
         env:
           # Settings → Secrets and variables → Actions → Variables

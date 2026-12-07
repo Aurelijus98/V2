@@ -88,6 +88,7 @@ class SourcesPage extends StatelessWidget {
     ('Weather & air quality', 'Open-Meteo · CC BY 4.0', 'https://open-meteo.com/'),
     ('Place search', 'Photon by komoot · OpenStreetMap data', 'https://photon.komoot.io/'),
     ('Routing', 'Valhalla · OpenStreetMap data', 'https://github.com/valhalla/valhalla'),
+    ('Speed limit details', 'Overpass API · OpenStreetMap data', 'https://overpass-api.de/'),
     ('Chat', 'Matrix · Synapse', 'https://matrix.org/'),
     ('Map engine', 'MapLibre GL JS · BSD-3-Clause', 'https://maplibre.org/'),
     ('App framework', 'Flutter · BSD-3-Clause', 'https://flutter.dev/'),
