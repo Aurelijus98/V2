@@ -101,7 +101,7 @@ void toast(BuildContext context, String msg, {int ms = 2600}) {
     behavior: SnackBarBehavior.floating,
     backgroundColor: const Color(0xEE141A2C),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-    margin: const EdgeInsets.fromLTRB(40, 0, 40, 110),
+    margin: const EdgeInsets.fromLTRB(40, 0, 40, 160), // virš ＋ mygtuko ir apatinės juostos
   ));
 }
 

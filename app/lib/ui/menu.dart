@@ -78,8 +78,8 @@ class AppDrawer extends StatelessWidget {
 class SourcesPage extends StatelessWidget {
   const SourcesPage({super.key});
   static const _items = [
-    ('Map data', '© OpenStreetMap contributors · ODbL', 'https://www.openstreetmap.org/copyright'),
-    ('Map tiles', 'OpenFreeMap · Protomaps', 'https://openfreemap.org/'),
+    ('Map', 'Protomaps vector tiles', 'https://protomaps.com/'),
+    ('Map data licence', '© OpenStreetMap contributors · ODbL (required attribution)', 'https://www.openstreetmap.org/copyright'),
     ('Terrain', 'Mapterhorn elevation tiles', 'https://mapterhorn.com/'),
     ('Satellite imagery', 'Esri World Imagery', 'https://www.esri.com/'),
     ('Day & night imagery', 'NASA GIBS', 'https://earthdata.nasa.gov/gibs'),

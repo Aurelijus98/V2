@@ -246,7 +246,7 @@ class _ShellState extends State<Shell> {
     if (t != Tab.map) map.deselect();
   }
 
-  // ---------- vietos parinkimas žemėlapyje (Add Pin, Pick on map, OSM pastabos) ----------
+  // ---------- vietos parinkimas žemėlapyje (Add Pin, Pick on map, pranešimai apie žemėlapį) ----------
   Future<({double lat, double lon})?> _pickLocation(String title, String button) {
     _pick?.done.complete(null);
     final p = _Pick(title, button);
@@ -281,8 +281,14 @@ class _ShellState extends State<Shell> {
       case AddAction.suggest:
       case AddAction.report:
         final p = await _pickLocation(a == AddAction.suggest ? 'Move the map to the missing place' : 'Move the map to the mistake', 'Continue');
-        if (p != null) await openOsmNote(p.lat, p.lon);
+        if (p == null || !mounted) return;
+        await _report(a == AddAction.suggest, p.lat, p.lon);
     }
+  }
+
+  Future<void> _report(bool place, double lat, double lon) async {
+    final sent = await mapReportSheet(context, store, place: place, lat: lat, lon: lon);
+    if (sent && mounted) toast(context, store.online ? 'Thanks – a moderator will check it' : 'Saved on this device (demo has no server)');
   }
 
   Future<void> _addSpot(SpotDraft d) async {
@@ -350,7 +356,7 @@ class _ShellState extends State<Shell> {
                 return const ShareResult('', ShareResultStatus.success);
               });
             }),
-            ListTile(leading: const Text('⚠️', style: TextStyle(fontSize: 22)), title: const Text('Report a map error here'), onTap: () { Navigator.pop(c); openOsmNote(map.lat!, map.lon!); }),
+            ListTile(leading: const Text('⚠️', style: TextStyle(fontSize: 22)), title: const Text('Report a map error here'), onTap: () { Navigator.pop(c); _report(false, map.lat!, map.lon!); }),
           ],
           const SizedBox(height: 8),
         ])),

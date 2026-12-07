@@ -30,6 +30,8 @@ abstract class Store {
   Future<List<Comment>> comments(String id);
   Future<Comment> comment(String id, String body);
   Future<void> report(String id, String reason);
+  /// Žemėlapio klaida (kind 'error') arba trūkstama vieta ('place') – moderatoriui
+  Future<void> mapReport({required String kind, required String topic, required String name, required String note, required double lat, required double lon});
   /// „For you“ signalai: read (sekundės ekrane), open, share, navigate, like, comment
   void track(String type, String id, [num? value]);
   /// Paieška pagal pavadinimą (paieškos laukas žemėlapyje)
@@ -168,6 +170,9 @@ class ApiStore extends Store {
 
   @override
   Future<void> report(String id, String reason) async => _req('/report', method: 'POST', body: {'spot_id': id, 'reason': reason});
+  @override
+  Future<void> mapReport({required String kind, required String topic, required String name, required String note, required double lat, required double lon}) async =>
+      _req('/map-report', method: 'POST', body: {'kind': kind, 'topic': topic, 'name': name, 'note': note, 'lat': lat, 'lon': lon});
 
   @override
   Future<List<Spot>> search(String q, {int limit = 6}) async =>
@@ -418,6 +423,14 @@ class DemoStore extends Store {
 
   @override
   Future<void> report(String id, String reason) async {}
+
+  /// Demo be serverio: pranešimas lieka šiame įrenginyje (vm:map-reports)
+  @override
+  Future<void> mapReport({required String kind, required String topic, required String name, required String note, required double lat, required double lon}) async {
+    final l = (jsonDecode(prefs.getString('vm:map-reports') ?? '[]') as List)
+      ..add({'kind': kind, 'topic': topic, 'name': name, 'note': note, 'lat': lat, 'lon': lon, 'at': DateTime.now().toUtc().toIso8601String()});
+    await prefs.setString('vm:map-reports', jsonEncode(l.length > 50 ? l.sublist(l.length - 50) : l));
+  }
 
   @override
   void track(String type, String id, [num? value]) => logEvent(type, id, value);

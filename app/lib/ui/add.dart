@@ -7,7 +7,6 @@ import 'package:geolocator/geolocator.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../data/local.dart';
 import '../data/store.dart';
@@ -50,10 +49,103 @@ Future<AddAction?> showAddMenu(BuildContext context) => showModalBottomSheet<Add
       },
     );
 
-/// Žemėlapio pataisymai ir trūkstamos vietos – tiesiai į OpenStreetMap pastabas (jas peržiūri vietiniai žemėlapininkai).
-Future<void> openOsmNote(double lat, double lon) => launchUrl(
-    Uri.parse('https://www.openstreetmap.org/note/new#map=18/${lat.toStringAsFixed(5)}/${lon.toStringAsFixed(5)}'),
-    mode: LaunchMode.externalApplication);
+// ================= Report a map error / Suggest a place =================
+// Pranešimas keliauja į mūsų serverį (moderatoriui), ne į išorines paslaugas. Demo be serverio – lieka įrenginyje.
+const _errorTopics = ['Road or path', 'Turn or one-way', 'Speed limit', 'Name or label', 'Address', 'Place closed', 'Other'];
+const _placeTopics = ['Fuel or charging', 'Food & drink', 'Shop', 'Sight or viewpoint', 'Parking', 'Other'];
+
+/// Grąžina true, jei pranešimas išsiųstas (išsaugotas).
+Future<bool> mapReportSheet(BuildContext context, Store store, {required bool place, required double lat, required double lon}) async {
+  final ok = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF111626),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+    builder: (_) => _MapReportForm(store: store, place: place, lat: lat, lon: lon),
+  );
+  return ok ?? false;
+}
+
+class _MapReportForm extends StatefulWidget {
+  final Store store;
+  final bool place;
+  final double lat, lon;
+  const _MapReportForm({required this.store, required this.place, required this.lat, required this.lon});
+  @override
+  State<_MapReportForm> createState() => _MapReportFormState();
+}
+
+class _MapReportFormState extends State<_MapReportForm> {
+  final _name = TextEditingController(), _note = TextEditingController();
+  String? _topic;
+  bool _busy = false;
+  String? _err;
+
+  bool get _ready => widget.place ? _name.text.trim().isNotEmpty : _note.text.trim().isNotEmpty;
+
+  Future<void> _send() async {
+    setState(() { _busy = true; _err = null; });
+    try {
+      await widget.store.mapReport(kind: widget.place ? 'place' : 'error', topic: _topic ?? '', name: _name.text.trim(), note: _note.text.trim(), lat: widget.lat, lon: widget.lon);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) setState(() { _busy = false; _err = e is StoreError ? e.message : 'Could not send – check the connection'; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final place = widget.place;
+    final topics = place ? _placeTopics : _errorTopics;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Center(child: Container(width: 38, height: 5, decoration: BoxDecoration(color: const Color(0x55FFFFFF), borderRadius: BorderRadius.circular(9)))),
+            const SizedBox(height: 14),
+            Row(children: [
+              Icon(place ? Icons.add_location_alt_outlined : Icons.report_outlined, color: place ? const Color(0xFFB57BFF) : C.acc2),
+              const SizedBox(width: 10),
+              Text(place ? 'Suggest a place' : 'Report a map error', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            ]),
+            const SizedBox(height: 4),
+            Text('${widget.lat.toStringAsFixed(5)}, ${widget.lon.toStringAsFixed(5)}', style: const TextStyle(color: C.muted, fontSize: 13)),
+            const SizedBox(height: 16),
+            Text(place ? 'What kind of place?' : 'What is wrong?', style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final t in topics)
+                ChoiceChip(label: Text(t), selected: _topic == t, onSelected: (v) => setState(() => _topic = v ? t : null)),
+            ]),
+            const SizedBox(height: 16),
+            if (place) ...[
+              TextField(controller: _name, maxLength: 120, textCapitalization: TextCapitalization.sentences, onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(labelText: 'Name of the place', border: OutlineInputBorder())),
+              const SizedBox(height: 6),
+            ],
+            TextField(controller: _note, maxLength: 1000, minLines: 3, maxLines: 6, textCapitalization: TextCapitalization.sentences, onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(border: const OutlineInputBorder(), alignLabelWithHint: true,
+                    labelText: place ? 'Details (optional)' : 'Describe the mistake',
+                    hintText: place ? 'Opening hours, what it offers…' : 'e.g. this road is closed, the limit here is 50, the name changed…')),
+            if (_err != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(_err!, style: const TextStyle(color: C.acc2))),
+            const SizedBox(height: 8),
+            Text(widget.store.online ? 'A moderator checks every report.' : 'Demo mode – the report is saved on this device only.',
+                style: const TextStyle(color: C.muted, fontSize: 13)),
+            const SizedBox(height: 14),
+            Row(children: [
+              Expanded(child: OutlinedButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Cancel'))),
+              const SizedBox(width: 12),
+              Expanded(child: FilledButton(onPressed: _busy || !_ready ? null : _send,
+                  child: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Send'))),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
 
 Future<({double lat, double lon})?> currentPosition(BuildContext context) async {
   try {

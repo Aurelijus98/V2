@@ -349,6 +349,19 @@ app.post('/api/report', { config: { rateLimit: { max: 30, timeWindow: '1 hour' }
   return { ok: true };
 });
 
+// Žemėlapio klaida arba trūkstama vieta – vieta, tema ir aprašymas moderatoriui
+app.post('/api/map-report', { config: { rateLimit: { max: 30, timeWindow: '1 hour' } } }, async (req, reply) => {
+  const b = req.body || {};
+  const lat = Number(b.lat), lon = Number(b.lon);
+  if (!['error', 'place'].includes(b.kind) || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180)
+    return reply.code(400).send({ error: 'bad report' });
+  const name = clean(b.name, 120), note = clean(b.note, 1000);
+  if (b.kind === 'place' ? !name : !note) return reply.code(400).send({ error: b.kind === 'place' ? 'Name required' : 'Description required' });
+  await db.query('INSERT INTO map_reports (kind, topic, name, note, geom, user_id) VALUES ($1,$2,$3,$4,ST_SetSRID(ST_MakePoint($5,$6),4326),$7)',
+    [b.kind, clean(b.topic, 40), name, note, lon, lat, req.user?.id ?? null]);
+  return { ok: true };
+});
+
 // ---------------- Sample data ----------------
 async function seed() {
   const { rows } = await db.query('SELECT count(*)::int c FROM spots');
