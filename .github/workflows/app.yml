@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21 # AGP lint naudoja Java 21 API (List.removeLast) – su 17 lintVitalAnalyzeRelease nulūžta
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
