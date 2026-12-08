@@ -26,7 +26,10 @@ class MapLibreCloseupController {
     required this._handoverZoom,
   }) {
     _insets.addListener(_onInsetsChanged);
+    paused.addListener(_onPaused);
   }
+
+  void _onPaused() => setMapPaused(paused.value);
 
   static const Duration fadeDuration = Duration(milliseconds: 620);
 
@@ -551,6 +554,8 @@ class MapLibreCloseupController {
   void dispose() {
     _disposed = true;
     _insets.removeListener(_onInsetsChanged);
+    paused.removeListener(_onPaused);
+    setMapPaused(false);
     _coverTimer?.cancel();
     _lightingTimer?.cancel();
     _controller = null;

@@ -6,7 +6,14 @@
 // elevation tile is therefore "opened" (a minimum then a maximum filter
 // over ~110 m): bumps narrower than that, buildings and city blocks,
 // disappear, while hills, valleys and mountain slopes keep their shape.
-// The work runs in a worker; MapLibre receives an ordinary terrarium PNG.
+// The work runs in a worker; MapLibre receives the result as an
+// ImageBitmap.
+//
+// Pixels are never read back through a canvas where the browser distorts
+// canvas reads against fingerprinting (Brave, Firefox resistFingerprinting):
+// one unit of red is 256 m in terrarium, so the noise would put spikes all
+// over the map. There the worker reads them through VideoFrame (as MapLibre
+// itself does), or else hands MapLibre the original tile untouched.
 //
 // The decoded heights are kept for the camera guard, which must know the
 // ground under the eye even where MapLibre has no tile (behind the view).
@@ -19,17 +26,66 @@
 
   // ------------------------------------------------------------ worker
   var WORKER_SRC = '(' + function () {
-    function decode(bitmap) {
+    // Same test as MapLibre: do canvas reads return what was drawn?
+    var distorted = null;
+    function canvasDistorted() {
+      if (distorted !== null) return distorted;
+      distorted = true;
+      try {
+        var ctx = new OffscreenCanvas(5, 5).getContext('2d', { willReadFrequently: true });
+        for (var t = 0; t < 25; t++) {
+          var n = t * 4;
+          ctx.fillStyle = 'rgb(' + n + ',' + (n + 1) + ',' + (n + 2) + ')';
+          ctx.fillRect(t % 5, Math.floor(t / 5), 1, 1);
+        }
+        var d = ctx.getImageData(0, 0, 5, 5).data;
+        distorted = false;
+        for (var i = 0; i < 100; i++) {
+          if (i % 4 !== 3 && d[i] !== i) { distorted = true; break; }
+        }
+      } catch (e) { distorted = true; }
+      return distorted;
+    }
+
+    function readVideoFrame(bitmap) {
       var w = bitmap.width, h = bitmap.height;
-      var canvas = new OffscreenCanvas(w, h);
-      var ctx = canvas.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(bitmap, 0, 0);
-      var px = ctx.getImageData(0, 0, w, h).data;
-      var elev = new Float32Array(w * h);
-      for (var i = 0, j = 0; i < elev.length; i++, j += 4) {
-        elev[i] = px[j] * 256 + px[j + 1] + px[j + 2] / 256 - 32768;
+      var frame = new VideoFrame(bitmap, { timestamp: 0 });
+      var format = frame.format || '';
+      if (!(format.indexOf('RGB') === 0 || format.indexOf('BGR') === 0)) {
+        frame.close();
+        return Promise.reject(new Error('VideoFrame format ' + format));
       }
-      return { w: w, h: h, elev: elev, canvas: canvas, ctx: ctx };
+      var px = new Uint8ClampedArray(w * h * 4);
+      return frame.copyTo(px, { rect: { x: 0, y: 0, width: w, height: h }, layout: [{ offset: 0, stride: w * 4 }] })
+        .then(function () {
+          frame.close();
+          if (format.indexOf('BGR') === 0) {
+            for (var i = 0; i < px.length; i += 4) { var r = px[i]; px[i] = px[i + 2]; px[i + 2] = r; }
+          }
+          return px;
+        }, function (err) { frame.close(); throw err; });
+    }
+
+    /// RGBA bytes of [bitmap], exactly as encoded.
+    function read(bitmap, forceFrame) {
+      if (forceFrame || canvasDistorted()) {
+        if (typeof VideoFrame === 'undefined') return Promise.reject(new Error('distorted canvas'));
+        return readVideoFrame(bitmap);
+      }
+      var ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(bitmap, 0, 0);
+      return Promise.resolve(ctx.getImageData(0, 0, bitmap.width, bitmap.height).data);
+    }
+
+    function decode(bitmap, forceFrame) {
+      var w = bitmap.width, h = bitmap.height;
+      return read(bitmap, forceFrame).then(function (px) {
+        var elev = new Float32Array(w * h);
+        for (var i = 0, j = 0; i < elev.length; i++, j += 4) {
+          elev[i] = px[j] * 256 + px[j + 1] + px[j + 2] / 256 - 32768;
+        }
+        return { w: w, h: h, elev: elev };
+      });
     }
 
     // Separable min (or max) filter over a (2r+1)² square.
@@ -69,7 +125,11 @@
       }).then(function (blob) {
         return createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
       }).then(function (bitmap) {
-        var d = decode(bitmap);
+        return decode(bitmap, msg.forceFrame).then(function (d) {
+          bitmap.close();
+          return d;
+        }, function (err) { bitmap.close(); throw err; });
+      }).then(function (d) {
         var elev = d.elev;
         if (msg.radius > 0) {
           elev = filter(filter(elev, d.w, d.h, msg.radius, false), d.w, d.h, msg.radius, true);
@@ -82,8 +142,8 @@
           self.postMessage({ id: msg.id, w: d.w, h: d.h, heights: heights }, [heights.buffer]);
           return;
         }
-        var img = d.ctx.createImageData(d.w, d.h);
-        var px = img.data;
+        // Straight into an ImageBitmap: no canvas read, nothing to distort.
+        var px = new Uint8ClampedArray(d.w * d.h * 4);
         for (var j = 0, p = 0; j < elev.length; j++, p += 4) {
           var v = Math.max(0, Math.min(65535.996, elev[j] + 32768));
           var whole = Math.floor(v);
@@ -92,13 +152,11 @@
           px[p + 2] = Math.floor((v - whole) * 256);
           px[p + 3] = 255;
         }
-        d.ctx.putImageData(img, 0, 0);
-        return d.canvas.convertToBlob({ type: 'image/png' }).then(function (png) {
-          return png.arrayBuffer();
-        }).then(function (buffer) {
-          self.postMessage({ id: msg.id, w: d.w, h: d.h, heights: heights, png: buffer },
-            [heights.buffer, buffer]);
-        });
+        return createImageBitmap(new ImageData(px, d.w, d.h), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+          .then(function (image) {
+            self.postMessage({ id: msg.id, w: d.w, h: d.h, heights: heights, image: image },
+              [heights.buffer, image]);
+          });
       }).catch(function (err) {
         self.postMessage({ id: msg.id, error: String(err && err.message || err) });
       });
@@ -112,7 +170,9 @@
   function getWorker() {
     if (worker !== null) return worker;
     try {
-      if (typeof OffscreenCanvas === 'undefined') throw new Error('no OffscreenCanvas');
+      if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') {
+        throw new Error('no OffscreenCanvas');
+      }
       var url = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
       worker = new Worker(url);
       worker.onmessage = function (e) {
@@ -127,13 +187,13 @@
     return worker;
   }
 
-  function run(url, radius, encode) {
+  function run(url, radius, encode, forceFrame) {
     var w = getWorker();
     if (!w) return Promise.reject(new Error('no worker'));
     return new Promise(function (resolve, reject) {
       var id = nextId++;
       pending.set(id, { resolve: resolve, reject: reject });
-      w.postMessage({ id: id, url: url, radius: radius, encode: encode });
+      w.postMessage({ id: id, url: url, radius: radius, encode: encode, forceFrame: !!forceFrame });
     });
   }
 
@@ -178,9 +238,10 @@
     var z = m ? +m[1] : 0, x = m ? +m[2] : 0, y = m ? +m[3] : 0;
     return run(url, m ? radiusFor(z, y) : 0, true).then(function (data) {
       if (m) remember(z + '/' + x + '/' + y, data);
-      return { data: data.png };
+      return { data: data.image };
     }, function () {
-      // No worker or canvas: the unfiltered tile still gives terrain.
+      // No worker, or no way to read pixels exactly: the original tile
+      // (MapLibre reads it safely itself) still gives terrain.
       return fetch(url).then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.arrayBuffer();
@@ -228,5 +289,7 @@
     /// The style's tile URL for a https template.
     url: function (tilesTemplate) { return tilesTemplate.replace(/^https:\/\//, PREFIX); },
     sample: sample,
+    /// Debug: decode one tile ({w, h, heights}), optionally via VideoFrame.
+    _run: function (url, forceFrame) { return run(url, 0, false, forceFrame); },
   };
 })();

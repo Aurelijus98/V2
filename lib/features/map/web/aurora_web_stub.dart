@@ -13,5 +13,8 @@ void setShadowSun(
 /// Without the web helpers the map is taken as loaded.
 bool mapTilesSettled() => true;
 
+/// MapLibre Native pauses through the package's `paused`.
+void setMapPaused(bool paused) {}
+
 /// Tiles of a flight's destination: MapLibre Native fetches them itself.
 void prefetchDestination(Map<String, Object?> destination) {}

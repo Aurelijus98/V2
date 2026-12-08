@@ -25,6 +25,28 @@
   var desktop = !/Mobi/.test(navigator.userAgent);
   var SHADOWS = 'aurora-shadows';
   var sun = null; // [azimuth, elevation, strength, tint]
+  var paused = false;
+
+  /// How much this device can take: 'high' (desktops), 'mid' (most
+  /// phones), 'low' (phones with little memory or few cores).
+  var tier = (function () {
+    var ua = navigator.userAgent;
+    var mobile = /Mobi|Android|iPhone|iPad/i.test(ua) ||
+      (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
+    var memory = navigator.deviceMemory || (mobile ? 4 : 8);
+    var cores = navigator.hardwareConcurrency || 4;
+    if (!mobile) return memory <= 4 || cores <= 4 ? 'mid' : 'high';
+    return memory <= 3 || cores <= 4 ? 'low' : 'mid';
+  })();
+  /// Per tier: drawing-buffer density cap (phones report 2.6–3.5, which
+  /// costs 2–3× the pixels for little visible gain), shadow map and its
+  /// reach, trees, photo requests in flight.
+  var LIMITS = {
+    high: { pixelRatio: 2, shadowMap: 4096, shadowRadius: 1600, trees: 9000, treeNear: 360, images: 32 },
+    mid: { pixelRatio: 2, shadowMap: 2048, shadowRadius: 1000, trees: 3500, treeNear: 200, images: 20 },
+    low: { pixelRatio: 1.5, shadowMap: 1024, shadowRadius: 700, trees: 1200, treeNear: 120, images: 12 },
+  };
+  var limits = LIMITS[tier];
 
   function abs(path) { return new URL(path, document.baseURI).href; }
 
@@ -51,6 +73,9 @@
   function seen(map) {
     maps.push(map);
     if (maps.length > 4) maps.shift();
+    try {
+      if (window.devicePixelRatio > limits.pixelRatio) map.setPixelRatio(limits.pixelRatio);
+    } catch (e) { /* full density */ }
     if (globalThis.AuroraTiles && config.watch) {
       AuroraTiles.watch(map, { sources: config.watch, desktop: desktop });
     }
@@ -90,14 +115,14 @@
       var layer = AuroraShadows.create({
         id: SHADOWS,
         source: config.shadows,
-        radius: desktop ? 1600 : 1000,
-        mapSize: desktop ? 4096 : 2048,
+        radius: limits.shadowRadius,
+        mapSize: limits.shadowMap,
         terrainExaggeration: config.terrainExaggeration || 1,
         streetExaggeration: 1,
         demSource: config.demSource || 'terrain',
         trees: config.trees || null,
-        treeMax: desktop ? 9000 : 3500,
-        treeNear: desktop ? 360 : 200,
+        treeMax: limits.trees,
+        treeNear: limits.treeNear,
       });
       map.addLayer(layer);
       if (sun) layer.setSun(sun[0], sun[1], sun[2], sun[3]);
@@ -138,6 +163,9 @@
           this.__auroraSeen = true;
           try { seen(this); } catch (e) { /* the map works without it */ }
         }
+        // Hidden behind the globe: no frames at all (the package cannot
+        // pause a map on the web); the last request is kept for resume.
+        if (paused) { this.__auroraDirty = true; return; }
         return repaint.apply(this, arguments);
       };
     }
@@ -171,7 +199,7 @@
         // Tiles parse on more cores; more photo tiles in flight.
         var cores = navigator.hardwareConcurrency || 4;
         module.setWorkerCount(Math.max(2, Math.min(8, cores - 2)));
-        module.setMaxParallelImageRequests(desktop ? 32 : 20);
+        module.setMaxParallelImageRequests(limits.images);
       } catch (e) { /* defaults */ }
       globalThis.maplibregl = adopt(module);
       var dem = config.dem || null;
@@ -244,5 +272,21 @@
     }
   }
 
-  globalThis.AuroraMapLibre = { load: load, settled: settled, prefetch: prefetch, setSun: setSun };
+  /// Stops (true) or resumes every map's rendering. Tiles already asked for
+  /// keep loading; changes made meanwhile show on resume.
+  function setPaused(value) {
+    var was = paused;
+    paused = !!value;
+    if (!was || paused) return;
+    maps.forEach(function (map) {
+      if (!map.__auroraDirty) return;
+      map.__auroraDirty = false;
+      try { map.triggerRepaint(); } catch (e) { /* removed map */ }
+    });
+  }
+
+  globalThis.AuroraMapLibre = {
+    load: load, settled: settled, prefetch: prefetch, setSun: setSun, setPaused: setPaused,
+    get tier() { return tier; },
+  };
 })();

@@ -18,6 +18,9 @@ external bool _settled();
 @JS('AuroraMapLibre.prefetch')
 external void _prefetch(JSAny? destination);
 
+@JS('AuroraMapLibre.setPaused')
+external void _setPaused(bool paused);
+
 bool get _available => globalContext.has('AuroraMapLibre');
 
 /// Loads the bundled MapLibre GL JS and PMTiles before the first map, so the
@@ -63,6 +66,17 @@ bool mapTilesSettled() {
     return _settled();
   } catch (_) {
     return true;
+  }
+}
+
+/// Stops or resumes the map's frames (the package cannot pause a map on
+/// the web).
+void setMapPaused(bool paused) {
+  if (!_available) return;
+  try {
+    _setPaused(paused);
+  } catch (_) {
+    // It keeps rendering.
   }
 }
 
