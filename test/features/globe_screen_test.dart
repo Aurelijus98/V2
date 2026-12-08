@@ -60,13 +60,23 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(find.text('Europe/Vilnius'), findsOneWidget);
-    expect(find.text('Auksinė valanda'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // HUD insets were measured and published for ornaments and the side rail.
+    // HUD insets were measured and published for ornaments and the side rail;
+    // the compact HUD leaves most of the screen to the globe.
     expect(insets, isNotNull);
-    expect(insets!.value.top, greaterThan(24 + 150));
-    expect(insets!.value.bottom, greaterThan(16 + 120));
+    expect(insets!.value.top, inInclusiveRange(24 + 30, 24 + 90));
+    expect(insets!.value.bottom, inInclusiveRange(16 + 60, 16 + 160));
+
+    // Details show the light phase.
+    await tester.tap(find.byTooltip('Daugiau informacijos'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Auksinė valanda'), findsOneWidget);
+
+    // The eye hides every overlay; the remaining button brings them back.
+    await tester.tap(find.byTooltip('Slėpti valdiklius'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
 
     container.read(globeControllerProvider.notifier).setLive(false);
     await tester.pump();

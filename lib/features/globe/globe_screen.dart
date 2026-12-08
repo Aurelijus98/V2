@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/glass_panel.dart';
 import '../../core/ui/measure_size.dart';
 import 'globe_controller.dart';
 import 'globe_strings.dart';
@@ -64,6 +66,23 @@ class _GlobeScreenState extends ConsumerState<GlobeScreen> {
   double _topExtent = 0;
   double _bottomExtent = 0;
 
+  /// Every overlay hidden: only the globe and a "show" button remain.
+  bool _hidden = false;
+
+  void _setHidden(bool hidden) => setState(() => _hidden = hidden);
+
+  /// Fades an overlay with [_hidden]. [PointerInterceptor] keeps clicks on
+  /// the glass from reaching the close-up map's HTML element underneath.
+  Widget _overlay(Widget child) => IgnorePointer(
+    ignoring: _hidden,
+    child: AnimatedOpacity(
+      opacity: _hidden ? 0 : 1,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      child: _hidden ? child : PointerInterceptor(child: child),
+    ),
+  );
+
   // Built once: the globe must never be recreated by rebuilds.
   late final Widget _map = ref.read(globeMapLayerProvider)(_hudInsets);
 
@@ -96,8 +115,14 @@ class _GlobeScreenState extends ConsumerState<GlobeScreen> {
             Positioned.fill(child: _map),
             for (final overlay in widget.mapOverlays)
               Positioned.fill(child: overlay),
-            const Positioned.fill(
-              child: IgnorePointer(child: _LegibilityScrims()),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _hidden ? 0 : 1,
+                  duration: const Duration(milliseconds: 260),
+                  child: const _LegibilityScrims(),
+                ),
+              ),
             ),
             const Positioned.fill(child: _LoadVeil()),
 
@@ -111,7 +136,7 @@ class _GlobeScreenState extends ConsumerState<GlobeScreen> {
                   _topExtent = system.top + 8 + size.height;
                   _publishInsets(system);
                 },
-                child: const GlobeHud(),
+                child: _overlay(GlobeHud(onHide: () => _setHidden(true))),
               ),
             ),
 
@@ -142,12 +167,12 @@ class _GlobeScreenState extends ConsumerState<GlobeScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: _margin),
-                      child: TimePanel(),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: _margin),
+                      child: _overlay(const TimePanel()),
                     ),
-                    const SizedBox(height: _gap),
-                    const QuickJumpBar(),
+                    const SizedBox(height: 8),
+                    _overlay(const QuickJumpBar()),
                     if (widget.bottomDock case final dock?) ...[
                       const SizedBox(height: _gap),
                       Padding(
@@ -158,6 +183,31 @@ class _GlobeScreenState extends ConsumerState<GlobeScreen> {
                       ),
                     ],
                   ],
+                ),
+              ),
+            ),
+
+            // Brings the interface back while it is hidden.
+            Positioned(
+              top: system.top + 12,
+              right: system.right + _margin,
+              child: IgnorePointer(
+                ignoring: !_hidden,
+                child: AnimatedOpacity(
+                  opacity: _hidden ? 1 : 0,
+                  duration: const Duration(milliseconds: 260),
+                  child: PointerInterceptor(
+                    child: GlassPill(
+                      semanticLabel: GlobeStrings.showInterface,
+                      padding: const EdgeInsets.all(9),
+                      onTap: () => _setHidden(false),
+                      child: const Icon(
+                        Icons.visibility_outlined,
+                        size: 20,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -180,12 +230,12 @@ class _LegibilityScrims extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          stops: [0.0, 0.22, 0.62, 1.0],
+          stops: [0.0, 0.12, 0.8, 1.0],
           colors: [
-            Color(0x8C000000),
+            Color(0x47000000),
             Color(0x00000000),
             Color(0x00000000),
-            Color(0xA6000000),
+            Color(0x59000000),
           ],
         ),
       ),

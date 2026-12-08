@@ -25,4 +25,11 @@ abstract final class GlobeStrings {
   static const String spaceAttribution =
       'NASA Blue/Black Marble · Mapterhorn · Solar System Scope CC BY 4.0';
   static const String quickJumps = 'Greiti šuoliai';
+  static const String moreDetails = 'Daugiau informacijos';
+  static const String lessDetails = 'Mažiau informacijos';
+  static const String hideInterface = 'Slėpti valdiklius';
+  static const String showInterface = 'Rodyti valdiklius';
+  static const String closeupAttribution =
+      'Esri, Maxar, Earthstar Geographics · © OpenStreetMap · OpenFreeMap · '
+      'Mapterhorn · NASA';
 }

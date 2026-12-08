@@ -26,6 +26,7 @@ dependencies:
 
   # Browser APIs for the web build (GPU capability probe, MapLibre GL JS).
   web: ^1.1.1
+  pointer_interceptor: ^0.10.1+3
 
 dev_dependencies:
   flutter_test:

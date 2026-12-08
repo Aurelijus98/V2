@@ -15,6 +15,7 @@ import '../../../core/sun_calculator.dart';
 import '../../../core/theme/app_theme.dart';
 import '../globe_controller.dart';
 import '../globe_destinations.dart';
+import '../closeup/closeup.dart';
 import '../globe_strings.dart';
 import '../lighting/scene_lighting.dart';
 import '../map/globe_scene_port.dart';
@@ -109,6 +110,13 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
   ui.FragmentShader? _shader;
   EarthTextures? _textures;
 
+  /// Street-level map past [SpaceGlobeView.maxZoom] (web only for now).
+  CloseupLayer? _closeup;
+  Timer? _preloadTimer;
+  static const ValueListenable<bool> _never = _Never();
+
+  ValueListenable<bool> get _closeupActive => _closeup?.port.active ?? _never;
+
   @override
   void initState() {
     super.initState();
@@ -125,6 +133,13 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
       (_, next) => _instant.value = next,
     );
     _scene.flightHandler = _flyTo;
+    _closeup = createCloseup(
+      camera: _camera,
+      insets: widget.ornamentInsets,
+      handoverZoom: SpaceGlobeView.maxZoom,
+    );
+    _scene.addListener(_forwardLighting);
+    _closeupActive.addListener(_onCloseupActive);
     _camera.addListener(_onCameraChanged);
     _motion.start();
     unawaited(_load());
@@ -135,6 +150,10 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     _controller.detachScene(_scene);
     _instantSub?.close();
     _camera.removeListener(_onCameraChanged);
+    _closeupActive.removeListener(_onCloseupActive);
+    _scene.removeListener(_forwardLighting);
+    _preloadTimer?.cancel();
+    _closeup?.port.dispose();
     if (widget.camera == null) _camera.dispose();
     _instant.dispose();
     _scene.dispose();
@@ -178,7 +197,47 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     }
   }
 
-  void _onCameraChanged() => _focusThrottle(_camera.value.center);
+  void _onCameraChanged() {
+    _focusThrottle(_camera.value.center);
+    // Near the limit, keep the hidden close-up map loading tiles under the
+    // camera so the handover shows imagery straight away.
+    final port = _closeup?.port;
+    if (port == null || port.active.value) return;
+    if (_camera.value.zoom < SpaceGlobeView.maxZoom - 0.8) return;
+    _preloadTimer ??= Timer(const Duration(milliseconds: 160), () {
+      _preloadTimer = null;
+      if (!port.active.value) port.preload(_camera.value);
+    });
+  }
+
+  void _forwardLighting() {
+    final lighting = _scene.lighting;
+    final subsolar = _scene.subsolar;
+    if (lighting == null || subsolar == null) return;
+    _closeup?.port.applyLighting(lighting, subsolar);
+  }
+
+  void _onCloseupActive() {
+    // Back from the close-up: no spin for a while, like after a gesture.
+    _velocity = Offset.zero;
+    _interact();
+    if (mounted) setState(() {});
+  }
+
+  /// Hands the camera to the close-up when the user zooms past the limit.
+  void _handOver() {
+    final port = _closeup?.port;
+    if (port == null || !port.available || port.active.value) return;
+    _velocity = Offset.zero;
+    _flight?.stop();
+    port.enter(_camera.value);
+  }
+
+  /// Applies a gesture's camera; zooming past the limit hands over.
+  void _setCamera(GlobeCamera requested) {
+    _camera.value = _clampZoom(requested);
+    if (requested.zoom > SpaceGlobeView.maxZoom + 0.01) _handOver();
+  }
 
   // ----------------------------------------------------- fit, spin, inertia
 
@@ -206,6 +265,7 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
   void _onMotionTick(Duration elapsed) {
     final dt = math.min((elapsed - _lastTick).inMicroseconds / 1e6, 0.05);
     _lastTick = elapsed;
+    if (_closeupActive.value) return;
 
     if (_velocity != Offset.zero) {
       _velocity *= math.exp(-3.2 * dt);
@@ -249,6 +309,7 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
+    if (_closeupActive.value) return;
     _interact();
     var camera = _camera.value.panBy(details.focalPointDelta);
     if (details.pointerCount > 1) {
@@ -256,10 +317,11 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
         _scaleStartZoom + math.log(details.scale) / math.ln2,
       );
     }
-    _camera.value = _clampZoom(camera);
+    _setCamera(camera);
   }
 
   void _onScaleEnd(ScaleEndDetails details) {
+    if (_closeupActive.value) return;
     _interact();
     if (details.pointerCount > 0) return;
     final v = details.velocity.pixelsPerSecond;
@@ -271,21 +333,25 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
   }
 
   void _onPointerSignal(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent) return;
+    if (event is! PointerScrollEvent || _closeupActive.value) return;
     _stopMotion();
-    _camera.value = _clampZoom(
+    _setCamera(
       _camera.value.withZoom(_camera.value.zoom - event.scrollDelta.dy / 500),
     );
   }
 
-  void _onDoubleTap() {
+  Future<void> _onDoubleTap() async {
     _stopMotion();
-    unawaited(
-      _animateTo(
-        _clampZoom(_camera.value.withZoom(_camera.value.zoom + 1)),
-        arc: false,
-      ),
+    final wanted = _camera.value.zoom + 1;
+    if (_camera.value.zoom > SpaceGlobeView.maxZoom - 0.05) {
+      _handOver();
+      return;
+    }
+    final arrived = await _animateTo(
+      _clampZoom(_camera.value.withZoom(wanted)),
+      arc: false,
     );
+    if (arrived && wanted > SpaceGlobeView.maxZoom) _handOver();
   }
 
   GlobeCamera _clampZoom(GlobeCamera camera) =>
@@ -295,14 +361,24 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
 
   // --------------------------------------------------------------- flights
 
-  Future<void> _flyTo(GlobeDestination destination) => _animateTo(
-    GlobeCamera(
-      center: destination.target,
-      zoom: math.min(destination.zoom, SpaceGlobeView.maxZoom),
-    ),
-  );
+  /// Orbit flight down to the handover point, then the close-up continues
+  /// to street level (zoom 15.8, pitch 62°) where it is available.
+  Future<void> _flyTo(GlobeDestination destination) async {
+    final port = _closeup?.port;
+    if (port != null && port.active.value) return port.flyTo(destination);
+    final arrived = await _animateTo(
+      GlobeCamera(
+        center: destination.target,
+        zoom: math.min(destination.zoom, SpaceGlobeView.maxZoom),
+      ),
+    );
+    if (!arrived || !mounted || port == null || !port.available) return;
+    port.enter(_camera.value);
+    await port.flyTo(destination);
+  }
 
-  Future<void> _animateTo(GlobeCamera target, {bool arc = true}) async {
+  /// Animates the camera; false if another gesture or flight cut it short.
+  Future<bool> _animateTo(GlobeCamera target, {bool arc = true}) async {
     _interact();
     _velocity = Offset.zero;
     _flight?.dispose();
@@ -326,12 +402,13 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     try {
       await flight.forward().orCancel;
     } on TickerCanceled {
-      return;
+      return false;
     } finally {
       curve.dispose();
       _idleSince = _lastTick;
     }
     _focusThrottle.flush();
+    return true;
   }
 
   // ---------------------------------------------------------------- build
@@ -343,21 +420,22 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     if (shader == null || textures == null) {
       return const ColoredBox(color: AppColors.oled);
     }
-    return Listener(
-      onPointerSignal: _onPointerSignal,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onScaleStart: _onScaleStart,
-        onScaleUpdate: _onScaleUpdate,
-        onScaleEnd: _onScaleEnd,
-        onDoubleTap: _onDoubleTap,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            _fit(constraints.biggest);
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                RepaintBoundary(
+    final closeup = _closeup;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _fit(constraints.biggest);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Listener(
+              onPointerSignal: _onPointerSignal,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onScaleStart: _onScaleStart,
+                onScaleUpdate: _onScaleUpdate,
+                onScaleEnd: _onScaleEnd,
+                onDoubleTap: _onDoubleTap,
+                child: RepaintBoundary(
                   child: CustomPaint(
                     painter: _EarthPainter(
                       shader: shader,
@@ -365,38 +443,59 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
                       camera: _camera,
                       scene: _scene,
                       instant: _instant,
+                      covered: closeup?.port.covered ?? _never,
                       devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
                       padding: widget.ornamentInsets,
                     ),
                   ),
                 ),
-                ValueListenableBuilder<EdgeInsets>(
-                  valueListenable: widget.ornamentInsets,
-                  builder: (context, insets, _) => Positioned(
-                    right: 12,
-                    bottom: insets.bottom + 4,
-                    child: const IgnorePointer(child: _Attribution()),
-                  ),
+              ),
+            ),
+            if (closeup != null) Positioned.fill(child: closeup.widget),
+            ValueListenableBuilder<EdgeInsets>(
+              valueListenable: widget.ornamentInsets,
+              builder: (context, insets, _) => Positioned(
+                right: 12,
+                bottom: insets.bottom + 4,
+                child: IgnorePointer(
+                  child: _Attribution(closeup: _closeupActive.value),
                 ),
-              ],
-            );
-          },
-        ),
-      ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
+}
+
+/// A listenable that is always false (no close-up on this platform).
+class _Never implements ValueListenable<bool> {
+  const _Never();
+
+  @override
+  bool get value => false;
+
+  @override
+  void addListener(VoidCallback listener) {}
+
+  @override
+  void removeListener(VoidCallback listener) {}
 }
 
 /// Licence credits for the imagery (NASA public domain, CC BY 4.0 textures,
 /// Mapterhorn terrain).
 class _Attribution extends StatelessWidget {
-  const _Attribution();
+  const _Attribution({required this.closeup});
+
+  /// Credits of the close-up sources instead of the space textures.
+  final bool closeup;
 
   @override
   Widget build(BuildContext context) {
-    return const Text(
-      GlobeStrings.spaceAttribution,
-      style: TextStyle(
+    return Text(
+      closeup ? GlobeStrings.closeupAttribution : GlobeStrings.spaceAttribution,
+      style: const TextStyle(
         fontSize: 9,
         letterSpacing: 0.2,
         color: Color(0x73FFFFFF),
@@ -413,6 +512,7 @@ class _EarthPainter extends CustomPainter {
     required this.camera,
     required this.scene,
     required this.instant,
+    required this.covered,
     required this.devicePixelRatio,
     required this.padding,
   }) : super(
@@ -420,6 +520,7 @@ class _EarthPainter extends CustomPainter {
            camera,
            scene,
            instant,
+           covered,
            padding,
          ]),
        );
@@ -429,6 +530,9 @@ class _EarthPainter extends CustomPainter {
   final ValueListenable<GlobeCamera> camera;
   final SpaceGlobeScene scene;
   final ValueListenable<DateTime> instant;
+
+  /// The close-up map is fully on top: nothing to paint.
+  final ValueListenable<bool> covered;
   final double devicePixelRatio;
 
   /// HUD insets: the globe centres in the space between the panels.
@@ -440,6 +544,7 @@ class _EarthPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (covered.value) return;
     final cam = camera.value;
     final basis = cam.basis;
     final subsolar =
@@ -486,6 +591,7 @@ class _EarthPainter extends CustomPainter {
   bool shouldRepaint(_EarthPainter old) =>
       old.shader != shader ||
       old.textures != textures ||
+      old.covered != covered ||
       old.devicePixelRatio != devicePixelRatio ||
       old.padding != padding;
 }

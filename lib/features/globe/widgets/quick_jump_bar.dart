@@ -32,7 +32,7 @@ class QuickJumpBar extends ConsumerWidget {
       label: GlobeStrings.quickJumps,
       container: true,
       child: SizedBox(
-        height: 50,
+        height: 38,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           padding: padding,
@@ -43,7 +43,7 @@ class QuickJumpBar extends ConsumerWidget {
             final destination = destinations[index];
             return GlassPill(
               semanticLabel: '${destination.city}, ${destination.district}',
-              padding: const EdgeInsets.fromLTRB(12, 7, 16, 7),
+              padding: const EdgeInsets.fromLTRB(10, 6, 14, 6),
               onTap: () {
                 HapticFeedback.mediumImpact();
                 ref.read(globeControllerProvider.notifier).flyTo(destination);
@@ -53,32 +53,17 @@ class QuickJumpBar extends ConsumerWidget {
                 children: [
                   Icon(
                     _icons[destination.id] ?? Icons.near_me_rounded,
-                    size: 18,
+                    size: 16,
                     color: AppColors.sun,
                   ),
-                  const SizedBox(width: 9),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        destination.city,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          height: 1.1,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        destination.district,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          height: 1.2,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
+                  const SizedBox(width: 7),
+                  Text(
+                    destination.city,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
                   ),
                 ],
               ),

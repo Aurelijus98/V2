@@ -1,0 +1,85 @@
+// Minimal typed bindings to MapLibre GL JS (web/vendor/maplibre-gl, BSD-3).
+import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
+
+/// Whether `maplibregl` was loaded by web/index.html.
+bool get mapLibreAvailable => globalContext.has('maplibregl');
+
+/// Whether the PMTiles reader (web/vendor/pmtiles, BSD-3) was loaded.
+bool get pmTilesAvailable => globalContext.has('pmtiles');
+
+@JS('pmtiles.Protocol')
+extension type _PmTilesProtocol._(JSObject _) implements JSObject {
+  external factory _PmTilesProtocol();
+  external JSFunction get tile;
+}
+
+@JS('maplibregl.addProtocol')
+external void _addProtocol(String name, JSFunction loader);
+
+bool _pmTilesRegistered = false;
+
+/// Lets MapLibre read `pmtiles://https://…` sources (HTTP range requests
+/// into a single archive file, no tile server).
+void registerPmTilesProtocol() {
+  if (_pmTilesRegistered) return;
+  _pmTilesRegistered = true;
+  _addProtocol('pmtiles', _PmTilesProtocol().tile);
+}
+
+@JS('maplibregl.Map')
+extension type MlMap._(JSObject _) implements JSObject {
+  external factory MlMap(JSObject options);
+
+  external void on(String type, JSFunction listener);
+  external void once(String type, JSFunction listener);
+  external void jumpTo(JSAny options);
+  external void flyTo(JSAny options);
+  external void easeTo(JSAny options);
+  external void stop();
+  external MlLngLat getCenter();
+  external double getZoom();
+  external double getPitch();
+  external double getBearing();
+  external bool isMoving();
+  external void setPaintProperty(String layer, String name, JSAny? value);
+  external void setLayoutProperty(String layer, String name, JSAny? value);
+  external void addImage(String id, JSObject image, [JSAny? options]);
+  external bool hasImage(String id);
+  external bool isStyleLoaded();
+  external void setLight(JSAny light);
+  external void setSky(JSAny sky);
+  external void setMaxPitch(double? pitch);
+  external void setPadding(JSAny padding);
+  external MlGeoJsonSource? getSource(String id);
+  external void resize();
+  external void remove();
+}
+
+extension type MlLngLat._(JSObject _) implements JSObject {
+  external double get lng;
+  external double get lat;
+}
+
+extension type MlGeoJsonSource._(JSObject _) implements JSObject {
+  external void setData(JSAny data);
+}
+
+/// MapLibre `MapMouseEvent`/`MapLibreEvent`: only `originalEvent` matters
+/// (present for user gestures, absent for programmatic camera moves).
+extension type MlEvent._(JSObject _) implements JSObject {
+  external JSObject? get originalEvent;
+
+  /// `styleimagemissing`: the image id the style asked for.
+  external String? get id;
+}
+
+@JS('JSON.parse')
+external JSAny _jsonParse(String text);
+
+/// Parses a JSON document into JS values.
+JSAny parseJson(String text) => _jsonParse(text);
+
+/// Converts JSON-compatible Dart data to a plain JS object.
+JSAny toJsObject(Object? value) => _jsonParse(jsonEncode(value));

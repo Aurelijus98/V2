@@ -99,7 +99,7 @@ class GlassPill extends StatelessWidget {
       child: GlassPanel(
         borderRadius: radius,
         padding: EdgeInsets.zero,
-        blurSigma: 20,
+        blurSigma: 12,
         tint: highlighted ? AppColors.sun : null,
         child: Material(
           type: MaterialType.transparency,

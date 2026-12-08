@@ -11,26 +11,25 @@ import '../globe_strings.dart';
 import '../lighting/scene_lighting.dart';
 import 'solar_time_slider.dart';
 
-/// Bottom glass panel: current light phase, daylight length and the
-/// 24-hour solar time slider.
+/// Bottom glass strip holding only the 24-hour solar time slider, kept slim
+/// so the globe stays visible.
 class TimePanel extends StatelessWidget {
   const TimePanel({super.key});
 
   @override
   Widget build(BuildContext context) {
     return const GlassPanel(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [_PhaseHeader(), SizedBox(height: 2), SolarTimeSlider()],
-      ),
+      blurSigma: 12,
+      borderRadius: BorderRadius.all(Radius.circular(22)),
+      padding: EdgeInsets.fromLTRB(12, 0, 12, 0),
+      child: SolarTimeSlider(),
     );
   }
 }
 
-class _PhaseHeader extends ConsumerWidget {
-  const _PhaseHeader();
+/// Current light phase and daylight length (shown in the HUD details).
+class LightPhaseLine extends ConsumerWidget {
+  const LightPhaseLine({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

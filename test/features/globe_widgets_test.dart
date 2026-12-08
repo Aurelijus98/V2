@@ -74,6 +74,11 @@ void main() {
     expect(find.text('Europe/Vilnius'), findsOneWidget);
     expect(find.text('UTC+02:00'), findsOneWidget);
     expect(find.text('12:15:30'), findsOneWidget);
+
+    // Compact by default: details open from the chevron.
+    expect(find.text('Saulėtekis'), findsNothing);
+    await tester.tap(find.byTooltip('Daugiau informacijos'));
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Pr, 2026-12-07'), findsOneWidget);
     expect(find.text('Saulėtekis'), findsOneWidget);
     expect(find.text('Saulėlydis'), findsOneWidget);
@@ -137,6 +142,9 @@ void main() {
       physicalSize: const Size(640, 1280),
       devicePixelRatio: 2,
     );
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Daugiau informacijos'));
+    await tester.pump(const Duration(milliseconds: 400));
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('LIVE'));
     await tester.pump(const Duration(milliseconds: 400));

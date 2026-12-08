@@ -23,6 +23,16 @@ grupėms ir pokalbiams.
   inercija, artinti ratuku, žnybiu ar dvigubu bakstelėjimu, skristi per greitus
   šuolius (Niujorkas, Tokija, Vilnius, Dubajus).
 * **Spalvos:** HDR → ACES filmic → sRGB, su ditheringu (gradientuose nėra juostų).
+* **Gatvių lygis (web):** priartinus daugiau nei ~3,4 zoom, gaublys sklandžiai
+  perduoda kamerą MapLibre GL. Tada matosi Esri palydovo nuotraukos, Mapterhorn
+  3D reljefas ir **Overture Maps 3D pastatai** su tikru aukščiu ir aukštais.
+  Greiti šuoliai nuskraidina iki zoom 15,8 ir 62° pasvirimo. Atitolinus kamera
+  grįžta į kosminį gaublį.
+* **Naktinis miestas:** kai saulė nusileidžia, pastatuose įsijungia šviečiantys
+  langai, gatvės švyti oranžiškai, o iš toliau matomos NASA Black Marble šviesos.
+* **Švarus ekranas:** viršutinė juosta kompaktiška (laikas, vieta, LIVE). Rodyklė
+  atidaro daugiau informacijos (data, saulėtekis ir saulėlydis), o akies mygtukas
+  paslepia visus valdiklius.
 
 Tekstūros yra „mip atlasai“: analitiškai parenkamas lygis, todėl vaizdas
 nemirguliuoja ir nėra siūlės ties 180°. Iš pradžių įkeliamas 4K rinkinys
@@ -49,6 +59,10 @@ sukurti rankiniu būdu: **Actions → Android APK → Run workflow**.
 | Vanduo (atspindžiai) | NASA MODIS Water Mask (GIBS) | viešoji nuosavybė |
 | Reljefas | Mapterhorn (Copernicus GLO-30 ir kt.) | nemokama, reikia nurodyti šaltinį |
 | Debesys, Paukščių Takas | Solar System Scope 8K | CC BY 4.0 |
+| 3D pastatai (gatvių lygis) | Overture Maps (PMTiles, be serverio ir rakto) | ODbL / CDLA Permissive 2.0 |
+| Gatvės naktį | OpenFreeMap (OpenStreetMap) | ODbL |
+| Palydovas (gatvių lygis) | Esri World Imagery | nemokama, reikia nurodyti šaltinį |
+| Variklis | MapLibre GL JS 5.24.1, PMTiles 4.5.0 (`web/vendor/`) | BSD-3 |
 
 Tekstūras iš šių šaltinių atkuria `tool/earth_textures.py` (numpy, Pillow, scipy).
 
@@ -66,6 +80,7 @@ lib/
     │   ├── globe_camera.dart       perspektyvinė kamera (36,87° FOV), flyTo lankas
     │   ├── celestial.dart          GMST ir galaktinės koordinatės (žvaigždėms)
     │   └── earth_textures.dart     4K → 8K tekstūrų įkėlimas
+    ├── closeup/                    gatvių lygis (web): MapLibre, Overture pastatai, naktiniai langai
     ├── lighting/                   saulės fazės, prieblandos juostos
     └── widgets/                    HUD, LIVE, 00–24 slankiklis su haptika, greiti šuoliai
 shaders/earth.frag                  fizikinis Žemės ir atmosferos šeideris
@@ -74,6 +89,7 @@ tool/earth_textures.py              tekstūrų atlasų generatorius
 
 ## Toliau
 
-Priartinus (nuo ~3,4 zoom) bus perėjimas į gatvių lygį: MapLibre GL su Esri
-palydovu, Mapterhorn 3D reljefu, OpenFreeMap 3D pastatais ir naktiniu apšvietimu.
-Kamera ir šviesa bus bendros su kosmoso vaizdu.
+* Gatvių lygis Android ir iOS (dabar telefono programėlėje matomas tik kosminis
+  gaublys).
+* Antras etapas: nuotraukų smeigtukai, slaptos vietos, grupės ir pokalbiai
+  (`GlobeScreen` jau turi `mapOverlays`, `sideRail` ir `bottomDock`).

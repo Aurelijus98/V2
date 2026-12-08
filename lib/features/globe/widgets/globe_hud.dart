@@ -9,57 +9,137 @@ import '../../../core/ui/glass_panel.dart';
 import '../globe_controller.dart';
 import '../globe_strings.dart';
 import 'live_button.dart';
+import 'time_panel.dart';
 
 const List<FontFeature> _tabular = <FontFeature>[FontFeature.tabularFigures()];
 
-/// Top glass HUD: time zone, local clock, date, sun position and the day's
-/// solar events. Each line is its own Consumer bound to a narrow `select`,
-/// so the 1 Hz clock tick rebuilds only the clock text.
-class GlobeHud extends ConsumerWidget {
-  const GlobeHud({super.key});
+/// Top glass HUD, compact by default so the globe stays visible: one slim
+/// line with the place, local clock, LIVE and two toggles. The chevron
+/// opens the details (date picker, sun position, the day's solar events);
+/// the eye hides the whole interface. Each line is its own Consumer bound
+/// to a narrow `select`, so the 1 Hz clock tick rebuilds only the clock.
+class GlobeHud extends ConsumerStatefulWidget {
+  const GlobeHud({super.key, this.onHide});
+
+  /// Hides every overlay (the screen shows a single button to bring it back).
+  final VoidCallback? onHide;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<GlobeHud> createState() => _GlobeHudState();
+}
+
+class _GlobeHudState extends ConsumerState<GlobeHud> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
     final accent = ref.watch(
       globeControllerProvider.select((s) => s.lighting.uiAccent),
     );
 
     return GlassPanel(
       tint: accent,
-      padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
-      child: const Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Expanded(child: _ZoneLine()),
-              SizedBox(width: 10),
-              LiveButton(),
-            ],
-          ),
-          SizedBox(height: 2),
-          _ClockLine(),
-          SizedBox(height: 6),
-          Row(
-            children: [
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: _DateButton(),
+      blurSigma: 12,
+      borderRadius: const BorderRadius.all(Radius.circular(22)),
+      padding: const EdgeInsets.fromLTRB(14, 5, 5, 5),
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  const Expanded(child: _ZoneLine()),
+                  if (constraints.maxWidth >= 520) ...const [
+                    _SunReadout(),
+                    SizedBox(width: 10),
+                  ],
+                  const LiveButton(),
+                  _HudIconButton(
+                    icon: _expanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    tooltip: _expanded
+                        ? GlobeStrings.lessDetails
+                        : GlobeStrings.moreDetails,
+                    onTap: () => setState(() => _expanded = !_expanded),
+                  ),
+                  if (widget.onHide case final hide?)
+                    _HudIconButton(
+                      icon: Icons.visibility_off_outlined,
+                      tooltip: GlobeStrings.hideInterface,
+                      onTap: hide,
+                    ),
+                ],
+              ),
+            ),
+            if (_expanded) ...const [
+              SizedBox(height: 6),
+              Padding(
+                padding: EdgeInsets.only(right: 9),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: _DateButton(),
+                      ),
+                    ),
+                    SizedBox(width: 8),
+                    FittedBox(fit: BoxFit.scaleDown, child: _SunReadout()),
+                  ],
                 ),
               ),
-              SizedBox(width: 8),
-              FittedBox(fit: BoxFit.scaleDown, child: _SunReadout()),
+              SizedBox(height: 8),
+              Padding(
+                padding: EdgeInsets.only(right: 9),
+                child: LightPhaseLine(),
+              ),
+              SizedBox(height: 10),
+              _HairlineDivider(),
+              SizedBox(height: 8),
+              Padding(
+                padding: EdgeInsets.only(right: 9, bottom: 6),
+                child: _SolarEventsRow(),
+              ),
             ],
-          ),
-          SizedBox(height: 12),
-          _HairlineDivider(),
-          SizedBox(height: 10),
-          _SolarEventsRow(),
-        ],
+          ],
+        ),
       ),
+    );
+  }
+}
+
+/// Small round icon button on the HUD line.
+class _HudIconButton extends StatelessWidget {
+  const _HudIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      onPressed: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      tooltip: tooltip,
+      icon: Icon(icon, size: 20),
+      color: AppColors.textSecondary,
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 36, height: 36),
     );
   }
 }
@@ -80,32 +160,45 @@ class _ZoneLine extends ConsumerWidget {
 
     return Row(
       children: [
-        const Icon(
-          Icons.public_rounded,
-          size: 15,
-          color: AppColors.textSecondary,
-        ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.2,
-              color: AppColors.textPrimary,
-            ),
+        // Scales down on very narrow phones instead of overflowing.
+        const Flexible(
+          flex: 3,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: _ClockLine(),
           ),
         ),
-        const SizedBox(width: 8),
-        Text(
-          offset,
-          style: const TextStyle(
-            fontSize: 12,
-            fontFeatures: _tabular,
-            color: AppColors.textTertiary,
+        const SizedBox(width: 10),
+        Flexible(
+          flex: 2,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  height: 1.2,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.2,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              Text(
+                offset,
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  height: 1.2,
+                  fontFeatures: _tabular,
+                  color: AppColors.textTertiary,
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -124,10 +217,10 @@ class _ClockLine extends ConsumerWidget {
     return Text(
       clock,
       style: const TextStyle(
-        fontSize: 46,
-        height: 1.05,
-        fontWeight: FontWeight.w200,
-        letterSpacing: -1.2,
+        fontSize: 22,
+        height: 1.1,
+        fontWeight: FontWeight.w300,
+        letterSpacing: -0.4,
         fontFeatures: _tabular,
         color: AppColors.textPrimary,
       ),
