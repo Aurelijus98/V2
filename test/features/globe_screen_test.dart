@@ -108,15 +108,17 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
+    ValueListenable<EdgeInsets>? insets;
     final container = ProviderContainer(
       overrides: [
         clockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 7, 10)),
         placeThumbnailBuilderProvider.overrideWithValue(
           (_, _, fallback) => fallback,
         ),
-        auroraMapLayerProvider.overrideWithValue(
-          (_) => const SizedBox.expand(),
-        ),
+        auroraMapLayerProvider.overrideWithValue((ornamentInsets) {
+          insets = ornamentInsets;
+          return const SizedBox.expand();
+        }),
       ],
     );
     addTearDown(container.dispose);
@@ -136,6 +138,8 @@ void main() {
     expect(find.byType(MobileFeedSheet), findsNothing);
     expect(find.text('Tokijas'), findsWidgets);
     expect(find.byType(BackdropFilter), findsNothing);
+    expect(insets!.value.left, 0);
+    expect(insets!.value.right, 0);
     expect(tester.takeException(), isNull);
 
     container.read(timelineControllerProvider.notifier).setLive(false);

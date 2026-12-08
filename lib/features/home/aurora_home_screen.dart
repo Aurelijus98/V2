@@ -100,13 +100,17 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
     required double mobileCollapsedPeek,
     bool defer = false,
   }) {
-    final left = isDesktop
-        ? system.left + _margin + AuroraHomeScreen.desktopFeedWidth + _gap
-        : system.left;
+    // Keep the globe & map strictly horizontally centered on every screen
+    // (including desktop where the left feed panel floats over the canvas).
     final bottom = isDesktop
         ? system.bottom + 12 + _timelineHeight
         : mobileCollapsedPeek + 8 + _timelineHeight;
-    final next = EdgeInsets.fromLTRB(left, _topExtent, system.right, bottom);
+    final next = EdgeInsets.fromLTRB(
+      system.left,
+      _topExtent,
+      system.right,
+      bottom,
+    );
     if (_hudInsets.value == next) return;
     if (defer) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
