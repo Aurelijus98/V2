@@ -468,10 +468,6 @@ class MapLibreCloseupController {
         if (layer is LineStyleLayer) layer.color = Literal<Color>(color);
       }
 
-      final base = style.layers[AuroraMapStyle.groundBase];
-      if (base is BackgroundStyleLayer) {
-        base.color = Literal<Color>(palette.ground);
-      }
       final cover = style.layers[AuroraMapStyle.groundCover];
       if (cover is FillStyleLayer) {
         cover.color = Expression<Color>.raw(

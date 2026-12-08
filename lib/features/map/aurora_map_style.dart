@@ -45,7 +45,6 @@ abstract final class AuroraMapStyle {
   ];
 
   /// Drawn urban ground layers (OpenFreeMap / OpenMapTiles schema), bottom up.
-  static const String groundBase = 'ground-base';
   static const String groundCover = 'ground-cover';
   static const String groundPaths = 'ground-paths';
   static const String ground = 'ground';
@@ -102,13 +101,15 @@ abstract final class AuroraMapStyle {
     'neighbourhood',
   ];
 
+  // Wide on purpose: photo → drawn town ground over two zoom levels, never
+  // a sudden switch.
   static const List<Object?> _urbanFade = <Object?>[
     'interpolate',
     <Object?>['linear'],
     <Object?>['zoom'],
-    13.5,
+    13,
     0,
-    15,
+    15.5,
     1,
   ];
 
@@ -122,8 +123,10 @@ abstract final class AuroraMapStyle {
     1,
   ];
 
-  /// Street level: the drawn ground takes over from the photo, which never
-  /// matches clean 3D buildings (its own roofs, shadows and trees).
+  /// Street level: where OpenStreetMap knows the ground (woods, grass,
+  /// fields, sand, ice, rock), it is drawn over the photo, which never
+  /// matches clean 3D buildings (its own roofs, shadows and trees); where
+  /// it does not (deserts, unmapped land), the photo stays.
   static const double streetGroundStart = 14.6;
   static const double streetGroundFull = 16;
 
@@ -135,16 +138,6 @@ abstract final class AuroraMapStyle {
     0,
     streetGroundFull,
     1,
-  ];
-
-  static const List<Object?> _photoOut = <Object?>[
-    'interpolate',
-    <Object?>['linear'],
-    <Object?>['zoom'],
-    streetGroundStart,
-    1,
-    streetGroundFull,
-    0,
   ];
 
   static int imageryTileSize({required bool retina}) => retina ? 128 : 256;
@@ -259,7 +252,6 @@ abstract final class AuroraMapStyle {
         'minzoom': satelliteLowMaxZoom + 1.0,
         'paint': <String, Object?>{
           ...satellitePaintJson(lighting),
-          'raster-opacity': _photoOut,
           'raster-fade-duration': 0,
         },
       },
@@ -278,10 +270,6 @@ abstract final class AuroraMapStyle {
             0,
             5.8,
             1,
-            streetGroundStart,
-            1,
-            streetGroundFull,
-            0,
           ],
           'raster-fade-duration': 350,
         },
@@ -734,15 +722,6 @@ abstract final class AuroraMapStyle {
     ];
     const round = <String, Object?>{'line-cap': 'round', 'line-join': 'round'};
     return <Object?>[
-      <String, Object?>{
-        'id': groundBase,
-        'type': 'background',
-        'minzoom': streetGroundStart,
-        'paint': <String, Object?>{
-          'background-color': _hex(palette.ground),
-          'background-opacity': _streetFade,
-        },
-      },
       <String, Object?>{
         'id': groundCover,
         'type': 'fill',

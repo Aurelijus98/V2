@@ -44,6 +44,13 @@ class TimelineController extends Notifier<TimelineState> {
   Timer? _timelapseTicker;
   MapScenePort? _scene;
 
+  /// A zone change must hold this long before it is shown, so a camera
+  /// passing over a border (or one stale frame during a handover) does not
+  /// flash another zone's clock.
+  static const Duration _zoneHold = Duration(milliseconds: 300);
+  String? _pendingZone;
+  Timer? _zoneTimer;
+
   @override
   TimelineState build() {
     _zones = ref.watch(timezoneServiceProvider);
@@ -51,6 +58,7 @@ class TimelineController extends Notifier<TimelineState> {
     ref.onDispose(() {
       _stopLiveTicker();
       _stopTimelapseTicker();
+      _zoneTimer?.cancel();
       _scene = null;
     });
 
@@ -241,7 +249,10 @@ class TimelineController extends Notifier<TimelineState> {
     required bool cameraReady,
     TimelineState? previous,
   }) {
-    final zone = _zones.resolve(focus.latitude, focus.longitude);
+    final zone = _settledZone(
+      _zones.resolve(focus.latitude, focus.longitude),
+      previous?.zone,
+    );
     final local = zone.localTime(instant);
     final sun = SunCalculator.position(
       latitude: focus.latitude,
@@ -264,6 +275,39 @@ class TimelineController extends Notifier<TimelineState> {
       subsolar: subsolar == previous?.subsolar ? previous!.subsolar : subsolar,
       cameraReady: cameraReady,
       sceneError: previous?.sceneError,
+    );
+  }
+
+  /// [resolved] once it has held for [_zoneHold], [previous] until then.
+  TimeZoneInfo _settledZone(TimeZoneInfo resolved, TimeZoneInfo? previous) {
+    if (previous == null || resolved.id == previous.id) {
+      _pendingZone = null;
+      _zoneTimer?.cancel();
+      _zoneTimer = null;
+      return resolved;
+    }
+    if (_pendingZone == resolved.id) {
+      // Still waiting, or the hold has passed (timer fired and cleared).
+      return _zoneTimer == null ? resolved : previous;
+    }
+    _pendingZone = resolved.id;
+    _zoneTimer?.cancel();
+    _zoneTimer = Timer(_zoneHold, _recomposeZone);
+    return previous;
+  }
+
+  void _recomposeZone() {
+    _zoneTimer = null;
+    final current = state;
+    _emit(
+      _compose(
+        focus: current.focus,
+        instant: current.instantUtc,
+        isLive: current.isLive,
+        isPlaying: current.isPlaying,
+        cameraReady: current.cameraReady,
+        previous: current,
+      ),
     );
   }
 

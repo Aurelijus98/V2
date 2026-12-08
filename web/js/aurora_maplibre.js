@@ -147,6 +147,10 @@
   /// A copy of the module namespace (which is frozen), so the pmtiles
   /// protocol the package registers can be wrapped; every map is noted on
   /// its first repaint request (the constructor makes one).
+  // The deploy replaces the marker with the commit, so a browser never
+  // mixes our scripts from two versions (an old cached one is not reused).
+  var BUILD = '?v=__AURORA_BUILD__';
+
   function adopt(module) {
     var ns = {};
     Object.keys(module).forEach(function (k) { ns[k] = module[k]; });
@@ -190,9 +194,9 @@
       import(abs(base + 'maplibre-gl/maplibre-gl.mjs')),
       globalThis.pmtiles ? null : script(abs(base + 'pmtiles/pmtiles.js')),
       optional(base + 'earcut/earcut.min.js', 'earcut'),
-      optional('js/aurora_terrain.js', 'AuroraTerrain'),
-      optional('js/aurora_shadows.js', 'AuroraShadows'),
-      optional('js/aurora_trees.js', 'AuroraTrees'),
+      optional('js/aurora_terrain.js' + BUILD, 'AuroraTerrain'),
+      optional('js/aurora_shadows.js' + BUILD, 'AuroraShadows'),
+      optional('js/aurora_trees.js' + BUILD, 'AuroraTrees'),
     ]).then(function (loaded) {
       var module = loaded[0];
       try {

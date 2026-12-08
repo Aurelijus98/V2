@@ -12,8 +12,10 @@
 // Pixels are never read back through a canvas where the browser distorts
 // canvas reads against fingerprinting (Brave, Firefox resistFingerprinting):
 // one unit of red is 256 m in terrarium, so the noise would put spikes all
-// over the map. There the worker reads them through VideoFrame (as MapLibre
-// itself does), or else hands MapLibre the original tile untouched.
+// over the map. The worker reads them through VideoFrame (exact everywhere),
+// a canvas only where VideoFrame is missing and the canvas reads true, or
+// else hands MapLibre the original tile untouched. Single-pixel spikes left
+// in the data become the median of their neighbours.
 //
 // The decoded heights are kept for the camera guard, which must know the
 // ground under the eye even where MapLibre has no tile (behind the view).
@@ -66,25 +68,55 @@
         }, function (err) { frame.close(); throw err; });
     }
 
-    /// RGBA bytes of [bitmap], exactly as encoded.
-    function read(bitmap, forceFrame) {
-      if (forceFrame || canvasDistorted()) {
-        if (typeof VideoFrame === 'undefined') return Promise.reject(new Error('distorted canvas'));
-        return readVideoFrame(bitmap);
+    /// RGBA bytes of [bitmap], exactly as encoded: through VideoFrame
+    /// wherever it exists (never distorted), else a canvas if it reads true.
+    function read(bitmap, forceCanvas) {
+      function canvas() {
+        if (canvasDistorted()) return Promise.reject(new Error('distorted canvas'));
+        var ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(bitmap, 0, 0);
+        return Promise.resolve(ctx.getImageData(0, 0, bitmap.width, bitmap.height).data);
       }
-      var ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(bitmap, 0, 0);
-      return Promise.resolve(ctx.getImageData(0, 0, bitmap.width, bitmap.height).data);
+      if (forceCanvas || typeof VideoFrame === 'undefined') return canvas();
+      return readVideoFrame(bitmap).catch(canvas);
     }
 
-    function decode(bitmap, forceFrame) {
+    /// Single-pixel spikes and pits (a bad sample, or any read noise left)
+    /// become the median of their 3×3 neighbourhood.
+    function despike(e, w, h) {
+      var out = new Float32Array(e);
+      var v = new Float32Array(9);
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          var c = e[y * w + x];
+          // Cheap test first: only a value outside all its neighbours.
+          var lo = Infinity, hi = -Infinity, k = 0;
+          for (var dy = -1; dy <= 1; dy++) {
+            var yy = Math.min(h - 1, Math.max(0, y + dy)) * w;
+            for (var dx = -1; dx <= 1; dx++) {
+              var n = e[yy + Math.min(w - 1, Math.max(0, x + dx))];
+              v[k++] = n;
+              if (dx === 0 && dy === 0) continue;
+              if (n < lo) lo = n;
+              if (n > hi) hi = n;
+            }
+          }
+          if (c <= hi + 60 && c >= lo - 60) continue;
+          v.sort();
+          out[y * w + x] = v[4];
+        }
+      }
+      return out;
+    }
+
+    function decode(bitmap, forceCanvas) {
       var w = bitmap.width, h = bitmap.height;
-      return read(bitmap, forceFrame).then(function (px) {
+      return read(bitmap, forceCanvas).then(function (px) {
         var elev = new Float32Array(w * h);
         for (var i = 0, j = 0; i < elev.length; i++, j += 4) {
           elev[i] = px[j] * 256 + px[j + 1] + px[j + 2] / 256 - 32768;
         }
-        return { w: w, h: h, elev: elev };
+        return { w: w, h: h, elev: despike(elev, w, h) };
       });
     }
 
@@ -125,7 +157,7 @@
       }).then(function (blob) {
         return createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
       }).then(function (bitmap) {
-        return decode(bitmap, msg.forceFrame).then(function (d) {
+        return decode(bitmap, msg.forceCanvas).then(function (d) {
           bitmap.close();
           return d;
         }, function (err) { bitmap.close(); throw err; });
@@ -187,13 +219,13 @@
     return worker;
   }
 
-  function run(url, radius, encode, forceFrame) {
+  function run(url, radius, encode, forceCanvas) {
     var w = getWorker();
     if (!w) return Promise.reject(new Error('no worker'));
     return new Promise(function (resolve, reject) {
       var id = nextId++;
       pending.set(id, { resolve: resolve, reject: reject });
-      w.postMessage({ id: id, url: url, radius: radius, encode: encode, forceFrame: !!forceFrame });
+      w.postMessage({ id: id, url: url, radius: radius, encode: encode, forceCanvas: !!forceCanvas });
     });
   }
 
@@ -289,7 +321,7 @@
     /// The style's tile URL for a https template.
     url: function (tilesTemplate) { return tilesTemplate.replace(/^https:\/\//, PREFIX); },
     sample: sample,
-    /// Debug: decode one tile ({w, h, heights}), optionally via VideoFrame.
-    _run: function (url, forceFrame) { return run(url, 0, false, forceFrame); },
+    /// Debug: decode one tile ({w, h, heights}), optionally via a canvas.
+    _run: function (url, forceCanvas) { return run(url, 0, false, forceCanvas); },
   };
 })();

@@ -220,6 +220,11 @@
     this.treeMax = options.treeMax || 8000;
     this.treeNear = options.treeNear || 180;
     this.trees = null;
+    // Street-level relief, 0 (flat land) … 1 (hills, mountains).
+    this._relief = 1;
+    this._reliefTarget = 1;
+    this._reliefEasing = false;
+    this._lastMeasure = 0;
   }
 
   /// Trees grow in as the drawn street ground takes over from the photo.
@@ -265,7 +270,7 @@
     }
 
     var self = this;
-    this._onMove = function () { self._easeRelief(); self._maybeRebuild(); };
+    this._onMove = function () { self._measureRelief(false); self._easeRelief(); self._maybeRebuild(); };
     this._onData = function (e) {
       if (e && e.tile && (e.sourceId === self.source || e.sourceId === self.demSource ||
           (self.trees && e.sourceId === self.treesSource))) {
@@ -275,6 +280,7 @@
     };
     // Only rebuild for new tiles or a first mesh, never just for repaints.
     this._onIdle = function () {
+      self._measureRelief(true);
       if (!self.grid || self._tilesChanged || (self._meshWanted() && !self.mesh)) {
         self._scheduleRebuild();
       }
@@ -282,6 +288,7 @@
     map.on('move', this._onMove);
     map.on('sourcedata', this._onData);
     map.on('idle', this._onIdle);
+    this._measureRelief(true);
     this._easeRelief();
   };
 
@@ -314,7 +321,65 @@
     var terrain = this.map && this.map.terrain;
     if (!terrain) return;
     var k = smoothstep(EASE_START, EASE_END, this.map.getZoom());
-    terrain.exaggeration = this.terrainExaggeration + (this.streetExaggeration - this.terrainExaggeration) * k;
+    var street = this.streetExaggeration * this._relief;
+    terrain.exaggeration = this.terrainExaggeration + (street - this.terrainExaggeration) * k;
+  };
+
+  /// How much relief the land around the view has (filtered DEM, ±8 km).
+  /// The free elevation model is a surface model: forest canopies and large
+  /// blocks stay as 20–30 m plateaus, so on flat land (Lithuania, the
+  /// Netherlands) streets would climb them and buildings sink into or float
+  /// above them, and tile seams show. There the street level is flat; hills
+  /// and mountains keep their relief.
+  BuildingShadows.prototype._measureRelief = function (force) {
+    var dem = globalThis.AuroraTerrain;
+    if (!dem || !this.map) return;
+    var now = Date.now();
+    if (!force && now - this._lastMeasure < 400) return;
+    this._lastMeasure = now;
+    var c = this.map.getCenter();
+    var dLat = 4000 / 111320;
+    var dLng = dLat / Math.max(0.1, Math.cos(c.lat * Math.PI / 180));
+    var lo = Infinity, hi = -Infinity, n = 0;
+    for (var i = -2; i <= 2; i++) {
+      for (var j = -2; j <= 2; j++) {
+        var h = dem.sample(c.lng + i * dLng, c.lat + j * dLat, 11);
+        if (!isFinite(h)) continue;
+        if (h < lo) lo = h;
+        if (h > hi) hi = h;
+        n++;
+      }
+    }
+    if (n < 9) return; // tiles still on their way
+    var target = smoothstep(60, 250, hi - lo);
+    if (Math.abs(target - this._reliefTarget) > 0.01) {
+      this._reliefTarget = target;
+      this._reliefEasing = true;
+      this.map.triggerRepaint();
+    }
+  };
+
+  /// One step of the relief towards its target, per frame; the shadow mesh
+  /// and trees follow once it has settled.
+  BuildingShadows.prototype._stepRelief = function () {
+    if (!this._reliefEasing) return;
+    var d = this._reliefTarget - this._relief;
+    if (Math.abs(d) < 0.004) {
+      this._relief = this._reliefTarget;
+      this._reliefEasing = false;
+      this._reliefAt = 0;
+      this._easeRelief();
+      this._tilesChanged = true;
+      this._scheduleRebuild();
+      return;
+    }
+    // By time, not frames: the same ~1 s on a slow GPU as on a fast one.
+    var now = performance.now();
+    var dt = Math.min(0.5, (now - (this._reliefAt || now)) / 1000);
+    this._reliefAt = now;
+    this._relief += d * (1 - Math.exp(-dt / 0.35));
+    this._easeRelief();
+    this.map.triggerRepaint();
   };
 
   BuildingShadows.prototype._zoomStrength = function () {
@@ -730,6 +795,7 @@
   };
 
   BuildingShadows.prototype.prerender = function (gl) {
+    this._stepRelief();
     if (this._pending) this._uploadNow(gl);
     var m = this.mesh;
     if (!m || !this.shadowDirty || !this._wanted()) return;
@@ -929,9 +995,26 @@
       return e;
     }
 
+    /// Tilt allowed at [zoom]: none near the globe handover, the full tilt
+    /// from city level. Zooming out of a tilted view levels it on the way,
+    /// so the flat world's edge, its sky and a pile of far labels never
+    /// show, and the globe takes over from a level map.
+    function pitchCap(zoom) {
+      return map.getMaxPitch() * smoothstep(4.5, 9.5, zoom);
+    }
+
     /// The fix for camera [next] ({center, zoom, pitch, bearing, elevation}),
-    /// or {} when the eye is clear.
+    /// or {} when it is fine.
     function fix(next) {
+      if (!next || !isFinite(next.zoom)) return {};
+      var cap = pitchCap(next.zoom);
+      if (!(next.pitch > cap + 0.01)) return clear(next);
+      var level = clear({ center: next.center, zoom: next.zoom, pitch: cap, bearing: next.bearing, elevation: next.elevation });
+      return level.pitch !== undefined ? level : { pitch: cap };
+    }
+
+    /// Keeps the eye out of the ground and roofs.
+    function clear(next) {
       try {
         if (!next || !(next.zoom >= 8)) return {};
         var center = next.center;

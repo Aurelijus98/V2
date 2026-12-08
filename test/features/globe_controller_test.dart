@@ -129,16 +129,36 @@ void main() {
     expect(winterDaylight.inHours, lessThan(8));
   });
 
-  test('panning keeps the instant and switches zone, clock and sun times', () {
+  test('panning keeps the instant and switches zone, clock and sun times',
+      () async {
     final c = makeContainer();
     final controller = c.read(timelineControllerProvider.notifier);
     controller.updateFocus(const GeoPoint(35.6762, 139.6503));
+    // A new zone is shown only once it has held for a moment.
+    expect(c.read(timelineControllerProvider).zone.id, 'Europe/Vilnius');
+    await Future<void>.delayed(const Duration(milliseconds: 350));
     final s = c.read(timelineControllerProvider);
     expect(s.zone.id, 'Asia/Tokyo');
     expect(s.instantUtc, DateTime.utc(2026, 12, 7, 10, 15, 30));
     expect(s.localTime.hour, 19);
     expect(s.lighting.phase, SolarPhase.night);
     expect(s.day.zoneId, 'Asia/Tokyo');
+  });
+
+  test('a zone seen for one moment while panning is never shown', () async {
+    final c = makeContainer();
+    final controller = c.read(timelineControllerProvider.notifier);
+    final zones = <String>[];
+    c.listen(
+      timelineControllerProvider.select((s) => s.zone.id),
+      (_, next) => zones.add(next),
+    );
+    controller.updateFocus(const GeoPoint(55.7558, 37.6173)); // Moscow
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    controller.updateFocus(const GeoPoint(54.70, 25.30)); // back home
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(zones, isEmpty);
+    expect(c.read(timelineControllerProvider).zone.id, 'Europe/Vilnius');
   });
 
   test('twilight darkening keeps 3D buildings lit while ground starts dimming', () {

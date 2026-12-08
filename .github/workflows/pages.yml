@@ -31,6 +31,8 @@ jobs:
       # JavaScript with CanvasKit. web/index.html has no <base>, so it works
       # from /<repo>/ as-is.
       - run: flutter build web --wasm --release --no-web-resources-cdn
+      # Version our own scripts by commit so no browser keeps an old copy.
+      - run: sed -i "s/__AURORA_BUILD__/${GITHUB_SHA::8}/g" build/web/index.html build/web/js/aurora_maplibre.js
       - if: github.ref == 'refs/heads/main'
         uses: actions/configure-pages@v5
       - if: github.ref == 'refs/heads/main'
