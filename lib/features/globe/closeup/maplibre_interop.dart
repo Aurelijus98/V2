@@ -141,6 +141,27 @@ external void _prefetchPmTile(
   int y,
 );
 
+@JS('AuroraTiles.watch')
+external void _watchTiles(MlMap map, JSAny options);
+
+/// Fetches the tiles the map is about to need (web/js/aurora_tiles.js):
+/// ahead of its motion, and around and below a resting view.
+void watchTiles(
+  MlMap map,
+  List<Map<String, Object?>> sources, {
+  required bool desktop,
+}) {
+  if (!globalContext.has('AuroraTiles')) return;
+  try {
+    _watchTiles(
+      map,
+      toJsObject(<String, Object?>{'sources': sources, 'desktop': desktop}),
+    );
+  } catch (_) {
+    // An older script without watch(): the map loads on its own.
+  }
+}
+
 /// Reads tile [z]/[x]/[y] of a `pmtiles://` source into memory ahead of
 /// the map (with web/js/aurora_tiles.js), else just its directories.
 void prefetchPmTile(String source, int z, int x, int y) {
@@ -184,6 +205,7 @@ extension type MlMap._(JSObject _) implements JSObject {
   external double getPitch();
   external double getBearing();
   external bool isMoving();
+  external bool areTilesLoaded();
   external void setPaintProperty(String layer, String name, JSAny? value);
   external void setLayoutProperty(String layer, String name, JSAny? value);
   external void addImage(String id, JSObject image, [JSAny? options]);

@@ -31,6 +31,10 @@ abstract interface class CloseupPort {
   /// Keeps the hidden map at [camera] so its tiles are ready for a handover.
   void preload(GlobeCamera camera);
 
+  /// The hidden map has every tile of its view: a handover now shows a
+  /// finished picture, not one still filling in.
+  bool get settled;
+
   /// Starts downloading the tiles around [destination] ahead of a flight.
   void prefetch(GlobeDestination destination);
 

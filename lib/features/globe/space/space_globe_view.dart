@@ -132,6 +132,12 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
   Offset _velocity = Offset.zero;
   double? _zoomTarget;
   Duration _lastTick = Duration.zero;
+
+  /// When the camera went past the limit with the map available.
+  Duration? _pastLimitSince;
+
+  /// Longest wait past the limit for the map's tiles.
+  static const Duration _handoverPatience = Duration(milliseconds: 700);
   Duration _idleSince = Duration.zero;
   double _spin = 0; // eased 0…1
   bool _fitted = false;
@@ -395,10 +401,10 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     port.enter(_camera.value);
   }
 
-  /// Applies a gesture's camera; zooming past the limit hands over.
+  /// Applies a gesture's camera; past the limit the next frame hands over
+  /// (once the map has its tiles).
   void _setCamera(GlobeCamera requested) {
     _camera.value = _clampZoom(requested);
-    if (requested.zoom > SpaceGlobeView.maxZoom + 0.01) _handOver();
   }
 
   // ----------------------------------------------------- fit, spin, inertia
@@ -446,11 +452,19 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     }
 
     // Past the limit (zoomed on while the map was loading): hand over as
-    // soon as the street-level map is ready, mid-zoom included.
+    // soon as the street-level map has its tiles, mid-zoom included; the
+    // globe keeps zooming meanwhile, but not for long.
     final port = _closeup?.port;
-    if (cam.zoom > SpaceGlobeView.maxZoom + 0.01 &&
+    final pastLimit =
+        cam.zoom > SpaceGlobeView.maxZoom + 0.01 &&
         port != null &&
-        port.available) {
+        port.available;
+    if (!pastLimit) _pastLimitSince = null;
+    final since = pastLimit ? (_pastLimitSince ??= elapsed) : elapsed;
+    if (pastLimit &&
+        (port.settled ||
+            elapsed - since > _handoverPatience ||
+            cam.zoom >= _zoomLimit - 0.02)) {
       _camera.value = cam;
       _handOver();
       // The rest of the wheel or pinch zoom continues in the close-up.

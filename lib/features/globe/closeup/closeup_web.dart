@@ -299,6 +299,27 @@ class _WebCloseup implements CloseupPort {
     _styleReady = true;
     _addShadows();
     _flushLighting();
+    final map = _map;
+    if (map != null) {
+      watchTiles(map, <Map<String, Object?>>[
+        <String, Object?>{'id': CloseupStyle.satellite, 'limit': 3},
+        <String, Object?>{'id': CloseupStyle.satelliteLow, 'limit': 1},
+        <String, Object?>{
+          'id': CloseupStyle.demSource,
+          'template': CloseupStyle.demTiles,
+          'terrain': true,
+          'limit': 2,
+          'cap': 12,
+        },
+        <String, Object?>{'id': 'osm', 'limit': 2, 'cap': 16},
+        <String, Object?>{
+          'id': CloseupStyle.overture,
+          'minZoom': 13,
+          'limit': 2,
+          'cap': _desktop ? 9 : 4,
+        },
+      ], desktop: _desktop);
+    }
     if (!_ready.isCompleted) _ready.complete();
   }
 
@@ -388,6 +409,17 @@ class _WebCloseup implements CloseupPort {
           'essential': true,
         }),
       );
+  }
+
+  @override
+  bool get settled {
+    final map = _map;
+    if (map == null || !available) return false;
+    try {
+      return map.areTilesLoaded();
+    } catch (_) {
+      return true;
+    }
   }
 
   @override
@@ -619,6 +651,7 @@ class _WebCloseup implements CloseupPort {
     final photo = CloseupStyle.satellitePaint(lighting);
     for (final layer in <String>[
       CloseupStyle.blueMarble,
+      CloseupStyle.satelliteLow,
       CloseupStyle.satellite,
     ]) {
       photo.forEach((name, value) => paint(layer, name, value));

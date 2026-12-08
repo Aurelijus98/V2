@@ -78,7 +78,9 @@ grupėms ir pokalbiams.
   raidėmis su minkštu šešėliu. Pirma išryškėja didžiosios šalys, mažesnės
   atsiranda artinant, persidengiantys pavadinimai laukia vietos, o prie
   horizonto nublanksta. Gatvių lygyje tas pačias sienas ir pavadinimus tęsia
-  MapLibre (OpenFreeMap).
+  MapLibre (OpenFreeMap). Priartinus prie šalies lengvai užrašomi ir miestai
+  (OSM `name:lt`, jei yra): pirma didieji, artinant – mažesni, o gatvių
+  lygyje jie nublanksta.
 * **Naktinis miestas:** sutemus fasadai tolygiai patamsėja iki ramaus tamsiai
   mėlyno (be margų langų), gatvės švyti oranžiškai, o iš toliau matomos NASA
   Black Marble šviesos.
@@ -108,14 +110,28 @@ grupėms ir pokalbiams.
   skriptai iš anksto parsiunčiami fone, o prie plytelių serverių jungiamasi iš
   anksto (`preconnect`).
 * Artinant gaublys niekada nelaukia žemėlapio: kol MapLibre dar kraunasi,
-  kosminis vaizdas artėja toliau (iki +1 zoom), o kai žemėlapis pasiruošia,
-  perima kamerą tame pačiame judesyje ir artinimą tęsia.
+  kosminis vaizdas artėja toliau (iki +1 zoom). Kamerą žemėlapis perima tame
+  pačiame judesyje, kai turi visas vaizdo plyteles (arba po 0,7 s), todėl
+  pusiau užsikrovęs vaizdas nesimato.
 * Šuolio metu (kol gaublys skrenda orbita) jau siunčiamos tikslo plytelės:
-  palydovo z5–14, reljefo z9–12, gatvių z12–14 ir Overture pastatų katalogas.
-  Jos patenka į naršyklės podėlį, kur jas randa MapLibre.
+  palydovo z5–14, reljefo z9–12, gatvių z12–14. Overture pastatų plytelės
+  aplink tikslą (z14 ir z13, 3×3) skaitomos į atmintį (`web/js/aurora_tiles.js`),
+  o paslėptas žemėlapis jau stovi galutiniame vaizde: reljefas, pastatai ir
+  šešėliai paruošti prieš atvykstant.
+* Judant žemėlapiui (`AuroraTiles.watch`) pagal paskutinį judesį numatomas
+  vaizdas po ~0,8 s, ir jo plytelės (nuotrauka, reljefas, gatvės, pastatai)
+  siunčiamos iš anksto žemu prioritetu. Sustojus atsisiunčiamas žiedas aplink
+  vaizdą ir lygis žemiau, todėl patraukus ar atitolinus tuščių plytelių nėra.
+* Po ryškia nuotrauka visada guli ta pati nuotrauka žema raiška (Esri z9), tad
+  kol ryški plytelė kraunasi, matosi neryškus tas pats vaizdas, ne kitos
+  spalvos lopai.
 * Didelio tankio ekranuose nuotraukos plytelės imamos lygiu aukštesnės
   (128 px vietoje 256), todėl vaizdas nebe pikseliuotas. Debesys išnyksta
   anksčiau, nei jų pikseliai išryškėtų, o nauji sluoksniai įsilieja sklandžiai.
+* Flutter kompiliuojamas į WebAssembly (Skwasm piešėjas): išmatavus pirmas
+  kadras rodomas ~1 s greičiau (1,5 s vietoj 2,5 s), atminties naudojama
+  mažiau. Naršyklės be WasmGC automatiškai gauna JavaScript versiją su
+  CanvasKit. Impeller naršyklėje nenaudojamas (jis tik iOS ir Android).
 * WebP pasirinktas vietoje AVIF: išmatavus failai buvo panašaus dydžio, o WebP
   Flutter dekoduoja visose naršyklėse ir greičiau.
 * MapLibre (~1 MB) ir PMTiles skriptai įkeliami tik artinant link gatvių lygio.
@@ -127,7 +143,7 @@ grupėms ir pokalbiams.
 ```bash
 flutter pub get
 flutter run -d chrome          # web
-flutter build web --release --no-web-resources-cdn   # → build/web (bet koks statinis serveris)
+flutter build web --wasm --release --no-web-resources-cdn   # → build/web (bet koks statinis serveris)
 ```
 
 Android APK kol kas nekuriamas: pirmiausia daromas web. Kai prireiks, jį galima
