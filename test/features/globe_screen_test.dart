@@ -87,10 +87,12 @@ void main() {
 
     // Compact `i` attribution opens dialog cleanly.
     await tester.tap(find.byTooltip('Šaltiniai ir licencijos'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Žemėlapio duomenys ir šaltiniai'), findsOneWidget);
     await tester.tap(find.text('Uždaryti'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     // Hide & restore UI.
     await tester.tap(find.byTooltip('Slėpti valdiklius'));

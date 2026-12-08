@@ -95,10 +95,8 @@ class MobileFeedSheet extends ConsumerWidget {
           decoration: const BoxDecoration(
             color: AppColors.sheetFill,
             borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-            border: Border(
-              top: BorderSide(color: AppColors.glassBorderStrong, width: 0.9),
-              left: BorderSide(color: AppColors.glassBorder, width: 0.8),
-              right: BorderSide(color: AppColors.glassBorder, width: 0.8),
+            border: Border.fromBorderSide(
+              BorderSide(color: AppColors.glassBorderStrong, width: 0.8),
             ),
             boxShadow: [
               BoxShadow(
