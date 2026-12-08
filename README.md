@@ -45,6 +45,18 @@ grupėms ir pokalbiams.
   kaimynams. Šonus apšviečia tikra saulės kryptis. Plonos ore „kabančios“
   plokštės (stogeliai, perėjimai be atramų duomenyse) nerodomos, o visas
   pastatas visada stovi ant žemės.
+* **Tikri saulės šešėliai:** WebGL2 šešėlių žemėlapis (`web/js/aurora_shadows.js`,
+  MapLibre custom layer). Pastatai aplink kamerą (1,6 km kompiuteryje, 1 km
+  telefone) piešiami iš saulės krypties į 4096² (telefone 2048²) gylio
+  tekstūrą. Tada kiekvienas matomas paviršius (gatvės, stogai, fasadai)
+  patamsinamas ten, kur saulės nesimato. Kraštai švelnūs (3×3 PCF), šešėliai
+  melsvi nuo dangaus šviesos, saulėlydžio metu violetiniai, o kryptis ir ilgis
+  tiksliai pagal saulės padėtį laiko slankiklyje. Geometrija perskaičiuojama
+  dalimis po ~8 ms kadre, kad vaizdas nestrigtų.
+* **Pastatai ant žemės:** pasaulinis reljefo modelis (Copernicus DSM) miestuose
+  turi kauburius ten, kur stovi aukšti pastatai, todėl MapLibre juos pakeldavo
+  į orą. Leidžiantis nuo 12 iki 13,8 zoom reljefas tolygiai išsilygina, o
+  kalnai iš toliau lieka 3D.
 * **Naktinis miestas:** sutemus fasadai tolygiai patamsėja iki ramaus tamsiai
   mėlyno (be margų langų), gatvės švyti oranžiškai, o iš toliau matomos NASA
   Black Marble šviesos.
@@ -103,6 +115,7 @@ sukurti rankiniu būdu: **Actions → Android APK → Run workflow**.
 | Gatvės, parkai, vanduo (gatvių lygis) | OpenFreeMap (OpenStreetMap) | ODbL |
 | Palydovas (gatvių lygis) | Esri World Imagery | nemokama, reikia nurodyti šaltinį |
 | Variklis | MapLibre GL JS 5.24.1, PMTiles 4.5.0 (`web/vendor/`) | BSD-3 |
+| Trianguliacija (šešėliams) | earcut 3.2.4 (`web/vendor/earcut/`) | ISC |
 
 Tekstūras iš šių šaltinių atkuria `tool/earth_textures.py` (numpy, Pillow, scipy),
 debesų plyteles – `tool/cloud_tiles.py`.

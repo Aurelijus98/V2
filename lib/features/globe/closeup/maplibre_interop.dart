@@ -9,6 +9,38 @@ bool get mapLibreAvailable => globalContext.has('maplibregl');
 /// Whether the PMTiles reader (web/vendor/pmtiles, BSD-3) was loaded.
 bool get pmTilesAvailable => globalContext.has('pmtiles');
 
+/// `web/js/aurora_shadows.js` and its triangulator (earcut) are loaded.
+bool get shadowsAvailable =>
+    globalContext.has('AuroraShadows') && globalContext.has('earcut');
+
+@JS('AuroraShadows.create')
+external ShadowLayer _createShadowLayer(JSAny options);
+
+/// Sun shadows for the street-level buildings (a MapLibre custom layer).
+ShadowLayer createShadowLayer({
+  required String source,
+  required double radius,
+  required int mapSize,
+  required double terrainExaggeration,
+}) => _createShadowLayer(
+  toJsObject(<String, Object?>{
+    'id': 'building-shadows',
+    'source': source,
+    'radius': radius,
+    'mapSize': mapSize,
+    'terrainExaggeration': terrainExaggeration,
+  }),
+);
+
+extension type ShadowLayer(JSObject _) implements JSObject {
+  external void setSun(
+    double azimuth,
+    double elevation,
+    double strength,
+    JSArray<JSNumber> tint,
+  );
+}
+
 @JS('pmtiles.Protocol')
 extension type _PmTilesProtocol._(JSObject _) implements JSObject {
   external factory _PmTilesProtocol();
@@ -71,6 +103,7 @@ extension type MlMap._(JSObject _) implements JSObject {
   external bool hasImage(String id);
   external bool isStyleLoaded();
   external void setLight(JSAny light);
+  external void addLayer(JSAny layer, [String? beforeId]);
   external void setSky(JSAny sky);
   external void setMaxPitch(double? pitch);
   external void setPadding(JSAny padding);

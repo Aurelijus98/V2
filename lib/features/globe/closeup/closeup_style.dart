@@ -292,6 +292,12 @@ abstract final class CloseupStyle {
         ],
       ],
     ];
+    // Underground structures (stations, car parks) are mapped too.
+    const aboveGround = <Object?>[
+      '!=',
+      <Object?>['get', 'is_underground'],
+      true,
+    ];
     final sources = <(String, Object?, Object?)>[
       (
         'building',
@@ -303,11 +309,12 @@ abstract final class CloseupStyle {
             true,
           ],
           notFloatingSlab,
+          aboveGround,
         ],
         // A whole building always stands on the ground.
         0,
       ),
-      ('building_part', notFloatingSlab, base),
+      ('building_part', <Object?>['all', notFloatingSlab, aboveGround], base),
     ];
     return <Object?>[
       for (var k = 0; k < sources.length; k++)
@@ -573,6 +580,21 @@ abstract final class CloseupStyle {
           1.0,
         )
       : 0.0;
+
+  /// Cast-shadow strength (fades in as the sun clears the horizon) and the
+  /// colour a fully shaded surface is multiplied by: blue sky light by day,
+  /// more violet at golden hour.
+  static ({double strength, List<double> tint}) shadow(SceneLighting lighting) {
+    final g = _golden(lighting);
+    return (
+      strength: _r(_smooth((lighting.elevation + 0.5) / 4.5) * 0.92),
+      tint: <double>[
+        _r(_lerp(0.56, 0.62, g)),
+        _r(_lerp(0.61, 0.58, g)),
+        _r(_lerp(0.73, 0.74, g)),
+      ],
+    );
+  }
 
   /// How much daylight the facades get: 1 by day, down to 0.2 at night,
   /// in steps of 0.05 so the slider only restyles buildings now and then.

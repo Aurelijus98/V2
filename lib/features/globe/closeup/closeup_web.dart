@@ -89,6 +89,7 @@ class _WebCloseup implements CloseupPort {
   SceneLighting? _lighting;
   SubsolarPoint? _subsolar;
   double? _facadeLight;
+  ShadowLayer? _shadows;
   String? _overtureRelease;
 
   late final Widget widget = ValueListenableBuilder<bool>(
@@ -148,6 +149,10 @@ class _WebCloseup implements CloseupPort {
       await Future.wait(<Future<void>>[
         if (!mapLibreAvailable) _script('vendor/maplibre-gl/maplibre-gl.js'),
         if (!pmTilesAvailable) _script('vendor/pmtiles/pmtiles.js'),
+        if (!shadowsAvailable) ...<Future<void>>[
+          _script('vendor/earcut/earcut.min.js'),
+          _script('js/aurora_shadows.js'),
+        ],
       ]);
     } catch (_) {
       return; // offline: the space view simply stays at its zoom limit
@@ -277,8 +282,28 @@ class _WebCloseup implements CloseupPort {
     _loadFallback?.cancel();
     if (_styleReady || _disposed) return;
     _styleReady = true;
+    _addShadows();
     _flushLighting();
     if (!_ready.isCompleted) _ready.complete();
+  }
+
+  /// Real sun shadows on buildings and streets (WebGL2 shadow map).
+  void _addShadows() {
+    final map = _map;
+    if (map == null || !shadowsAvailable || _shadows != null) return;
+    try {
+      final desktop = !web.window.navigator.userAgent.contains('Mobi');
+      final layer = createShadowLayer(
+        source: CloseupStyle.overture,
+        radius: desktop ? 1600 : 1000,
+        mapSize: desktop ? 4096 : 2048,
+        terrainExaggeration: CloseupStyle.terrainExaggeration,
+      );
+      map.addLayer(layer);
+      _shadows = layer;
+    } catch (_) {
+      // No WebGL2 or an older MapLibre: buildings without cast shadows.
+    }
   }
 
   void _applyPadding() {
@@ -508,6 +533,13 @@ class _WebCloseup implements CloseupPort {
         paint(id, 'fill-extrusion-color', CloseupStyle.buildingColor(lighting));
       }
     }
+    final shadow = CloseupStyle.shadow(lighting);
+    _shadows?.setSun(
+      lighting.azimuth,
+      lighting.elevation,
+      shadow.strength,
+      <JSNumber>[for (final c in shadow.tint) c.toJS].toJS,
+    );
     map
       ..setLight(toJsObject(CloseupStyle.light(lighting)))
       ..setSky(toJsObject(CloseupStyle.sky(lighting)));
