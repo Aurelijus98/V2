@@ -110,7 +110,7 @@ class MobileFeedSheet extends ConsumerWidget {
           ),
           child: CustomScrollView(
             controller: scrollController,
-            cacheExtent: 360,
+            scrollCacheExtent: const ScrollCacheExtent.pixels(360),
             physics: const ClampingScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(
@@ -227,7 +227,7 @@ class _VirtualizedPlacesList extends StatelessWidget {
     if (places.isEmpty) return const _EmptyNightPlaceholder();
     return ListView.builder(
       padding: padding,
-      cacheExtent: 360,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(360),
       itemCount: places.length,
       itemBuilder: (context, index) {
         final place = places[index];

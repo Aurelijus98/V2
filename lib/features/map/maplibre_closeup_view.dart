@@ -21,18 +21,14 @@ import 'space/globe_camera.dart';
 ///  * Web: **MapLibre GL JS v6** + PMTiles from the exact same Dart code.
 class MapLibreCloseupController {
   MapLibreCloseupController({
-    required ValueNotifier<GlobeCamera> camera,
-    required ValueListenable<EdgeInsets> insets,
-    required double handoverZoom,
+    required this._camera,
+    required this._insets,
+    required this._handoverZoom,
     required List<Place> initialPlaces,
-    required ValueChanged<String> onSpotTapped,
+    required this._onSpotTapped,
     String? initialSelectedPlaceId,
-  }) : _camera = camera,
-       _insets = insets,
-       _handoverZoom = handoverZoom,
-       _places = initialPlaces,
-       _selectedPlaceId = initialSelectedPlaceId,
-       _onSpotTapped = onSpotTapped {
+  }) : _places = initialPlaces,
+       _selectedPlaceId = initialSelectedPlaceId {
     _insets.addListener(_onInsetsChanged);
   }
 
