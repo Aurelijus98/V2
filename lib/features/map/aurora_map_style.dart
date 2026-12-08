@@ -2,8 +2,6 @@ import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import '../../core/sun_calculator.dart';
-import '../../core/theme/app_theme.dart';
-import '../feed/place.dart';
 import 'lighting/night_overlay.dart';
 import 'lighting/scene_lighting.dart';
 
@@ -18,8 +16,6 @@ import 'lighting/scene_lighting.dart';
 ///    railways, roads, glowing night streets, soft country borders (`0.15–0.35`),
 ///    and Lithuanian uppercase country labels with soft halo.
 ///  * Overture Maps 3D buildings & building parts via `pmtiles://`.
-///  * Native MapLibre GeoJSON `CircleStyleLayer`s for subtle golden/violet spot
-///    dots (zero Flutter Widget markers over the map).
 abstract final class AuroraMapStyle {
   // Source & layer IDs
   static const String blueMarble = 'blue-marble';
@@ -34,11 +30,6 @@ abstract final class AuroraMapStyle {
   static const String nightSource = 'night-overlay';
   static const String nightBandsLayer = 'night-bands';
   static const String demSource = 'terrain';
-
-  /// Native MapLibre place dots source & stacked CircleStyleLayer IDs.
-  static const String placesSource = 'aurora-places';
-  static const String placesHaloLayer = 'aurora-places-halo';
-  static const String placesCoreLayer = 'aurora-places-core';
 
   /// Extrusion layers for whole buildings and building parts.
   static const List<String> buildingLayers = <String>[
@@ -119,47 +110,21 @@ abstract final class AuroraMapStyle {
 
   static int imageryTileSize({required bool retina}) => retina ? 128 : 256;
 
-  /// GeoJSON FeatureCollection for the native MapLibre `CircleStyleLayer` dots.
-  static Map<String, Object?> placesGeoJson(
-    List<Place> places, {
-    String? selectedPlaceId,
-  }) => <String, Object?>{
-    'type': 'FeatureCollection',
-    'features': <Map<String, Object?>>[
-      for (final p in places)
-        <String, Object?>{
-          'type': 'Feature',
-          'properties': <String, Object?>{
-            'id': p.id,
-            'name': p.name,
-            'tier': p.isPopular ? 'popular' : 'secret',
-            'selected': p.id == selectedPlaceId,
-          },
-          'geometry': <String, Object?>{
-            'type': 'Point',
-            'coordinates': <double>[p.target.longitude, p.target.latitude],
-          },
-        },
-    ],
-  };
-
   /// Full MapLibre style document JSON.
   ///
-  /// When [enableWeb3dFeatures] is true (Web), includes root `projection`,
-  /// `terrain` and `sky`. On MapLibre Native (Android/iOS/Desktop), omits
-  /// web-only root keys and uses real-time Mapterhorn DEM hillshading.
+  /// Uses Mercator consistently for regional/city close-ups (`zoom > 3.4`) on
+  /// both MapLibre Native and Web (our GPU `earth.frag` shader renders the 3D
+  /// globe for orbit). When [enableWeb3dFeatures] is true (Web), includes root
+  /// `terrain` and `sky`. On MapLibre Native, uses Mapterhorn DEM hillshading.
   static Map<String, Object?> document(
     SceneLighting lighting,
     SubsolarPoint subsolar, {
-    required List<Place> places,
-    String? selectedPlaceId,
     String overtureRelease = fallbackOvertureRelease,
     String? cloudTiles,
     bool retina = false,
     bool enableWeb3dFeatures = false,
   }) => <String, Object?>{
     'version': 8,
-    if (enableWeb3dFeatures) 'projection': <String, Object?>{'type': 'globe'},
     'glyphs': 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     'sources': <String, Object?>{
       blueMarble: <String, Object?>{
@@ -213,10 +178,6 @@ abstract final class AuroraMapStyle {
       nightSource: <String, Object?>{
         'type': 'geojson',
         'data': NightOverlay.geoJsonMap(subsolar),
-      },
-      placesSource: <String, Object?>{
-        'type': 'geojson',
-        'data': placesGeoJson(places, selectedPlaceId: selectedPlaceId),
       },
     },
     if (enableWeb3dFeatures) ...<String, Object?>{
@@ -405,8 +366,6 @@ abstract final class AuroraMapStyle {
         },
       },
       ..._buildingLayers(lighting),
-      // Native MapLibre CircleStyleLayers for golden/violet glowing spot dots.
-      ..._placeLayers(),
       // Uppercase Lithuanian country labels with increased spacing & soft halo.
       <String, Object?>{
         'id': countryLabels,
@@ -458,74 +417,6 @@ abstract final class AuroraMapStyle {
       },
     ],
   };
-
-  static List<Object?> _placeLayers() {
-    final gold = _hex(AppColors.spotGold);
-    final violet = _hex(AppColors.spotViolet);
-    final haloColor = <Object?>[
-      'match',
-      <Object?>['get', 'tier'],
-      'popular',
-      gold,
-      violet,
-    ];
-    final coreColor = <Object?>[
-      'match',
-      <Object?>['get', 'tier'],
-      'popular',
-      '#ffd980',
-      '#cca8ff',
-    ];
-    final isSelected = <Object?>[
-      'boolean',
-      <Object?>['get', 'selected'],
-      false,
-    ];
-    return <Object?>[
-      <String, Object?>{
-        'id': placesHaloLayer,
-        'type': 'circle',
-        'source': placesSource,
-        'paint': <String, Object?>{
-          'circle-color': haloColor,
-          'circle-radius': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            3,
-            <Object?>['case', isSelected, 16, 11],
-            16,
-            <Object?>['case', isSelected, 22, 15],
-          ],
-          'circle-blur': 0.85,
-          'circle-opacity': <Object?>['case', isSelected, 0.55, 0.35],
-          'circle-pitch-alignment': 'viewport',
-        },
-      },
-      <String, Object?>{
-        'id': placesCoreLayer,
-        'type': 'circle',
-        'source': placesSource,
-        'paint': <String, Object?>{
-          'circle-color': coreColor,
-          'circle-radius': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            3,
-            <Object?>['case', isSelected, 6.0, 4.2],
-            16,
-            <Object?>['case', isSelected, 8.0, 5.5],
-          ],
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': <Object?>['case', isSelected, 2.0, 1.2],
-          'circle-stroke-opacity': 0.9,
-          'circle-opacity': 0.98,
-          'circle-pitch-alignment': 'viewport',
-        },
-      },
-    ];
-  }
 
   static List<Object?> _buildingLayers(SceneLighting lighting) {
     const height = _height;

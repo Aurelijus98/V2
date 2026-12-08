@@ -15,8 +15,6 @@ import '../../core/async/latest_only_runner.dart';
 import '../../core/geo/geo_point.dart';
 import '../../core/sun_calculator.dart';
 import '../../core/theme/app_theme.dart';
-import '../feed/feed_controller.dart';
-import '../feed/place.dart';
 import '../timeline/timeline_controller.dart';
 import 'lighting/scene_lighting.dart';
 import 'map_scene_port.dart';
@@ -32,7 +30,13 @@ class AuroraMapScene extends ChangeNotifier implements MapScenePort {
   SceneLighting? _lighting;
   SubsolarPoint? _subsolar;
 
-  Future<void> Function(Place place)? flightHandler;
+  Future<void> Function(
+    GeoPoint target, {
+    double zoom,
+    double pitch,
+    double bearing,
+  })?
+  flightHandler;
   void Function(double delta)? zoomHandler;
 
   SceneLighting? get lighting => _lighting;
@@ -53,8 +57,19 @@ class AuroraMapScene extends ChangeNotifier implements MapScenePort {
   }
 
   @override
-  Future<void> flyTo(Place place) =>
-      flightHandler?.call(place) ?? Future<void>.value();
+  Future<void> flyTo(
+    GeoPoint target, {
+    double zoom = 15.2,
+    double pitch = 56,
+    double bearing = 0,
+  }) =>
+      flightHandler?.call(
+        target,
+        zoom: zoom,
+        pitch: pitch,
+        bearing: bearing,
+      ) ??
+      Future<void>.value();
 
   @override
   void zoomBy(double delta) => zoomHandler?.call(delta);
@@ -63,14 +78,12 @@ class AuroraMapScene extends ChangeNotifier implements MapScenePort {
 /// Unified 60–120 FPS map stack for Android, iOS, Desktop, and Web:
 ///  * **Orbit / 3D Globe (zoom ≤ 3.4):** Photoreal GPU fragment shader
 ///    (`shaders/earth.frag` on Impeller Metal/Vulkan & CanvasKit WebGL) with
-///    soft country borders (`0.15–0.35`), uppercase spaced Lithuanian country
-///    labels, and subtle golden/violet spot dots drawn directly on the canvas
-///    (zero Flutter Widget markers).
+///    soft country borders (`0.15–0.35`) and uppercase spaced Lithuanian
+///    country labels drawn directly on the canvas (zero Flutter Widget markers).
 ///  * **City / Street Level (zoom > 3.4):** Seamless cross-fade handover into
 ///    **MapLibre Native C++** (`maplibre` 0.4.1 -> Flutter Texture) with
-///    Overture 3D buildings, OpenFreeMap streets, Mapterhorn DEM hillshade,
-///    synchronized twilight lighting, and native MapLibre `CircleStyleLayer`
-///    spot dots.
+///    Overture 3D buildings, OpenFreeMap streets, Mapterhorn DEM hillshade, and
+///    synchronized twilight lighting.
 class AuroraMapView extends ConsumerStatefulWidget {
   const AuroraMapView({
     super.key,
@@ -110,23 +123,24 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
         ),
       );
   late final ValueNotifier<DateTime> _instant;
-  late final ValueNotifier<List<Place>> _places;
-  late final ValueNotifier<String?> _selectedPlaceId;
 
   ProviderSubscription<DateTime>? _instantSub;
-  ProviderSubscription<List<Place>>? _placesSub;
-  ProviderSubscription<String?>? _selectedSub;
 
   AnimationController? _flight;
   late final Ticker _motion = createTicker(_onMotionTick);
   Offset _velocity = Offset.zero;
   double? _zoomTarget;
+  Offset? _zoomAnchor;
   Duration _lastTick = Duration.zero;
   Duration _idleSince = Duration.zero;
   double _spin = 0;
   bool _fitted = false;
   bool _touched = false;
-  double _scaleStartZoom = 0;
+  double _scaleLastScale = 1.0;
+  int _scaleLastPointerCount = 0;
+  bool _wasMultiTouch = false;
+  Duration _lastMultiTouchEnd = Duration.zero;
+  Offset? _doubleTapPos;
   Size _viewportSize = Size.zero;
 
   ui.FragmentShader? _shader;
@@ -151,10 +165,6 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _instant = ValueNotifier<DateTime>(
       ref.read(timelineControllerProvider).instantUtc,
     );
-    _places = ValueNotifier<List<Place>>(ref.read(filteredPlacesProvider));
-    _selectedPlaceId = ValueNotifier<String?>(
-      ref.read(feedControllerProvider).selectedPlaceId,
-    );
 
     _focusThrottle = Throttler<GeoPoint>(
       const Duration(milliseconds: 80),
@@ -165,34 +175,15 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       timelineControllerProvider.select((s) => s.instantUtc),
       (_, next) => _instant.value = next,
     );
-    _placesSub = ref.listenManual<List<Place>>(
-      filteredPlacesProvider,
-      (_, next) {
-        _places.value = next;
-        _closeup.updatePlaces(next, selectedPlaceId: _selectedPlaceId.value);
-      },
-    );
-    _selectedSub = ref.listenManual<String?>(
-      feedControllerProvider.select((s) => s.selectedPlaceId),
-      (_, next) {
-        _selectedPlaceId.value = next;
-        _closeup.updatePlaces(_places.value, selectedPlaceId: next);
-      },
-    );
 
     _scene
       ..flightHandler = _flyTo
-      ..zoomHandler = _zoomBy;
+      ..zoomHandler = (delta) => _zoomBy(delta);
 
     _closeup = MapLibreCloseupController(
       camera: _camera,
       insets: widget.ornamentInsets,
       handoverZoom: AuroraMapView.maxSpaceZoom,
-      initialPlaces: _places.value,
-      initialSelectedPlaceId: _selectedPlaceId.value,
-      onSpotTapped: (placeId) {
-        ref.read(feedControllerProvider.notifier).selectPlaceById(placeId);
-      },
     );
 
     _scene.addListener(_forwardLighting);
@@ -206,8 +197,6 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   void dispose() {
     _timeline.detachScene(_scene);
     _instantSub?.close();
-    _placesSub?.close();
-    _selectedSub?.close();
     _camera.removeListener(_onCameraChanged);
     _closeup.active.removeListener(_onCloseupActive);
     _scene.removeListener(_forwardLighting);
@@ -217,8 +206,6 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _closeup.dispose();
     if (widget.camera == null) _camera.dispose();
     _instant.dispose();
-    _places.dispose();
-    _selectedPlaceId.dispose();
     _scene.dispose();
     _focusThrottle.dispose();
     _flight?.dispose();
@@ -440,10 +427,21 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       var zoom =
           cam.zoom + (limit - cam.zoom) * (1 - math.exp(-dt / _zoomEase));
       if ((limit - zoom).abs() < 0.002) zoom = limit;
-      cam = cam.withZoom(zoom);
+      final anchor = _zoomAnchor;
+      cam = anchor != null && !_viewportSize.isEmpty
+          ? cam.zoomAt(
+              zoom,
+              anchor,
+              _viewportSize,
+              padding: widget.ornamentInsets.value,
+            )
+          : cam.withZoom(zoom);
       moved = true;
       _idleSince = elapsed;
-      if (zoom == limit) _zoomTarget = null;
+      if (zoom == limit) {
+        _zoomTarget = null;
+        _zoomAnchor = null;
+      }
     }
 
     if (cam.zoom > AuroraMapView.maxSpaceZoom + 0.01 && _closeup.available) {
@@ -491,7 +489,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _flight?.stop();
   }
 
-  void _zoomBy(double delta) {
+  void _zoomBy(double delta, {Offset? anchor}) {
     if (_closeup.active.value) {
       _closeup.zoomBy(delta);
       return;
@@ -499,68 +497,114 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _stopMotion();
     final from = _zoomTarget ?? _camera.value.zoom;
     _zoomTarget = (from + delta).clamp(GlobeCamera.minZoom, _zoomLimit);
+    _zoomAnchor = anchor;
     if (_zoomTarget! > _closeupMountZoom) _closeup.prepare();
-  }
-
-  void _onTapUp(TapUpDetails details) {
-    if (_closeup.active.value || _viewportSize.isEmpty) return;
-    final tap = details.localPosition;
-    final cam = _camera.value;
-    final pad = widget.ornamentInsets.value;
-    Place? best;
-    double bestDist = 24.0;
-    for (final place in _places.value) {
-      final projected = cam.project(place.target, _viewportSize, padding: pad);
-      if (projected == null) continue;
-      final dist = (projected - tap).distance;
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = place;
-      }
-    }
-    if (best != null) {
-      HapticFeedback.selectionClick();
-      ref.read(feedControllerProvider.notifier).selectPlace(best);
-    }
   }
 
   void _onScaleStart(ScaleStartDetails details) {
     _stopMotion();
     _zoomTarget = null;
-    _scaleStartZoom = _camera.value.zoom;
+    _zoomAnchor = null;
+    _scaleLastScale = 1.0;
+    _scaleLastPointerCount = details.pointerCount;
+    _wasMultiTouch = details.pointerCount > 1;
+    if (_wasMultiTouch) _lastMultiTouchEnd = _lastTick;
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
     if (_closeup.active.value) return;
     _interact();
-    var camera = _camera.value.panBy(details.focalPointDelta);
-    if (details.pointerCount > 1 || details.scale != 1.0) {
-      camera = camera.withZoom(
-        _scaleStartZoom + math.log(details.scale) / math.ln2,
-      );
+
+    final pointerCount = details.pointerCount;
+    final pointerChanged = pointerCount != _scaleLastPointerCount;
+    _scaleLastPointerCount = pointerCount;
+
+    final hasScale =
+        details.scale.isFinite &&
+        details.scale > 0 &&
+        (details.scale - 1.0).abs() > 0.001;
+    if (pointerCount > 1 || hasScale) {
+      _wasMultiTouch = true;
+      _lastMultiTouchEnd = _lastTick;
     }
+
+    final inPostPinchCooldown =
+        pointerCount == 1 &&
+        !_wasMultiTouch &&
+        _lastMultiTouchEnd > Duration.zero &&
+        (_lastTick - _lastMultiTouchEnd) < const Duration(milliseconds: 140);
+    if (inPostPinchCooldown) return;
+
+    var camera = _camera.value;
+
+    // Ignore focalPointDelta on pointer-count transitions (1 ↔ 2 fingers) so
+    // lifting one finger at the end of a pinch never jumps the camera toward
+    // the poles.
+    if (!pointerChanged) {
+      final delta = details.focalPointDelta;
+      if (pointerCount <= 1 || delta.distance < 80) {
+        camera = camera.panBy(delta);
+      }
+    }
+
+    if (details.scale.isFinite && details.scale > 0 && _scaleLastScale > 0) {
+      final ratio = details.scale / _scaleLastScale;
+      _scaleLastScale = details.scale;
+      if ((pointerCount > 1 || hasScale) && (ratio - 1.0).abs() > 1e-4) {
+        final nextZoom = camera.zoom + math.log(ratio) / math.ln2;
+        camera = _viewportSize.isEmpty
+            ? camera.withZoom(nextZoom)
+            : camera.zoomAt(
+                nextZoom,
+                details.localFocalPoint,
+                _viewportSize,
+                padding: widget.ornamentInsets.value,
+              );
+      }
+    }
+
     _setCamera(camera);
   }
 
   void _onScaleEnd(ScaleEndDetails details) {
     if (_closeup.active.value) return;
     _interact();
-    if (details.pointerCount > 0) return;
-    final v = details.velocity.pixelsPerSecond;
-    if (v.distance < 60) {
+    final endedMultiTouch = _wasMultiTouch;
+    if (endedMultiTouch) _lastMultiTouchEnd = _lastTick;
+    _wasMultiTouch = false;
+    _scaleLastPointerCount = 0;
+    _scaleLastScale = 1.0;
+
+    // Never fling after a multi-touch pinch (ScaleEndDetails.velocity reports
+    // the last lifting finger's spread speed, which otherwise flings the globe
+    // straight to the poles) or during the brief 2 → 1 release handoff.
+    if (details.pointerCount > 0 ||
+        endedMultiTouch ||
+        (_lastTick - _lastMultiTouchEnd) < const Duration(milliseconds: 280)) {
+      _velocity = Offset.zero;
       _focusThrottle.flush();
       return;
     }
-    _velocity = v;
+
+    final v = details.velocity.pixelsPerSecond;
+    final speed = v.distance;
+    if (speed < 60) {
+      _focusThrottle.flush();
+      return;
+    }
+    const maxFlingSpeed = 1600.0;
+    _velocity = speed > maxFlingSpeed ? v * (maxFlingSpeed / speed) : v;
   }
 
   void _onPointerSignal(PointerSignalEvent event) {
     if (_closeup.active.value) return;
     switch (event) {
-      case PointerScrollEvent(:final scrollDelta):
-        _zoomBy(-scrollDelta.dy / 300);
-      case PointerScaleEvent(:final scale):
-        if (scale > 0) _zoomBy(math.log(scale) / math.ln2);
+      case PointerScrollEvent(:final scrollDelta, :final localPosition):
+        _zoomBy(-scrollDelta.dy / 300, anchor: localPosition);
+      case PointerScaleEvent(:final scale, :final localPosition):
+        if (scale > 0) {
+          _zoomBy(math.log(scale) / math.ln2, anchor: localPosition);
+        }
       default:
         return;
     }
@@ -602,13 +646,17 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     return KeyEventResult.handled;
   }
 
+  void _onDoubleTapDown(TapDownDetails details) {
+    _doubleTapPos = details.localPosition;
+  }
+
   void _onDoubleTap() {
     if (_camera.value.zoom > AuroraMapView.maxSpaceZoom - 0.05 &&
         _closeup.available) {
       _handOver();
       return;
     }
-    _zoomBy(1);
+    _zoomBy(1, anchor: _doubleTapPos);
   }
 
   GlobeCamera _clampZoom(GlobeCamera camera) =>
@@ -616,20 +664,26 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
   // --------------------------------------------------------------- flights
 
-  Future<void> _flyTo(Place place) async {
+  Future<void> _flyTo(
+    GeoPoint target, {
+    double zoom = 15.2,
+    double pitch = 56,
+    double bearing = 0,
+  }) async {
     if (_closeup.active.value) {
-      await _closeup.flyTo(place);
+      await _closeup.flyTo(target, zoom: zoom, pitch: pitch, bearing: bearing);
       return;
     }
     _zoomTarget = null;
+    _zoomAnchor = null;
     _flightNeedsCloseup = true;
     _updateCloseupMount();
     _closeup.prepare();
     try {
       final arrived = await _animateTo(
         GlobeCamera(
-          center: place.target,
-          zoom: math.min(place.zoom, AuroraMapView.maxSpaceZoom),
+          center: target,
+          zoom: math.min(zoom, AuroraMapView.maxSpaceZoom),
         ),
       );
       if (!arrived || !mounted) return;
@@ -641,7 +695,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       _flightNeedsCloseup = false;
       if (mounted) _updateCloseupMount();
     }
-    await _closeup.flyTo(place);
+    await _closeup.flyTo(target, zoom: zoom, pitch: pitch, bearing: bearing);
   }
 
   Future<bool> _animateTo(GlobeCamera target, {bool arc = true}) async {
@@ -702,10 +756,10 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
                 onPointerSignal: _onPointerSignal,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapUp: _onTapUp,
                   onScaleStart: _onScaleStart,
                   onScaleUpdate: _onScaleUpdate,
                   onScaleEnd: _onScaleEnd,
+                  onDoubleTapDown: _onDoubleTapDown,
                   onDoubleTap: _onDoubleTap,
                   child: RepaintBoundary(
                     child: CustomPaint(
@@ -732,8 +786,6 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
                 child: CustomPaint(
                   painter: GlobeOverlayPainter(
                     labels: _labels,
-                    places: _places,
-                    selectedPlaceId: _selectedPlaceId,
                     camera: _camera,
                     padding: widget.ornamentInsets,
                     hidden: _closeup.active,

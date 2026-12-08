@@ -8,7 +8,6 @@ import 'package:maplibre/maplibre.dart';
 
 import '../../core/geo/geo_point.dart';
 import '../../core/sun_calculator.dart';
-import '../feed/place.dart';
 import 'aurora_map_style.dart';
 import 'lighting/night_overlay.dart';
 import 'lighting/scene_lighting.dart';
@@ -24,11 +23,7 @@ class MapLibreCloseupController {
     required this._camera,
     required this._insets,
     required this._handoverZoom,
-    required List<Place> initialPlaces,
-    required this._onSpotTapped,
-    String? initialSelectedPlaceId,
-  }) : _places = initialPlaces,
-       _selectedPlaceId = initialSelectedPlaceId {
+  }) {
     _insets.addListener(_onInsetsChanged);
   }
 
@@ -38,7 +33,6 @@ class MapLibreCloseupController {
   final ValueNotifier<GlobeCamera> _camera;
   final ValueListenable<EdgeInsets> _insets;
   final double _handoverZoom;
-  final ValueChanged<String> _onSpotTapped;
 
   final ValueNotifier<bool> active = ValueNotifier<bool>(false);
   final ValueNotifier<bool> covered = ValueNotifier<bool>(false);
@@ -56,8 +50,6 @@ class MapLibreCloseupController {
   SubsolarPoint? _subsolar;
   double? _facadeLight;
   String? _overtureRelease;
-  List<Place> _places;
-  String? _selectedPlaceId;
 
   bool _prepared = false;
   bool _styleReady = false;
@@ -117,8 +109,6 @@ class MapLibreCloseupController {
     final doc = AuroraMapStyle.document(
       lighting,
       subsolar,
-      places: _places,
-      selectedPlaceId: _selectedPlaceId,
       overtureRelease: release,
       cloudTiles: cloudTiles,
       retina: !kIsWeb,
@@ -138,24 +128,8 @@ class MapLibreCloseupController {
     if (_disposed) return;
     _style = style;
     _styleReady = true;
-    _wireSpotClicks(style);
     _flushLighting();
-    _flushPlaces();
     if (!_ready.isCompleted) _ready.complete();
-  }
-
-  void _wireSpotClicks(StyleController style) {
-    void onSpotEvent(StyleLayerFeatureEvent event) {
-      final id = event.feature.properties['id'];
-      if (id is String && id.isNotEmpty) {
-        _onSpotTapped(id);
-      }
-    }
-
-    final core = style.layers[AuroraMapStyle.placesCoreLayer];
-    if (core is CircleStyleLayer) core.onClick = onSpotEvent;
-    final halo = style.layers[AuroraMapStyle.placesHaloLayer];
-    if (halo is CircleStyleLayer) halo.onClick = onSpotEvent;
   }
 
   void _onInsetsChanged() => _applyPadding();
@@ -275,20 +249,22 @@ class MapLibreCloseupController {
     }
   }
 
-  Future<void> flyTo(Place place) async {
+  Future<void> flyTo(
+    GeoPoint target, {
+    double zoom = 15.2,
+    double pitch = 56,
+    double bearing = 0,
+  }) async {
     final controller = _controller;
     if (controller == null || !active.value || _disposed) return;
     _flying = true;
     try {
       await controller.animateCamera(
         CameraUpdate.position(
-          center: Geographic(
-            lon: place.target.longitude,
-            lat: place.target.latitude,
-          ),
-          zoom: place.zoom,
-          pitch: place.pitch.clamp(0.0, maxPitch),
-          bearing: place.bearing,
+          center: Geographic(lon: target.longitude, lat: target.latitude),
+          zoom: zoom,
+          pitch: pitch.clamp(0.0, maxPitch),
+          bearing: bearing,
           padding: _insets.value,
         ),
         animation: const CameraAnimation.fly(speed: 1.15),
@@ -328,7 +304,7 @@ class MapLibreCloseupController {
     );
   }
 
-  // --------------------------------------------------- lighting & places sync
+  // ------------------------------------------------------------- lighting sync
 
   void applyLighting(SceneLighting lighting, SubsolarPoint subsolar) {
     _lighting = lighting;
@@ -342,27 +318,6 @@ class MapLibreCloseupController {
       _lightingTimer = null;
       _flushLighting();
     });
-  }
-
-  void updatePlaces(List<Place> places, {String? selectedPlaceId}) {
-    _places = places;
-    _selectedPlaceId = selectedPlaceId;
-    _flushPlaces();
-  }
-
-  void _flushPlaces() {
-    final style = _style;
-    if (style == null || !_styleReady || _disposed) return;
-    final data = AuroraMapStyle.placesGeoJson(
-      _places,
-      selectedPlaceId: _selectedPlaceId,
-    );
-    unawaited(
-      style.sources.updateGeoJsonData(
-        AuroraMapStyle.placesSource,
-        GeoJsonData.json(data),
-      ),
-    );
   }
 
   void _flushLighting() {

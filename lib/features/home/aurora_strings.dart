@@ -34,20 +34,6 @@ abstract final class AuroraStrings {
   static const String zoomIn = 'Priartinti';
   static const String zoomOut = 'Atitolinti';
 
-  // Feed & filters
-  static const String discoverTitle = 'Atraskite vietas';
-  static const String filterAll = 'Visos';
-  static const String filterPopular = 'Populiarios';
-  static const String filterSecret = 'Slaptos';
-  static const String filterNature = 'Gamtos';
-  static const String filterNight = 'Naktis';
-
-  static const String badgePopular = 'Populiari';
-  static const String badgeSecret = 'Slapta';
-  static const String emptyNightFilter =
-      'Šiuo metu pagal laiko juostą nakties vietų šiame sąraše nėra. '
-      'Pasukite laiko slankiklį.';
-
   // Attribution dialog
   static const String attributionTitle = 'Žemėlapio duomenys ir šaltiniai';
   static const String attributionTooltip = 'Šaltiniai ir licencijos';

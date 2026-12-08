@@ -1,8 +1,6 @@
+import 'package:aurora_globe/core/geo/geo_point.dart';
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
-import 'package:aurora_globe/features/feed/place.dart';
-import 'package:aurora_globe/features/feed/widgets/feed_panel.dart';
-import 'package:aurora_globe/features/feed/widgets/place_card.dart';
 import 'package:aurora_globe/features/home/aurora_home_screen.dart';
 import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
 import 'package:aurora_globe/features/map/map_scene_port.dart';
@@ -21,7 +19,12 @@ class _NoopScene implements MapScenePort {
   void applyNightOverlay(SubsolarPoint subsolar) {}
 
   @override
-  Future<void> flyTo(Place place) async {}
+  Future<void> flyTo(
+    GeoPoint target, {
+    double zoom = 15.2,
+    double pitch = 56,
+    double bearing = 0,
+  }) async {}
 
   @override
   void zoomBy(double delta) {}
@@ -30,7 +33,7 @@ class _NoopScene implements MapScenePort {
 void main() {
   setUpAll(TimezoneService.initialize);
 
-  testWidgets('mobile screen: zero BackdropFilter, dark HUD, sheet, attribution', (
+  testWidgets('mobile screen: zero BackdropFilter, centered globe, dark HUD, attribution', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -44,9 +47,6 @@ void main() {
       overrides: [
         clockProvider.overrideWithValue(
           () => DateTime.utc(2026, 12, 7, 13, 20),
-        ),
-        placeThumbnailBuilderProvider.overrideWithValue(
-          (_, _, fallback) => fallback,
         ),
         auroraMapLayerProvider.overrideWithValue((ornamentInsets) {
           insets = ornamentInsets;
@@ -71,13 +71,13 @@ void main() {
 
     // Zero BackdropFilter mandate (0-lag over MapLibre Native).
     expect(find.byType(BackdropFilter), findsNothing);
-    expect(find.byType(MobileFeedSheet), findsOneWidget);
-    expect(find.byType(DesktopFeedPanel), findsNothing);
 
-    // Short timezone badge & city name in top HUD.
+    // Short timezone badge & city name in top HUD; symmetric centered insets.
     expect(find.text('Vilnius'), findsWidgets);
     expect(find.text('EET +2'), findsWidgets);
     expect(insets, isNotNull);
+    expect(insets!.value.left, insets!.value.right);
+    expect(insets!.value.top, insets!.value.bottom);
     expect(tester.takeException(), isNull);
 
     // Details expand & show light phase.
@@ -103,7 +103,9 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('desktop screen shows floating left feed panel', (tester) async {
+  testWidgets('desktop screen keeps globe dead-center horizontally and vertically', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -112,9 +114,6 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         clockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 7, 10)),
-        placeThumbnailBuilderProvider.overrideWithValue(
-          (_, _, fallback) => fallback,
-        ),
         auroraMapLayerProvider.overrideWithValue((ornamentInsets) {
           insets = ornamentInsets;
           return const SizedBox.expand();
@@ -134,12 +133,10 @@ void main() {
         .attachScene(_NoopScene());
     await tester.pump(const Duration(milliseconds: 900));
 
-    expect(find.byType(DesktopFeedPanel), findsOneWidget);
-    expect(find.byType(MobileFeedSheet), findsNothing);
-    expect(find.text('Tokijas'), findsWidgets);
     expect(find.byType(BackdropFilter), findsNothing);
     expect(insets!.value.left, 0);
     expect(insets!.value.right, 0);
+    expect(insets!.value.top, insets!.value.bottom);
     expect(tester.takeException(), isNull);
 
     container.read(timelineControllerProvider.notifier).setLive(false);

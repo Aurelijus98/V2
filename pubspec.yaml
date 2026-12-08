@@ -1,7 +1,7 @@
 name: aurora_globe
 description: >-
   Photoreal 3D globe and MapLibre Native 3D cities app (Android/iOS/Web) with
-  real-time sun lighting, timelapse, offline timezones, and curated places feed.
+  real-time sun lighting, timelapse, and offline timezones.
 publish_to: "none"
 version: 2.0.0+1
 
@@ -22,9 +22,6 @@ dependencies:
   # Official MapLibre package: MapLibre Native C++ (Vulkan/GLES3/Metal) via FFI
   # on Android/iOS/desktop and MapLibre GL JS v6 on Web.
   maplibre: ^0.4.1
-
-  # Disk + memory cached WebP thumbnails for the places feed.
-  cached_network_image: ^4.1.1
 
   # Cross-platform HTTP client (Overture Maps latest release discovery).
   http: ^1.6.0

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,7 +9,6 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/measure_size.dart';
 import '../../core/ui/surface_panel.dart';
-import '../feed/widgets/feed_panel.dart';
 import '../map/space_globe_view.dart';
 import '../map/widgets/attribution_button.dart';
 import '../timeline/timeline_controller.dart';
@@ -15,7 +16,7 @@ import '../timeline/widgets/timeline_bar.dart';
 import '../timeline/widgets/top_hud_bar.dart';
 import 'aurora_strings.dart';
 
-/// Builds the full-screen map stack from the insets occupied by HUD/feed.
+/// Builds the full-screen map stack from the symmetric HUD insets.
 /// Overridable in widget tests where GPU shaders / native FFI are stubbed.
 typedef AuroraMapLayerBuilder = Widget Function(
   ValueListenable<EdgeInsets> ornamentInsets,
@@ -26,16 +27,13 @@ final auroraMapLayerProvider = Provider<AuroraMapLayerBuilder>(
       (ornamentInsets) => AuroraMapView(ornamentInsets: ornamentInsets),
 );
 
-/// Main responsive Aurora Globe screen (0-lag mandate: ZERO `BackdropFilter`,
-/// ZERO Flutter Widget markers over the map).
+/// Main Aurora Globe screen (0-lag mandate: ZERO `BackdropFilter`, ZERO
+/// Flutter Widget markers over the map).
 ///
-/// Layout:
-///  * **Mobile (`width < 840`):** Dark top HUD, compact right-edge `+ / −` &
-///    `i` controls, bottom solar `TimelineBar` (Play/Pause + 24h scrubber +
-///    LIVE), and a finger-draggable `MobileFeedSheet` (`DraggableScrollableSheet`).
-///  * **Desktop / Web (`width >= 840`):** Dark top HUD, floating left
-///    `DesktopFeedPanel`, right-edge `+ / −` & `i` controls, and bottom
-///    `TimelineBar`.
+/// Layout: dark high-contrast `TopHudBar`, right-edge `+ / −` & compact `i`
+/// attribution controls, and bottom solar `TimelineBar` (Play/Pause timelapse
+/// + 24h gradient scrubber + LIVE), with the 3D Earth strictly centered on
+/// every screen size.
 class AuroraHomeScreen extends ConsumerStatefulWidget {
   const AuroraHomeScreen({
     super.key,
@@ -46,11 +44,8 @@ class AuroraHomeScreen extends ConsumerStatefulWidget {
   /// Optional extra vertical rail on the right edge (between HUD and controls).
   final Widget? sideRail;
 
-  /// Optional extra dock below the timeline bar on desktop.
+  /// Optional extra dock below the timeline bar.
   final Widget? bottomDock;
-
-  static const double desktopBreakpoint = 840;
-  static const double desktopFeedWidth = 332;
 
   @override
   ConsumerState<AuroraHomeScreen> createState() => _AuroraHomeScreenState();
@@ -61,8 +56,6 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
   static const double _gap = 10;
 
   final ValueNotifier<EdgeInsets> _hudInsets = ValueNotifier(EdgeInsets.zero);
-  final DraggableScrollableController _sheetController =
-      DraggableScrollableController();
 
   double _topExtent = 60;
   double _timelineHeight = 62;
@@ -73,7 +66,6 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
   @override
   void dispose() {
     _hudInsets.dispose();
-    _sheetController.dispose();
     super.dispose();
   }
 
@@ -96,20 +88,16 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 
   void _publishInsets({
     required EdgeInsets system,
-    required bool isDesktop,
-    required double mobileCollapsedPeek,
     bool defer = false,
   }) {
-    // Keep the globe & map strictly horizontally centered on every screen
-    // (including desktop where the left feed panel floats over the canvas).
-    final bottom = isDesktop
-        ? system.bottom + 12 + _timelineHeight
-        : mobileCollapsedPeek + 8 + _timelineHeight;
-    final next = EdgeInsets.fromLTRB(
-      system.left,
-      _topExtent,
-      system.right,
-      bottom,
+    // Symmetric insets guarantee the 3D globe and MapLibre camera stay dead
+    // center (viewport.width / 2, viewport.height / 2) on every screen size.
+    final horizontal = math.max(system.left, system.right);
+    final bottom = system.bottom + 12 + _timelineHeight;
+    final vertical = math.max(_topExtent, bottom);
+    final next = EdgeInsets.symmetric(
+      horizontal: horizontal,
+      vertical: vertical,
     );
     if (_hudInsets.value == next) return;
     if (defer) {
@@ -123,30 +111,10 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final system = media.viewPadding;
-    final viewport = media.size;
-    final isDesktop = viewport.width >= AuroraHomeScreen.desktopBreakpoint;
+    final system = MediaQuery.viewPaddingOf(context);
+    final bottomControlsClearance = system.bottom + 12 + _timelineHeight;
 
-    // Collapsed resting height of the mobile bottom sheet (~68 dp + home bar).
-    final mobileCollapsedPeek = 68.0 + system.bottom;
-    final mobileInitialFraction =
-        (mobileCollapsedPeek / viewport.height.clamp(400.0, 2000.0)).clamp(
-          0.08,
-          0.16,
-        );
-    final mobileMinFraction = (mobileInitialFraction - 0.01).clamp(0.07, 0.14);
-
-    final bottomControlsClearance = isDesktop
-        ? system.bottom + 12 + _timelineHeight
-        : mobileCollapsedPeek + 8 + _timelineHeight;
-
-    _publishInsets(
-      system: system,
-      isDesktop: isDesktop,
-      mobileCollapsedPeek: mobileCollapsedPeek,
-      defer: true,
-    );
+    _publishInsets(system: system, defer: true);
 
     return Scaffold(
       backgroundColor: AppColors.oled,
@@ -177,25 +145,11 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
                 if ((nextTop - _topExtent).abs() > 0.5) {
                   setState(() => _topExtent = nextTop);
                 }
-                _publishInsets(
-                  system: system,
-                  isDesktop: isDesktop,
-                  mobileCollapsedPeek: mobileCollapsedPeek,
-                );
+                _publishInsets(system: system);
               },
               child: _overlay(TopHudBar(onHide: () => _setHidden(true))),
             ),
           ),
-
-          // Desktop / Web floating left feed panel.
-          if (isDesktop)
-            Positioned(
-              left: system.left + _margin,
-              top: _topExtent + _gap,
-              bottom: bottomControlsClearance + _gap,
-              width: AuroraHomeScreen.desktopFeedWidth,
-              child: _overlay(const DesktopFeedPanel()),
-            ),
 
           // Optional right-edge side rail.
           if (widget.sideRail case final rail?)
@@ -230,17 +184,13 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
           Positioned(
             left: system.left + _margin,
             right: system.right + _margin,
-            bottom: isDesktop ? system.bottom + 12 : mobileCollapsedPeek + 8,
+            bottom: system.bottom + 12,
             child: MeasureSize(
               onChange: (size) {
                 if ((size.height - _timelineHeight).abs() > 0.5) {
                   setState(() => _timelineHeight = size.height);
                 }
-                _publishInsets(
-                  system: system,
-                  isDesktop: isDesktop,
-                  mobileCollapsedPeek: mobileCollapsedPeek,
-                );
+                _publishInsets(system: system);
               },
               child: _overlay(
                 Column(
@@ -248,7 +198,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const TimelineBar(),
-                    if (isDesktop && widget.bottomDock != null) ...[
+                    if (widget.bottomDock != null) ...[
                       const SizedBox(height: _gap),
                       widget.bottomDock!,
                     ],
@@ -257,26 +207,6 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
               ),
             ),
           ),
-
-          // Mobile finger-draggable bottom feed sheet (slides cleanly over
-          // timeline when expanded; rests below timeline when collapsed).
-          // Note: PointerInterceptor is applied inside MobileFeedSheet's dark
-          // sheet container only, so the open map above it remains interactive.
-          if (!isDesktop)
-            Positioned.fill(
-              child: IgnorePointer(
-                ignoring: _hidden,
-                child: AnimatedOpacity(
-                  opacity: _hidden ? 0 : 1,
-                  duration: const Duration(milliseconds: 240),
-                  child: MobileFeedSheet(
-                    controller: _sheetController,
-                    initialSize: mobileInitialFraction,
-                    minSize: mobileMinFraction,
-                  ),
-                ),
-              ),
-            ),
 
           // Restore-UI pill when controls are hidden.
           Positioned(

@@ -6,7 +6,6 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../core/geo/geo_point.dart';
 import '../../core/sun_calculator.dart';
 import '../../core/timezone_service.dart';
-import '../feed/place.dart';
 import '../map/lighting/scene_lighting.dart';
 import '../map/map_scene_port.dart';
 import 'timeline_state.dart';
@@ -186,9 +185,14 @@ class TimelineController extends Notifier<TimelineState> {
 
   void togglePlayback() => setPlaying(!state.isPlaying);
 
-  /// Cinematic flight to [place]; HUD follows via throttled camera events.
-  Future<void> flyToPlace(Place place) async {
-    await _scene?.flyTo(place);
+  /// Cinematic flight to [target]; HUD follows via throttled camera events.
+  Future<void> flyTo(
+    GeoPoint target, {
+    double zoom = 15.2,
+    double pitch = 56,
+    double bearing = 0,
+  }) async {
+    await _scene?.flyTo(target, zoom: zoom, pitch: pitch, bearing: bearing);
   }
 
   /// Eased zoom in (positive) or out by [delta] levels.

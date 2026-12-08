@@ -61,7 +61,7 @@ class GlobeCamera {
     );
   }
 
-  /// Screen focal point respecting HUD & feed panel [padding].
+  /// Screen focal point respecting symmetric HUD [padding].
   static Offset focalPoint(Size viewport, EdgeInsets padding) => Offset(
     padding.left + (viewport.width - padding.horizontal) / 2,
     padding.top + (viewport.height - padding.vertical) / 2,
@@ -83,6 +83,71 @@ class GlobeCamera {
     if (z <= r / (r + d)) return null;
     final scale = d / (r + d - z * r);
     return focalPoint(viewport, padding) + Offset(x * scale, -y * scale);
+  }
+
+  /// Geographic point under [screenPoint], or null if outside the Earth disc.
+  /// Mirrors the exact perspective ray-sphere intersection in `shaders/earth.frag`.
+  GeoPoint? unproject(
+    Offset screenPoint,
+    Size viewport, {
+    EdgeInsets padding = EdgeInsets.zero,
+  }) {
+    if (viewport.isEmpty) return null;
+    final centerPx = focalPoint(viewport, padding);
+    final px = screenPoint.dx - centerPx.dx;
+    final py = -(screenPoint.dy - centerPx.dy);
+    final d = cameraDistance(viewport);
+    final r = radius;
+    final roZ = 1.0 + d / r;
+
+    final len = math.sqrt(px * px + py * py + d * d);
+    final rdx = px / len;
+    final rdy = py / len;
+    final rdz = -d / len;
+
+    final b = roZ * rdz;
+    final h = b * b - (roZ * roZ - 1.0);
+    if (h <= 0 || -b <= 0) return null;
+    final t = -b - math.sqrt(h);
+
+    final vx = rdx * t;
+    final vy = rdy * t;
+    final vz = roZ + rdz * t;
+
+    final camBasis = basis;
+    final wx = vx * camBasis.east.x + vy * camBasis.north.x + vz * camBasis.up.x;
+    final wy = vx * camBasis.east.y + vy * camBasis.north.y + vz * camBasis.up.y;
+    final wz = vx * camBasis.east.z + vy * camBasis.north.z + vz * camBasis.up.z;
+
+    final lat = math.asin(wz.clamp(-1.0, 1.0)) / _toRad;
+    final lng = math.atan2(wy, wx) / _toRad;
+    return GeoPoint(lat, _wrap(lng));
+  }
+
+  /// Zooms to [nextZoom] while keeping the geographic spot under [anchor]
+  /// pinned to [anchor] (prevents drifting toward the poles when pinching).
+  GlobeCamera zoomAt(
+    double nextZoom,
+    Offset anchor,
+    Size viewport, {
+    EdgeInsets padding = EdgeInsets.zero,
+  }) {
+    final target = unproject(anchor, viewport, padding: padding);
+    var result = withZoom(nextZoom);
+    if (target == null) return result;
+    // Two quick pan corrections keep the anchor locked within < 0.2 px without
+    // overshooting near the limb or poles.
+    var bestDist = double.infinity;
+    for (var i = 0; i < 2; i++) {
+      final projected = result.project(target, viewport, padding: padding);
+      if (projected == null) break;
+      final delta = anchor - projected;
+      final dist = delta.distance;
+      if (dist < 0.25 || dist >= bestDist) break;
+      bestDist = dist;
+      result = result.panBy(delta);
+    }
+    return result;
   }
 
   /// Rotates the globe as if the finger dragged its surface by [delta].

@@ -1,9 +1,6 @@
 import 'package:aurora_globe/core/geo/geo_point.dart';
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
-import 'package:aurora_globe/features/feed/feed_controller.dart';
-import 'package:aurora_globe/features/feed/place.dart';
-import 'package:aurora_globe/features/feed/places_catalog.dart';
 import 'package:aurora_globe/features/map/aurora_map_style.dart';
 import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
 import 'package:aurora_globe/features/map/map_scene_port.dart';
@@ -14,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 class FakeScene implements MapScenePort {
   final lights = <SceneLighting>[];
   final overlays = <SubsolarPoint>[];
-  final flights = <Place>[];
+  final flights = <GeoPoint>[];
   final zooms = <double>[];
 
   @override
@@ -24,7 +21,12 @@ class FakeScene implements MapScenePort {
   void applyNightOverlay(SubsolarPoint subsolar) => overlays.add(subsolar);
 
   @override
-  Future<void> flyTo(Place place) async => flights.add(place);
+  Future<void> flyTo(
+    GeoPoint target, {
+    double zoom = 15.2,
+    double pitch = 56,
+    double bearing = 0,
+  }) async => flights.add(target);
 
   @override
   void zoomBy(double delta) => zooms.add(delta);
@@ -130,42 +132,13 @@ void main() {
   test('panning keeps the instant and switches zone, clock and sun times', () {
     final c = makeContainer();
     final controller = c.read(timelineControllerProvider.notifier);
-    controller.updateFocus(PlacesCatalog.tokyo.target);
+    controller.updateFocus(const GeoPoint(35.6762, 139.6503));
     final s = c.read(timelineControllerProvider);
     expect(s.zone.id, 'Asia/Tokyo');
     expect(s.instantUtc, DateTime.utc(2026, 12, 7, 10, 15, 30));
     expect(s.localTime.hour, 19);
     expect(s.lighting.phase, SolarPhase.night);
     expect(s.day.zoneId, 'Asia/Tokyo');
-  });
-
-  test('feed filters: Lithuanian Tokijas, Popular/Secret/Nature and dynamic Night', () {
-    expect(PlacesCatalog.tokyo.name, 'Tokijas');
-
-    final c = makeContainer();
-    final feed = c.read(feedControllerProvider.notifier);
-    expect(c.read(filteredPlacesProvider).length, PlacesCatalog.all.length);
-
-    feed.setFilter(FeedFilter.popular);
-    expect(
-      c.read(filteredPlacesProvider).every((p) => p.tier == PlaceTier.popular),
-      isTrue,
-    );
-
-    feed.setFilter(FeedFilter.secret);
-    expect(
-      c.read(filteredPlacesProvider).every((p) => p.tier == PlaceTier.secret),
-      isTrue,
-    );
-
-    feed.setFilter(FeedFilter.nature);
-    expect(c.read(filteredPlacesProvider).every((p) => p.isNature), isTrue);
-
-    // At 10:15 UTC it is 19:15 in Tokyo (night) and 12:15 in Vilnius (day).
-    feed.setFilter(FeedFilter.night);
-    final nightIds = c.read(filteredPlacesProvider).map((p) => p.id).toSet();
-    expect(nightIds, contains(PlacesCatalog.tokyo.id));
-    expect(nightIds, isNot(contains(PlacesCatalog.vilnius.id)));
   });
 
   test('twilight darkening keeps 3D buildings lit while ground starts dimming', () {
@@ -189,29 +162,28 @@ void main() {
     final doc = AuroraMapStyle.document(
       at(20),
       const SubsolarPoint(latitude: 0, longitude: 0),
-      places: PlacesCatalog.all,
       enableWeb3dFeatures: false,
     );
     expect(doc.containsKey('projection'), isFalse);
     expect(doc.containsKey('terrain'), isFalse);
     final layers = (doc['layers'] as List).cast<Map<String, Object?>>();
     expect(
-      layers.any((l) => l['id'] == AuroraMapStyle.placesCoreLayer),
+      layers.any((l) => l['id'] == AuroraMapStyle.countryBorders),
       isTrue,
     );
     expect(
-      layers.any((l) => l['id'] == AuroraMapStyle.placesHaloLayer),
+      layers.any((l) => l['id'] == AuroraMapStyle.countryLabels),
       isTrue,
     );
   });
 
-  test('selecting a place delegates flyTo to the attached scene', () async {
+  test('flyTo delegates target coordinates to the attached scene', () async {
     final c = makeContainer();
     final scene = FakeScene();
     c.read(timelineControllerProvider.notifier).attachScene(scene);
-    c.read(feedControllerProvider.notifier).selectPlace(PlacesCatalog.dubai);
-    expect(scene.flights.single.id, 'dubai-burj-khalifa');
-    expect(c.read(feedControllerProvider).selectedPlaceId, 'dubai-burj-khalifa');
+    const dubai = GeoPoint(25.1972, 55.2744);
+    await c.read(timelineControllerProvider.notifier).flyTo(dubai);
+    expect(scene.flights.single, dubai);
   });
 
   test('solar day is reused for sub-kilometre camera jitter', () {

@@ -1,5 +1,5 @@
+import '../../core/geo/geo_point.dart';
 import '../../core/sun_calculator.dart';
-import '../feed/place.dart';
 import 'lighting/scene_lighting.dart';
 
 /// Imperative bridge between the Riverpod state layer and the map renderer
@@ -14,8 +14,13 @@ abstract interface class MapScenePort {
   /// Day/night terminator overlay.
   void applyNightOverlay(SubsolarPoint subsolar);
 
-  /// Cinematic camera flight to a curated [Place].
-  Future<void> flyTo(Place place);
+  /// Cinematic camera flight to [target].
+  Future<void> flyTo(
+    GeoPoint target, {
+    double zoom = 15.2,
+    double pitch = 56,
+    double bearing = 0,
+  });
 
   /// Eased zoom by [delta] levels (on-screen `+ / −` buttons or keyboard).
   void zoomBy(double delta);

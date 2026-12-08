@@ -50,6 +50,31 @@ void main() {
     expect(mid.zoom, lessThan((camera.zoom + tokyo.zoom) / 2));
   });
 
+  test('unproject is the inverse of project across the visible hemisphere', () {
+    for (final point in const <GeoPoint>[
+      GeoPoint(54.6872, 25.2797),
+      GeoPoint(60.0, 32.0),
+      GeoPoint(45.0, 10.0),
+      GeoPoint(35.0, 40.0),
+    ]) {
+      final projected = camera.project(point, viewport)!;
+      final back = camera.unproject(projected, viewport)!;
+      expect(back.latitude, closeTo(point.latitude, 1e-4));
+      expect(back.longitude, closeTo(point.longitude, 1e-4));
+    }
+    // Corner of tall viewport is space outside Earth disc.
+    expect(camera.unproject(const Offset(5, 5), viewport), isNull);
+  });
+
+  test('zoomAt keeps the geographic anchor pinned under the pinch point', () {
+    const anchor = Offset(260, 390);
+    final before = camera.unproject(anchor, viewport)!;
+    final zoomed = camera.zoomAt(2.4, anchor, viewport);
+    expect(zoomed.zoom, closeTo(2.4, 1e-6));
+    final projected = zoomed.project(before, viewport)!;
+    expect((projected - anchor).distance, lessThan(0.5));
+  });
+
   test('night overlay zoom fade matches the Mapbox expression', () {
     expect(NightOverlay.alphaFactorAtZoom(1.65), 1);
     expect(NightOverlay.alphaFactorAtZoom(4.5), 1);

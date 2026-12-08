@@ -5,8 +5,6 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/widgets.dart';
 
 import '../../../core/geo/geo_point.dart';
-import '../../../core/theme/app_theme.dart';
-import '../../feed/place.dart';
 import 'globe_camera.dart';
 
 /// One country name on the globe (built by `tool/borders.py` from Natural
@@ -46,14 +44,11 @@ class CountryLabel {
   }
 }
 
-/// Paints uppercase spaced Lithuanian country names with soft halo AND subtle
-/// golden/violet glowing spot dots directly on the 3D Space Globe canvas
-/// (zero Flutter Widget markers over the globe).
+/// Paints uppercase spaced Lithuanian country names with soft halo directly on
+/// the 3D Space Globe canvas (zero Flutter Widget markers over the globe).
 class GlobeOverlayPainter extends CustomPainter {
   GlobeOverlayPainter({
     required this.labels,
-    required this.places,
-    required this.selectedPlaceId,
     required this.camera,
     required this.padding,
     required this.hidden,
@@ -66,14 +61,10 @@ class GlobeOverlayPainter extends CustomPainter {
            padding,
            hidden,
            sunChanges,
-           places,
-           selectedPlaceId,
          ]),
        );
 
   final List<CountryLabel> labels;
-  final ValueListenable<List<Place>> places;
-  final ValueListenable<String?> selectedPlaceId;
   final ValueListenable<GlobeCamera> camera;
   final ValueListenable<EdgeInsets> padding;
   final ValueListenable<bool> hidden;
@@ -96,7 +87,7 @@ class GlobeOverlayPainter extends CustomPainter {
     final s = sun();
     final pad = padding.value;
 
-    // 1. Uppercase Lithuanian country labels with increased letter-spacing & halo.
+    // Uppercase Lithuanian country labels with increased letter-spacing & halo.
     final overall = 0.66 + 0.34 * _smooth(1.4, 3.0, cam.zoom);
     for (final label in labels) {
       final start = label.minZoom - _zoomOffset;
@@ -129,48 +120,6 @@ class GlobeOverlayPainter extends CustomPainter {
       if (placed.any(box.overlaps)) continue;
       placed.add(box);
       text.paint(canvas, at - Offset(text.width / 2, text.height / 2));
-    }
-
-    // 2. Subtle golden (Popular) & violet (Secret) glowing dots on the globe.
-    final selectedId = selectedPlaceId.value;
-    for (final place in places.value) {
-      final w = geoToVector(place.target.latitude, place.target.longitude);
-      final cosine = w.x * basis.up.x + w.y * basis.up.y + w.z * basis.up.z;
-      final edgeFade = _smooth(horizon + 0.02, horizon + 0.18, cosine);
-      if (edgeFade <= 0.02) continue;
-      final at = cam.project(place.target, size, padding: pad);
-      if (at == null) continue;
-
-      final isSelected = place.id == selectedId;
-      final baseColor = place.isPopular
-          ? AppColors.spotGold
-          : AppColors.spotViolet;
-
-      // Soft outer glow halo (no heavy MaskFilter blur — layered radial alpha).
-      canvas.drawCircle(
-        at,
-        isSelected ? 15.0 : 10.5,
-        Paint()..color = baseColor.withValues(alpha: (isSelected ? 0.24 : 0.15) * edgeFade),
-      );
-      canvas.drawCircle(
-        at,
-        isSelected ? 9.0 : 6.2,
-        Paint()..color = baseColor.withValues(alpha: (isSelected ? 0.44 : 0.30) * edgeFade),
-      );
-      // Crisp luminous core dot + subtle bright rim.
-      canvas.drawCircle(
-        at,
-        isSelected ? 4.4 : 3.2,
-        Paint()..color = baseColor.withValues(alpha: 0.96 * edgeFade),
-      );
-      canvas.drawCircle(
-        at,
-        isSelected ? 4.4 : 3.2,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = isSelected ? 1.5 : 0.9
-          ..color = Color.fromRGBO(255, 255, 255, 0.88 * edgeFade),
-      );
     }
   }
 
@@ -208,8 +157,6 @@ class GlobeOverlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(GlobeOverlayPainter old) =>
       old.labels != labels ||
-      old.places != places ||
-      old.selectedPlaceId != selectedPlaceId ||
       old.camera != camera ||
       old.padding != padding ||
       old.hidden != hidden ||
