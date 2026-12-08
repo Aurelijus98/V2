@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:aurora_globe/features/globe/space/celestial.dart';
-import 'package:aurora_globe/features/globe/space/globe_camera.dart';
+import 'package:aurora_globe/features/map/space/celestial.dart';
+import 'package:aurora_globe/features/map/space/globe_camera.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

@@ -1,16 +1,17 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/platform/platform_bootstrap.dart';
 import 'core/theme/app_theme.dart';
 import 'core/timezone_service.dart';
-import 'features/globe/globe_screen.dart';
+import 'features/home/aurora_home_screen.dart';
+import 'features/home/aurora_strings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Edge-to-edge: the globe renders under transparent status/navigation bars.
+  // Edge-to-edge: the 3D globe and MapLibre Native render under transparent bars.
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(kEdgeToEdgeOverlayStyle);
 
@@ -30,7 +31,7 @@ class AuroraGlobeApp extends StatelessWidget {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: kEdgeToEdgeOverlayStyle,
       child: MaterialApp(
-        title: 'Aurora Globe',
+        title: AuroraStrings.appTitle,
         debugShowCheckedModeBanner: false,
         theme: AppTheme.oled(),
         darkTheme: AppTheme.oled(),
@@ -38,7 +39,7 @@ class AuroraGlobeApp extends StatelessWidget {
         locale: const Locale('lt'),
         supportedLocales: const [Locale('lt'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: const GlobeScreen(),
+        home: const AuroraHomeScreen(),
       ),
     );
   }

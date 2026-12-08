@@ -1,0 +1,22 @@
+import '../../core/sun_calculator.dart';
+import '../feed/place.dart';
+import 'lighting/scene_lighting.dart';
+
+/// Imperative bridge between the Riverpod state layer and the map renderer
+/// (Impeller 3D Space Globe + MapLibre Native/Web).
+///
+/// Decoupling camera/lighting commands here means the 1 Hz LIVE tick and 20 Hz
+/// timelapse never rebuild the map widget tree.
+abstract interface class MapScenePort {
+  /// Directional + ambient light, twilight ground/building colours and sky.
+  void applyLighting(SceneLighting lighting);
+
+  /// Day/night terminator overlay.
+  void applyNightOverlay(SubsolarPoint subsolar);
+
+  /// Cinematic camera flight to a curated [Place].
+  Future<void> flyTo(Place place);
+
+  /// Eased zoom by [delta] levels (on-screen `+ / −` buttons or keyboard).
+  void zoomBy(double delta);
+}

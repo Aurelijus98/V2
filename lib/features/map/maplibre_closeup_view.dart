@@ -1,0 +1,570 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:http/http.dart' as http;
+import 'package:maplibre/maplibre.dart';
+
+import '../../core/geo/geo_point.dart';
+import '../../core/sun_calculator.dart';
+import '../feed/place.dart';
+import 'aurora_map_style.dart';
+import 'lighting/night_overlay.dart';
+import 'lighting/scene_lighting.dart';
+import 'space/globe_camera.dart';
+
+/// Unified street-level & 3D city renderer powered by the official `maplibre`
+/// Flutter package:
+///  * Android & iOS & Desktop: pure **MapLibre Native C++** (Vulkan/GLES3/Metal)
+///    rendered directly into a Flutter `Texture` (zero WebView).
+///  * Web: **MapLibre GL JS v6** + PMTiles from the exact same Dart code.
+class MapLibreCloseupController {
+  MapLibreCloseupController({
+    required ValueNotifier<GlobeCamera> camera,
+    required ValueListenable<EdgeInsets> insets,
+    required double handoverZoom,
+    required List<Place> initialPlaces,
+    required ValueChanged<String> onSpotTapped,
+    String? initialSelectedPlaceId,
+  }) : _camera = camera,
+       _insets = insets,
+       _handoverZoom = handoverZoom,
+       _places = initialPlaces,
+       _selectedPlaceId = initialSelectedPlaceId,
+       _onSpotTapped = onSpotTapped {
+    _insets.addListener(_onInsetsChanged);
+  }
+
+  static const Duration fadeDuration = Duration(milliseconds: 620);
+  static const double maxPitch = 60.0;
+
+  final ValueNotifier<GlobeCamera> _camera;
+  final ValueListenable<EdgeInsets> _insets;
+  final double _handoverZoom;
+  final ValueChanged<String> _onSpotTapped;
+
+  final ValueNotifier<bool> active = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> covered = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> paused = ValueNotifier<bool>(false);
+  final ValueNotifier<String?> _styleJson = ValueNotifier<String?>(null);
+
+  final Completer<void> _ready = Completer<void>();
+
+  MapController? _controller;
+  StyleController? _style;
+  Timer? _coverTimer;
+  Timer? _lightingTimer;
+
+  SceneLighting? _lighting;
+  SubsolarPoint? _subsolar;
+  double? _facadeLight;
+  String? _overtureRelease;
+  List<Place> _places;
+  String? _selectedPlaceId;
+
+  bool _prepared = false;
+  bool _styleReady = false;
+  bool _flying = false;
+  bool _settling = false;
+  bool _disposed = false;
+
+  bool get available => _styleReady && !_disposed && _controller != null;
+  ValueListenable<String?> get styleJson => _styleJson;
+
+  // ------------------------------------------------------------- lifecycle
+
+  void prepare() {
+    if (_prepared || _disposed) return;
+    _prepared = true;
+    unawaited(_discoverOvertureRelease());
+  }
+
+  Future<bool> whenReady(Duration timeout) {
+    prepare();
+    return _ready.future
+        .then((_) => true)
+        .timeout(timeout, onTimeout: () => false);
+  }
+
+  Future<void> _discoverOvertureRelease() async {
+    try {
+      final response = await http
+          .get(Uri.parse(AuroraMapStyle.overtureCatalog))
+          .timeout(const Duration(seconds: 4));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, Object?>) {
+          final latest = decoded['latest'];
+          if (latest is String && latest.isNotEmpty) {
+            _overtureRelease = latest;
+          }
+        }
+      }
+    } catch (_) {
+      // Offline or catalog unreachable: fall back to pinned release.
+    }
+    _overtureRelease ??= AuroraMapStyle.fallbackOvertureRelease;
+    _buildInitialStyleIfReady();
+  }
+
+  void _buildInitialStyleIfReady() {
+    if (_disposed || _styleJson.value != null) return;
+    final lighting = _lighting;
+    final subsolar = _subsolar;
+    final release = _overtureRelease;
+    if (lighting == null || subsolar == null || release == null) return;
+
+    final cloudTiles = kIsWeb
+        ? '${Uri.base.resolve('tiles/clouds/')}{z}/{x}/{y}.webp'
+        : null;
+    final doc = AuroraMapStyle.document(
+      lighting,
+      subsolar,
+      places: _places,
+      selectedPlaceId: _selectedPlaceId,
+      overtureRelease: release,
+      cloudTiles: cloudTiles,
+      retina: !kIsWeb,
+      enableWeb3dFeatures: kIsWeb,
+    );
+    _facadeLight = AuroraMapStyle.facadeLight(lighting);
+    _styleJson.value = jsonEncode(doc);
+  }
+
+  void handleMapCreated(MapController controller) {
+    if (_disposed) return;
+    _controller = controller;
+    _applyPadding();
+  }
+
+  void handleStyleLoaded(StyleController style) {
+    if (_disposed) return;
+    _style = style;
+    _styleReady = true;
+    _wireSpotClicks(style);
+    _flushLighting();
+    _flushPlaces();
+    if (!_ready.isCompleted) _ready.complete();
+  }
+
+  void _wireSpotClicks(StyleController style) {
+    void onSpotEvent(StyleLayerFeatureEvent event) {
+      final id = event.feature.properties['id'];
+      if (id is String && id.isNotEmpty) {
+        _onSpotTapped(id);
+      }
+    }
+
+    final core = style.layers[AuroraMapStyle.placesCoreLayer];
+    if (core is CircleStyleLayer) core.onClick = onSpotEvent;
+    final halo = style.layers[AuroraMapStyle.placesHaloLayer];
+    if (halo is CircleStyleLayer) halo.onClick = onSpotEvent;
+  }
+
+  void _onInsetsChanged() => _applyPadding();
+
+  void _applyPadding() {
+    final controller = _controller;
+    if (controller == null || !_styleReady || _disposed) return;
+    unawaited(
+      controller.moveCamera(CameraUpdate.position(padding: _insets.value)),
+    );
+  }
+
+  // ---------------------------------------------------------------- camera
+
+  void handleCameraMove(MapEventCameraMove event) {
+    if (_disposed || !active.value || _settling) return;
+    final cam = event.camera;
+    final spaceZoom = AuroraMapStyle.toSpaceZoom(cam.zoom, cam.center.lat);
+
+    if (!_flying &&
+        event.reason == CameraChangeReason.gesture &&
+        spaceZoom < _handoverZoom - 0.08) {
+      _settleAndExit();
+      return;
+    }
+
+    _camera.value = GlobeCamera(
+      center: GeoPoint(cam.center.lat, _wrap(cam.center.lon)),
+      zoom: spaceZoom,
+    );
+  }
+
+  Future<void> _settleAndExit() async {
+    final controller = _controller;
+    if (controller == null || _settling || _disposed) return;
+    _settling = true;
+    final current = controller.camera ?? controller.getCamera();
+    final level = current.pitch < 0.8 && current.bearing.abs() < 0.8;
+    if (!level) {
+      await controller.animateCamera(
+        CameraUpdate.position(
+          pitch: 0,
+          bearing: 0,
+          zoom: AuroraMapStyle.toMapLibreZoom(
+            _handoverZoom - 0.25,
+            current.center.lat,
+          ),
+          padding: _insets.value,
+        ),
+        animation: const CameraAnimation.ease(
+          duration: Duration(milliseconds: 520),
+        ),
+      );
+    }
+    if (_disposed) return;
+    _settling = false;
+    final after = controller.camera ?? controller.getCamera();
+    _exit(
+      GeoPoint(after.center.lat, after.center.lon),
+      AuroraMapStyle.toSpaceZoom(after.zoom, after.center.lat),
+    );
+  }
+
+  void preload(GlobeCamera camera) {
+    final controller = _controller;
+    if (controller == null || active.value || _disposed) return;
+    final lat = camera.center.latitude;
+    unawaited(
+      controller.moveCamera(
+        CameraUpdate.position(
+          center: Geographic(lon: camera.center.longitude, lat: lat),
+          zoom: AuroraMapStyle.toMapLibreZoom(camera.zoom, lat),
+          pitch: 0,
+          bearing: 0,
+          padding: _insets.value,
+        ),
+      ),
+    );
+  }
+
+  void enter(GlobeCamera camera) {
+    final controller = _controller;
+    if (controller == null || !available || active.value) return;
+    unawaited(controller.stopCamera());
+    preload(camera);
+    _setActive(true);
+  }
+
+  void _exit(GeoPoint center, double spaceZoom) {
+    _flying = false;
+    unawaited(_controller?.stopCamera());
+    _setActive(false);
+    _camera.value = GlobeCamera(
+      center: GeoPoint(center.latitude, _wrap(center.longitude)),
+      zoom: spaceZoom.clamp(GlobeCamera.minZoom, _handoverZoom - 0.08),
+    );
+  }
+
+  void setPaused(bool value) {
+    if (_disposed) return;
+    // Never pause before the initial style finishes loading, or onStyleLoaded
+    // would wait until resumed.
+    final effective = value && _styleReady && !active.value;
+    if (paused.value != effective) paused.value = effective;
+  }
+
+  void _setActive(bool value) {
+    active.value = value;
+    if (value && paused.value) paused.value = false;
+    _coverTimer?.cancel();
+    if (value) {
+      _coverTimer = Timer(fadeDuration, () {
+        if (!_disposed) covered.value = active.value;
+      });
+    } else {
+      covered.value = false;
+    }
+  }
+
+  Future<void> flyTo(Place place) async {
+    final controller = _controller;
+    if (controller == null || !active.value || _disposed) return;
+    _flying = true;
+    try {
+      await controller.animateCamera(
+        CameraUpdate.position(
+          center: Geographic(
+            lon: place.target.longitude,
+            lat: place.target.latitude,
+          ),
+          zoom: place.zoom,
+          pitch: place.pitch.clamp(0.0, maxPitch),
+          bearing: place.bearing,
+          padding: _insets.value,
+        ),
+        animation: const CameraAnimation.fly(speed: 1.15),
+      );
+    } finally {
+      _flying = false;
+    }
+  }
+
+  void zoomBy(double delta) {
+    final controller = _controller;
+    if (controller == null || !active.value || _settling || _disposed) return;
+    final cam = controller.camera ?? controller.getCamera();
+    unawaited(
+      controller.animateCamera(
+        CameraUpdate.position(zoom: (cam.zoom + delta).clamp(1.0, 19.0)),
+        animation: const CameraAnimation.ease(
+          duration: Duration(milliseconds: 340),
+        ),
+      ),
+    );
+  }
+
+  void panBy(Offset delta) {
+    final controller = _controller;
+    if (controller == null || !active.value || _settling || _disposed) return;
+    final cam = controller.camera ?? controller.getCamera();
+    final centerPx = controller.toScreenLocation(cam.center);
+    final nextCenter = controller.toLngLat(centerPx + delta);
+    unawaited(
+      controller.animateCamera(
+        CameraUpdate.position(center: nextCenter),
+        animation: const CameraAnimation.ease(
+          duration: Duration(milliseconds: 280),
+        ),
+      ),
+    );
+  }
+
+  // --------------------------------------------------- lighting & places sync
+
+  void applyLighting(SceneLighting lighting, SubsolarPoint subsolar) {
+    _lighting = lighting;
+    _subsolar = subsolar;
+    if (_styleJson.value == null) {
+      _buildInitialStyleIfReady();
+      return;
+    }
+    // Throttle rapid slider drags / 20 Hz timelapse to ~12 Hz atomic batches.
+    _lightingTimer ??= Timer(const Duration(milliseconds: 80), () {
+      _lightingTimer = null;
+      _flushLighting();
+    });
+  }
+
+  void updatePlaces(List<Place> places, {String? selectedPlaceId}) {
+    _places = places;
+    _selectedPlaceId = selectedPlaceId;
+    _flushPlaces();
+  }
+
+  void _flushPlaces() {
+    final style = _style;
+    if (style == null || !_styleReady || _disposed) return;
+    final data = AuroraMapStyle.placesGeoJson(
+      _places,
+      selectedPlaceId: _selectedPlaceId,
+    );
+    unawaited(
+      style.sources.updateGeoJsonData(
+        AuroraMapStyle.placesSource,
+        GeoJsonData.json(data),
+      ),
+    );
+  }
+
+  void _flushLighting() {
+    final style = _style;
+    final lighting = _lighting;
+    final subsolar = _subsolar;
+    if (style == null || !_styleReady || lighting == null || subsolar == null) {
+      return;
+    }
+
+    final sat = AuroraMapStyle.satelliteValues(lighting);
+    final palette = AuroraMapStyle.groundPalette(lighting);
+    final light = AuroraMapStyle.lightValues(lighting);
+    final nextFacadeLight = AuroraMapStyle.facadeLight(lighting);
+    final facadeChanged = nextFacadeLight != _facadeLight;
+    if (facadeChanged) _facadeLight = nextFacadeLight;
+
+    // Atomic native batch: every layer paint + 3D extrusion light updates in
+    // one MapLibre Native C++ command group (zero tearing, 1 frame).
+    style.batch(() {
+      for (final id in const <String>[
+        AuroraMapStyle.blueMarble,
+        AuroraMapStyle.satellite,
+      ]) {
+        final layer = style.layers[id];
+        if (layer is RasterStyleLayer) {
+          layer
+            ..brightnessMax = Literal<num>(sat.brightnessMax)
+            ..saturation = Literal<num>(sat.saturation)
+            ..contrast = Literal<num>(sat.contrast)
+            ..hueRotate = Literal<num>(sat.hueRotate);
+        }
+      }
+
+      final hillshade = style.layers[AuroraMapStyle.terrainHillshade];
+      if (hillshade is HillshadeStyleLayer) {
+        hillshade
+          ..illuminationDirection = RawValue<List<num>>(
+            lighting.azimuth % 360,
+          )
+          ..exaggeration = Literal<num>(
+            AuroraMapStyle.hillshadeExaggeration(lighting),
+          );
+      }
+
+      void setFillColor(String id, Color color) {
+        final layer = style.layers[id];
+        if (layer is FillStyleLayer) layer.color = Literal<Color>(color);
+      }
+
+      void setLineColor(String id, Color color) {
+        final layer = style.layers[id];
+        if (layer is LineStyleLayer) layer.color = Literal<Color>(color);
+      }
+
+      setFillColor(AuroraMapStyle.ground, palette.ground);
+      setFillColor(AuroraMapStyle.groundWater, palette.water);
+      setLineColor(AuroraMapStyle.groundRail, palette.rail);
+      setLineColor(AuroraMapStyle.groundRoadCasing, palette.roadCasing);
+      setLineColor(AuroraMapStyle.groundRoads, palette.roads);
+
+      final landuse = style.layers[AuroraMapStyle.groundLanduse];
+      if (landuse is FillStyleLayer) {
+        landuse.color = Expression<Color>.raw(<Object?>[
+          'match',
+          <Object?>['get', 'class'],
+          'railway',
+          _hex(palette.railway),
+          _hex(palette.park),
+        ]);
+      }
+
+      final lightsLayer = style.layers[AuroraMapStyle.cityLights];
+      if (lightsLayer is RasterStyleLayer) {
+        lightsLayer.opacity = Expression<num>.raw(
+          AuroraMapStyle.cityLightsOpacity(lighting),
+        );
+      }
+
+      final streetsLayer = style.layers[AuroraMapStyle.nightStreets];
+      if (streetsLayer is LineStyleLayer) {
+        streetsLayer.opacity = Expression<num>.raw(
+          AuroraMapStyle.nightStreetsOpacity(lighting),
+        );
+      }
+
+      if (facadeChanged) {
+        final expr = Expression<Color>.raw(
+          AuroraMapStyle.buildingColorExpression(lighting),
+        );
+        for (final id in AuroraMapStyle.buildingLayers) {
+          final layer = style.layers[id];
+          if (layer is FillExtrusionStyleLayer) layer.color = expr;
+        }
+      }
+
+      style.light
+        ..anchor = const Literal<LightAnchor>(LightAnchor.map)
+        ..position = Literal<List<num>>(light.position)
+        ..color = Literal<Color>(light.color)
+        ..intensity = Literal<num>(light.intensity);
+    });
+
+    unawaited(
+      style.sources.updateGeoJsonData(
+        AuroraMapStyle.nightSource,
+        GeoJsonData.json(NightOverlay.geoJsonMap(subsolar)),
+      ),
+    );
+  }
+
+  static String _hex(Color c) {
+    String h(double v) =>
+        (v * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
+    return '#${h(c.r)}${h(c.g)}${h(c.b)}';
+  }
+
+  static double _wrap(double longitude) => (longitude + 540) % 360 - 180;
+
+  void dispose() {
+    _disposed = true;
+    _insets.removeListener(_onInsetsChanged);
+    _coverTimer?.cancel();
+    _lightingTimer?.cancel();
+    _controller = null;
+    _style = null;
+    active.dispose();
+    covered.dispose();
+    paused.dispose();
+    _styleJson.dispose();
+  }
+}
+
+/// Hosts the unified [MapLibreMap] widget with GPU pause-when-hidden and smooth
+/// opacity cross-fade from the 3D Space Globe.
+class MapLibreCloseupView extends StatelessWidget {
+  const MapLibreCloseupView({
+    super.key,
+    required this.controller,
+    required this.initialCamera,
+    required this.insets,
+  });
+
+  final MapLibreCloseupController controller;
+  final GlobeCamera initialCamera;
+  final EdgeInsets insets;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<String?>(
+      valueListenable: controller.styleJson,
+      builder: (context, styleJson, _) {
+        if (styleJson == null) return const SizedBox.shrink();
+        final lat = initialCamera.center.latitude;
+        return ValueListenableBuilder<bool>(
+          valueListenable: controller.active,
+          builder: (context, isActive, child) {
+            return IgnorePointer(
+              ignoring: !isActive,
+              child: AnimatedOpacity(
+                opacity: isActive ? 1.0 : 0.0,
+                duration: MapLibreCloseupController.fadeDuration,
+                curve: Curves.easeInOut,
+                child: child,
+              ),
+            );
+          },
+          child: ValueListenableBuilder<bool>(
+            valueListenable: controller.paused,
+            builder: (context, isPaused, _) => MapLibreMap(
+              paused: isPaused,
+              options: MapOptions(
+                style: MapStyle.json(styleJson),
+                initCamera: CameraUpdate.position(
+                  center: Geographic(
+                    lon: initialCamera.center.longitude,
+                    lat: lat,
+                  ),
+                  zoom: AuroraMapStyle.toMapLibreZoom(initialCamera.zoom, lat),
+                  pitch: 0,
+                  bearing: 0,
+                  padding: insets,
+                ),
+                minZoom: 1,
+                maxZoom: 19,
+                minPitch: 0,
+                maxPitch: MapLibreCloseupController.maxPitch,
+              ),
+              onMapCreated: controller.handleMapCreated,
+              onStyleLoaded: controller.handleStyleLoaded,
+              onCameraMove: controller.handleCameraMove,
+              onError: (_) {
+                // Expected missing high-zoom tiles (404): keep logs quiet.
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

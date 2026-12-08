@@ -1,17 +1,21 @@
 import 'package:aurora_globe/core/geo/geo_point.dart';
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
-import 'package:aurora_globe/features/globe/globe_controller.dart';
-import 'package:aurora_globe/features/globe/globe_destinations.dart';
-import 'package:aurora_globe/features/globe/lighting/scene_lighting.dart';
-import 'package:aurora_globe/features/globe/map/globe_scene_port.dart';
+import 'package:aurora_globe/features/feed/feed_controller.dart';
+import 'package:aurora_globe/features/feed/place.dart';
+import 'package:aurora_globe/features/feed/places_catalog.dart';
+import 'package:aurora_globe/features/map/aurora_map_style.dart';
+import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
+import 'package:aurora_globe/features/map/map_scene_port.dart';
+import 'package:aurora_globe/features/timeline/timeline_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-class FakeScene implements GlobeScenePort {
+class FakeScene implements MapScenePort {
   final lights = <SceneLighting>[];
   final overlays = <SubsolarPoint>[];
-  final flights = <GlobeDestination>[];
+  final flights = <Place>[];
+  final zooms = <double>[];
 
   @override
   void applyLighting(SceneLighting lighting) => lights.add(lighting);
@@ -20,10 +24,7 @@ class FakeScene implements GlobeScenePort {
   void applyNightOverlay(SubsolarPoint subsolar) => overlays.add(subsolar);
 
   @override
-  Future<void> flyTo(GlobeDestination destination) async =>
-      flights.add(destination);
-
-  final zooms = <double>[];
+  Future<void> flyTo(Place place) async => flights.add(place);
 
   @override
   void zoomBy(double delta) => zooms.add(delta);
@@ -32,7 +33,7 @@ class FakeScene implements GlobeScenePort {
 void main() {
   setUpAll(TimezoneService.initialize);
 
-  // 2026-12-07 10:15:30 UTC = 12:15:30 in Vilnius (EET).
+  // 2026-12-07 10:15:30 UTC = 12:15:30 in Vilnius (EET +2).
   final fixedNow = DateTime.utc(2026, 12, 7, 10, 15, 30, 250);
 
   ProviderContainer makeContainer() {
@@ -45,8 +46,9 @@ void main() {
 
   test('initial state: LIVE, Vilnius, now truncated to the second', () {
     final c = makeContainer();
-    final s = c.read(globeControllerProvider);
+    final s = c.read(timelineControllerProvider);
     expect(s.isLive, isTrue);
+    expect(s.isPlaying, isFalse);
     expect(s.zone.id, 'Europe/Vilnius');
     expect(s.instantUtc, DateTime.utc(2026, 12, 7, 10, 15, 30));
     expect(s.secondOfDay, 12 * 3600 + 15 * 60 + 30);
@@ -60,15 +62,15 @@ void main() {
     'attachScene pushes lights and overlay; unchanged lights are not re-sent',
     () {
       final c = makeContainer();
-      final controller = c.read(globeControllerProvider.notifier);
+      final controller = c.read(timelineControllerProvider.notifier);
       final scene = FakeScene();
       controller.attachScene(scene);
       expect(scene.lights, hasLength(1));
       expect(scene.overlays, hasLength(1));
-      expect(c.read(globeControllerProvider).cameraReady, isTrue);
+      expect(c.read(timelineControllerProvider).cameraReady, isTrue);
 
-      final second = c.read(globeControllerProvider).secondOfDay;
-      controller.scrubToSecond(second + 1); // sun moves < 0.1°
+      final second = c.read(timelineControllerProvider).secondOfDay;
+      controller.scrubToSecond(second + 1);
       expect(scene.lights, hasLength(1));
 
       controller.scrubToSecond(23 * 3600);
@@ -79,21 +81,27 @@ void main() {
   );
 
   test(
-    'scrubbing leaves LIVE and maps the slider to local wall-clock time',
+    'scrubbing leaves LIVE and timelapse toggles playback cleanly',
     () {
       final c = makeContainer();
-      final controller = c.read(globeControllerProvider.notifier);
+      final controller = c.read(timelineControllerProvider.notifier);
+
+      controller.togglePlayback();
+      expect(c.read(timelineControllerProvider).isPlaying, isTrue);
+      expect(c.read(timelineControllerProvider).isLive, isFalse);
+
       controller.scrubToSecond(18 * 3600 + 30 * 60);
-      final s = c.read(globeControllerProvider);
+      final s = c.read(timelineControllerProvider);
       expect(s.isLive, isFalse);
+      expect(s.isPlaying, isFalse);
       expect(s.localTime.hour, 18);
       expect(s.localTime.minute, 30);
       expect(s.instantUtc, DateTime.utc(2026, 12, 7, 16, 30));
 
       controller.setLive(true);
-      expect(c.read(globeControllerProvider).isLive, isTrue);
+      expect(c.read(timelineControllerProvider).isLive, isTrue);
       expect(
-        c.read(globeControllerProvider).instantUtc,
+        c.read(timelineControllerProvider).instantUtc,
         DateTime.utc(2026, 12, 7, 10, 15, 30),
       );
     },
@@ -101,10 +109,10 @@ void main() {
 
   test('selectDate keeps the time of day and recomputes the solar day', () {
     final c = makeContainer();
-    final controller = c.read(globeControllerProvider.notifier);
-    final before = c.read(globeControllerProvider);
+    final controller = c.read(timelineControllerProvider.notifier);
+    final before = c.read(timelineControllerProvider);
     controller.selectDate(DateTime(2026, 6, 21));
-    final after = c.read(globeControllerProvider);
+    final after = c.read(timelineControllerProvider);
     expect(after.isLive, isFalse);
     expect(after.secondOfDay, before.secondOfDay);
     expect(after.localTime.month, 6);
@@ -121,9 +129,9 @@ void main() {
 
   test('panning keeps the instant and switches zone, clock and sun times', () {
     final c = makeContainer();
-    final controller = c.read(globeControllerProvider.notifier);
-    controller.updateFocus(GlobeDestinations.tokyo.target);
-    final s = c.read(globeControllerProvider);
+    final controller = c.read(timelineControllerProvider.notifier);
+    controller.updateFocus(PlacesCatalog.tokyo.target);
+    final s = c.read(timelineControllerProvider);
     expect(s.zone.id, 'Asia/Tokyo');
     expect(s.instantUtc, DateTime.utc(2026, 12, 7, 10, 15, 30));
     expect(s.localTime.hour, 19);
@@ -131,26 +139,36 @@ void main() {
     expect(s.day.zoneId, 'Asia/Tokyo');
   });
 
-  test('solar day is reused for sub-kilometre camera jitter', () {
+  test('feed filters: Lithuanian Tokijas, Popular/Secret/Nature and dynamic Night', () {
+    expect(PlacesCatalog.tokyo.name, 'Tokijas');
+
     final c = makeContainer();
-    final controller = c.read(globeControllerProvider.notifier);
-    final day = c.read(globeControllerProvider).day;
-    controller.updateFocus(const GeoPoint(54.6875, 25.2799));
-    expect(identical(c.read(globeControllerProvider).day, day), isTrue);
+    final feed = c.read(feedControllerProvider.notifier);
+    expect(c.read(filteredPlacesProvider).length, PlacesCatalog.all.length);
+
+    feed.setFilter(FeedFilter.popular);
+    expect(
+      c.read(filteredPlacesProvider).every((p) => p.tier == PlaceTier.popular),
+      isTrue,
+    );
+
+    feed.setFilter(FeedFilter.secret);
+    expect(
+      c.read(filteredPlacesProvider).every((p) => p.tier == PlaceTier.secret),
+      isTrue,
+    );
+
+    feed.setFilter(FeedFilter.nature);
+    expect(c.read(filteredPlacesProvider).every((p) => p.isNature), isTrue);
+
+    // At 10:15 UTC it is 19:15 in Tokyo (night) and 12:15 in Vilnius (day).
+    feed.setFilter(FeedFilter.night);
+    final nightIds = c.read(filteredPlacesProvider).map((p) => p.id).toSet();
+    expect(nightIds, contains(PlacesCatalog.tokyo.id));
+    expect(nightIds, isNot(contains(PlacesCatalog.vilnius.id)));
   });
 
-  test('flyTo is delegated to the attached scene', () async {
-    final c = makeContainer();
-    final controller = c.read(globeControllerProvider.notifier);
-    final scene = FakeScene();
-    controller.attachScene(scene);
-    await controller.flyTo(GlobeDestinations.dubai);
-    expect(scene.flights.single.id, 'dubai-burj-khalifa');
-    expect(scene.flights.single.zoom, 15.8);
-    expect(scene.flights.single.pitch, 62.0);
-  });
-
-  test('scene lighting regimes and colours', () {
+  test('twilight darkening keeps 3D buildings lit while ground starts dimming', () {
     SceneLighting at(double elevation) => SceneLighting.fromSun(
       SunPosition(
         azimuth: 200,
@@ -158,13 +176,49 @@ void main() {
         geometricElevation: elevation,
       ),
     );
-    expect(at(-3).phase, SolarPhase.night);
-    expect(at(-3).directionalColor.toARGB32(), 0xFF1A2639);
-    expect(at(0).phase, SolarPhase.golden);
-    expect(at(0).directionalColor.toARGB32(), 0xFFFF9E44);
-    expect(at(0).preset, BasemapLightPreset.day);
-    expect(at(25).phase, SolarPhase.day);
-    expect(at(25).lightDirection, [200.0, 65.0]);
-    expect(at(-3).skySunDirection, [200.0, 93.0]);
+
+    // At civil dusk (−3°), ground is already dimming while buildings retain
+    // more upper-sky light so they never crush to pure black prematurely.
+    final dusk = at(-3);
+    expect(
+      AuroraMapStyle.buildingNightness(dusk),
+      lessThan(AuroraMapStyle.nightness(dusk)),
+    );
+    expect(AuroraMapStyle.facadeLight(at(-18)), greaterThanOrEqualTo(0.30));
+
+    final doc = AuroraMapStyle.document(
+      at(20),
+      const SubsolarPoint(latitude: 0, longitude: 0),
+      places: PlacesCatalog.all,
+      enableWeb3dFeatures: false,
+    );
+    expect(doc.containsKey('projection'), isFalse);
+    expect(doc.containsKey('terrain'), isFalse);
+    final layers = (doc['layers'] as List).cast<Map<String, Object?>>();
+    expect(
+      layers.any((l) => l['id'] == AuroraMapStyle.placesCoreLayer),
+      isTrue,
+    );
+    expect(
+      layers.any((l) => l['id'] == AuroraMapStyle.placesHaloLayer),
+      isTrue,
+    );
+  });
+
+  test('selecting a place delegates flyTo to the attached scene', () async {
+    final c = makeContainer();
+    final scene = FakeScene();
+    c.read(timelineControllerProvider.notifier).attachScene(scene);
+    c.read(feedControllerProvider.notifier).selectPlace(PlacesCatalog.dubai);
+    expect(scene.flights.single.id, 'dubai-burj-khalifa');
+    expect(c.read(feedControllerProvider).selectedPlaceId, 'dubai-burj-khalifa');
+  });
+
+  test('solar day is reused for sub-kilometre camera jitter', () {
+    final c = makeContainer();
+    final controller = c.read(timelineControllerProvider.notifier);
+    final day = c.read(timelineControllerProvider).day;
+    controller.updateFocus(const GeoPoint(54.6875, 25.2799));
+    expect(identical(c.read(timelineControllerProvider).day, day), isTrue);
   });
 }

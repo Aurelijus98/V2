@@ -1,6 +1,7 @@
 name: Android APK
-# Manual only (Actions → Android APK → Run workflow): web first, APK later.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write # publishes the APK as the "aurora-latest" release
@@ -36,6 +37,8 @@ jobs:
       - name: Build APK
         run: |
           flutter pub get
+          flutter analyze
+          flutter test
           flutter build apk --release --build-number=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk aurora-globe.apk
       - uses: actions/upload-artifact@v4

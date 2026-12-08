@@ -1,10 +1,9 @@
 name: aurora_globe
 description: >-
-  Photoreal 3D globe core, free data only: NASA Blue/Black Marble, 8K clouds,
-  physically based atmosphere and real-time sun, offline timezone tracking
-  and a glassmorphism HUD. Foundation for the social platform.
+  Photoreal 3D globe and MapLibre Native 3D cities app (Android/iOS/Web) with
+  real-time sun lighting, timelapse, offline timezones, and curated places feed.
 publish_to: "none"
-version: 1.0.0+1
+version: 2.0.0+1
 
 environment:
   sdk: ^3.13.0
@@ -20,11 +19,21 @@ dependencies:
   # State management.
   flutter_riverpod: ^3.5.0
 
+  # Official MapLibre package: MapLibre Native C++ (Vulkan/GLES3/Metal) via FFI
+  # on Android/iOS/desktop and MapLibre GL JS v6 on Web.
+  maplibre: ^0.4.1
+
+  # Disk + memory cached WebP thumbnails for the places feed.
+  cached_network_image: ^4.1.1
+
+  # Cross-platform HTTP client (Overture Maps latest release discovery).
+  http: ^1.6.0
+
   # 100% offline timezone resolution: polygon lookup + embedded IANA database.
   lat_lng_to_timezone: ^0.2.0
   timezone: ^0.11.2
 
-  # Browser APIs for the web build (GPU capability probe, MapLibre GL JS).
+  # Browser APIs for the web build (GPU capability probe, pointer interception).
   web: ^1.1.1
   pointer_interceptor: ^0.10.1+3
 
@@ -36,7 +45,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
 
-  # Photoreal globe, rendered on the GPU on every platform.
+  # Photoreal 3D space globe, rendered on the GPU on every platform.
   shaders:
     - shaders/earth.frag
 

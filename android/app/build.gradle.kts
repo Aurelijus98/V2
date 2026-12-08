@@ -30,9 +30,8 @@ android {
 
     defaultConfig {
         applicationId = "app.globe.aurora_globe"
-        // Requirement: >= 23. Flutter 3.50's own floor is 24, so the effective
-        // value is max(23, flutter.minSdkVersion) = 24 on the current SDK.
-        minSdk = maxOf(23, flutter.minSdkVersion)
+        // MapLibre Native C API requires Android 7.0 (API 24) or higher.
+        minSdk = maxOf(24, flutter.minSdkVersion)
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName

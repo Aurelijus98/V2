@@ -26,6 +26,15 @@ void main() {
 
     final newYork = service.resolve(40.7546, -73.9842);
     expect(newYork.offsetLabel(winter), 'UTC−05:00');
+
+    expect(vilnius.shortLabel(winter), 'EET +2');
+    expect(vilnius.shortLabel(summer), 'EEST +3');
+    expect(india.shortLabel(winter), 'IST +5:30');
+    expect(newYork.shortLabel(winter), 'EST −5');
+    final paris = service.resolve(48.8566, 2.3522);
+    expect(paris.shortLabel(winter), 'CET +1');
+    final dubai = service.resolve(25.1972, 55.2744);
+    expect(dubai.shortLabel(winter), 'UTC +4');
   });
 
   test('open ocean resolves to the nearest zone', () {

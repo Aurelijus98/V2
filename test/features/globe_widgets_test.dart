@@ -1,10 +1,9 @@
 import 'package:aurora_globe/core/theme/app_theme.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
-import 'package:aurora_globe/features/globe/globe_controller.dart';
-import 'package:aurora_globe/features/globe/widgets/globe_hud.dart';
-import 'package:aurora_globe/features/globe/widgets/quick_jump_bar.dart';
-import 'package:aurora_globe/features/globe/widgets/solar_time_slider.dart';
-import 'package:aurora_globe/features/globe/widgets/time_panel.dart';
+import 'package:aurora_globe/features/timeline/timeline_controller.dart';
+import 'package:aurora_globe/features/timeline/widgets/solar_time_slider.dart';
+import 'package:aurora_globe/features/timeline/widgets/timeline_bar.dart';
+import 'package:aurora_globe/features/timeline/widgets/top_hud_bar.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,17 +33,14 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: AppTheme.oled(),
-          home: Scaffold(
-            body: BackdropGroup(
-              child: const SafeArea(
-                child: Column(
-                  children: [
-                    Padding(padding: EdgeInsets.all(16), child: GlobeHud()),
-                    Spacer(),
-                    Padding(padding: EdgeInsets.all(16), child: TimePanel()),
-                    QuickJumpBar(),
-                  ],
-                ),
+          home: const Scaffold(
+            body: SafeArea(
+              child: Column(
+                children: [
+                  Padding(padding: EdgeInsets.all(14), child: TopHudBar()),
+                  Spacer(),
+                  Padding(padding: EdgeInsets.all(14), child: TimelineBar()),
+                ],
               ),
             ),
           ),
@@ -67,28 +63,34 @@ void main() {
     }
   });
 
-  testWidgets('HUD shows zone, tabular clock, date and solar events', (
+  testWidgets('HUD shows short zone, tabular clock, timelapse and solar events', (
     tester,
   ) async {
-    await pumpHud(tester);
-    expect(find.text('Europe/Vilnius'), findsOneWidget);
-    expect(find.text('UTC+02:00'), findsOneWidget);
+    final container = await pumpHud(tester);
+    expect(find.text('Vilnius'), findsOneWidget);
+    expect(find.text('EET +2'), findsOneWidget);
     expect(find.text('12:15:30'), findsOneWidget);
+    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
 
     // Compact by default: details open from the chevron.
     expect(find.text('Saulėtekis'), findsNothing);
     await tester.tap(find.byTooltip('Daugiau informacijos'));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Pr, 2026-12-07'), findsOneWidget);
     expect(find.text('Saulėtekis'), findsOneWidget);
     expect(find.text('Saulėlydis'), findsOneWidget);
-    expect(find.text('LIVE'), findsOneWidget);
-    expect(find.text('Vilnius'), findsOneWidget);
-    expect(tester.takeException(), isNull);
 
-    // Stop the LIVE ticker before the test ends.
-    await tester.tap(find.text('LIVE'));
-    await tester.pump(const Duration(milliseconds: 400));
+    // Play / Pause timelapse toggle leaves LIVE and pauses cleanly.
+    await tester.tap(find.byTooltip('Paleisti paros animaciją (Timelapse)'));
+    await tester.pump();
+    expect(container.read(timelineControllerProvider).isPlaying, isTrue);
+    expect(container.read(timelineControllerProvider).isLive, isFalse);
+
+    await tester.tap(find.byTooltip('Pristabdyti paros animaciją'));
+    await tester.pump();
+    expect(container.read(timelineControllerProvider).isPlaying, isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -106,7 +108,7 @@ void main() {
         },
       );
 
-      final day = container.read(globeControllerProvider).day;
+      final day = container.read(timelineControllerProvider).day;
       expect(day.sunriseSecond, isNotNull);
 
       final slider = find.byType(SolarTimeSlider);
@@ -115,7 +117,6 @@ void main() {
       double xFor(int second) =>
           box.left + inset + (box.width - 2 * inset) * second / 86399;
 
-      // Drag from 02:00 to 10:00 (crosses sunrise ~08:26 local).
       final gesture = await tester.startGesture(
         Offset(xFor(2 * 3600), box.center.dy),
       );
@@ -125,9 +126,9 @@ void main() {
       await gesture.moveTo(Offset(xFor(10 * 3600), box.center.dy));
       await tester.pump();
       await gesture.up();
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 350));
 
-      final s = container.read(globeControllerProvider);
+      final s = container.read(timelineControllerProvider);
       expect(s.isLive, isFalse);
       expect(s.localTime.hour, inInclusiveRange(9, 10));
       expect(clicks, contains('HapticFeedbackType.selectionClick'));
@@ -144,9 +145,9 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Daugiau informacijos'));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 350));
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('LIVE'));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 350));
   });
 }

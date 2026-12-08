@@ -42,6 +42,30 @@ class TimeZoneInfo {
   String abbreviation(DateTime instant) =>
       location.timeZone(instant.millisecondsSinceEpoch).abbreviation;
 
+  /// Compact non-clipping label for the top HUD, e.g. `CET +1`, `EET +2`,
+  /// `JST +9`, `EST −5`, `IST +5:30`, `UTC +4`.
+  String shortLabel(DateTime instant) {
+    final zone = location.timeZone(instant.millisecondsSinceEpoch);
+    final totalMinutes = zone.offset.inMinutes;
+    final sign = totalMinutes < 0 ? '−' : '+';
+    final abs = totalMinutes.abs();
+    final h = abs ~/ 60;
+    final m = abs % 60;
+    final offset = m == 0 ? '$sign$h' : '$sign$h:${m.toString().padLeft(2, '0')}';
+
+    final abbr = zone.abbreviation.trim();
+    final isNumericAbbr =
+        abbr.isEmpty ||
+        abbr.startsWith('+') ||
+        abbr.startsWith('-') ||
+        RegExp(r'^[+-]?\d+$').hasMatch(abbr);
+    if (isNumericAbbr) return 'UTC $offset';
+    if (abbr == 'UTC' || abbr == 'GMT') {
+      return totalMinutes == 0 ? abbr : '$abbr $offset';
+    }
+    return '$abbr $offset';
+  }
+
   @override
   bool operator ==(Object other) => other is TimeZoneInfo && other.id == id;
 

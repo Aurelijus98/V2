@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:aurora_globe/core/sun_calculator.dart';
-import 'package:aurora_globe/features/globe/lighting/night_overlay.dart';
+import 'package:aurora_globe/features/map/lighting/night_overlay.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 List<List<double>> ringOf(Map<String, dynamic> feature) =>

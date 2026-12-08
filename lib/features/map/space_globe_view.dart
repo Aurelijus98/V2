@@ -1,0 +1,858 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart'
+    show PointerScaleEvent, PointerScrollEvent, PointerSignalEvent;
+import 'package:flutter/scheduler.dart'
+    show SchedulerBinding, SchedulerPhase, Ticker;
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/async/latest_only_runner.dart';
+import '../../core/geo/geo_point.dart';
+import '../../core/sun_calculator.dart';
+import '../../core/theme/app_theme.dart';
+import '../feed/feed_controller.dart';
+import '../feed/place.dart';
+import '../timeline/timeline_controller.dart';
+import 'lighting/scene_lighting.dart';
+import 'map_scene_port.dart';
+import 'maplibre_closeup_view.dart';
+import 'space/celestial.dart';
+import 'space/country_labels.dart';
+import 'space/earth_textures.dart';
+import 'space/globe_camera.dart';
+
+/// Imperative scene receiver owned by [AuroraMapView] so lighting ticks never
+/// rebuild the Flutter widget tree.
+class AuroraMapScene extends ChangeNotifier implements MapScenePort {
+  SceneLighting? _lighting;
+  SubsolarPoint? _subsolar;
+
+  Future<void> Function(Place place)? flightHandler;
+  void Function(double delta)? zoomHandler;
+
+  SceneLighting? get lighting => _lighting;
+  SubsolarPoint? get subsolar => _subsolar;
+
+  @override
+  void applyLighting(SceneLighting lighting) {
+    if (lighting == _lighting) return;
+    _lighting = lighting;
+    notifyListeners();
+  }
+
+  @override
+  void applyNightOverlay(SubsolarPoint subsolar) {
+    if (subsolar == _subsolar) return;
+    _subsolar = subsolar;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> flyTo(Place place) =>
+      flightHandler?.call(place) ?? Future<void>.value();
+
+  @override
+  void zoomBy(double delta) => zoomHandler?.call(delta);
+}
+
+/// Unified 60–120 FPS map stack for Android, iOS, Desktop, and Web:
+///  * **Orbit / 3D Globe (zoom ≤ 3.4):** Photoreal GPU fragment shader
+///    (`shaders/earth.frag` on Impeller Metal/Vulkan & CanvasKit WebGL) with
+///    soft country borders (`0.15–0.35`), uppercase spaced Lithuanian country
+///    labels, and subtle golden/violet spot dots drawn directly on the canvas
+///    (zero Flutter Widget markers).
+///  * **City / Street Level (zoom > 3.4):** Seamless cross-fade handover into
+///    **MapLibre Native C++** (`maplibre` 0.4.1 -> Flutter Texture) with
+///    Overture 3D buildings, OpenFreeMap streets, Mapterhorn DEM hillshade,
+///    synchronized twilight lighting, and native MapLibre `CircleStyleLayer`
+///    spot dots.
+class AuroraMapView extends ConsumerStatefulWidget {
+  const AuroraMapView({
+    super.key,
+    required this.ornamentInsets,
+    this.camera,
+  });
+
+  final ValueListenable<EdgeInsets> ornamentInsets;
+  final ValueNotifier<GlobeCamera>? camera;
+
+  /// Deepest zoom the space shader renders before handing over to MapLibre.
+  static const double maxSpaceZoom = 3.4;
+
+  @override
+  ConsumerState<AuroraMapView> createState() => _AuroraMapViewState();
+}
+
+class _AuroraMapViewState extends ConsumerState<AuroraMapView>
+    with TickerProviderStateMixin {
+  static const Duration _idleBeforeSpin = Duration(seconds: 6);
+  static const double _spinRate = 2.4;
+  static const double _zoomEase = 0.085;
+  static const double _ultraZoom = 2.2;
+  static const double _closeupMountZoom = AuroraMapView.maxSpaceZoom - 1.3;
+  static const double _overzoom = 1.0;
+
+  late final TimelineController _timeline;
+  late final Throttler<GeoPoint> _focusThrottle;
+  final AuroraMapScene _scene = AuroraMapScene();
+  final FocusNode _focus = FocusNode(debugLabel: 'aurora-map');
+  late final ValueNotifier<GlobeCamera> _camera =
+      widget.camera ??
+      ValueNotifier<GlobeCamera>(
+        const GlobeCamera(
+          center: TimelineController.initialFocus,
+          zoom: TimelineController.initialZoom,
+        ),
+      );
+  late final ValueNotifier<DateTime> _instant;
+  late final ValueNotifier<List<Place>> _places;
+  late final ValueNotifier<String?> _selectedPlaceId;
+
+  ProviderSubscription<DateTime>? _instantSub;
+  ProviderSubscription<List<Place>>? _placesSub;
+  ProviderSubscription<String?>? _selectedSub;
+
+  AnimationController? _flight;
+  late final Ticker _motion = createTicker(_onMotionTick);
+  Offset _velocity = Offset.zero;
+  double? _zoomTarget;
+  Duration _lastTick = Duration.zero;
+  Duration _idleSince = Duration.zero;
+  double _spin = 0;
+  bool _fitted = false;
+  bool _touched = false;
+  double _scaleStartZoom = 0;
+  Size _viewportSize = Size.zero;
+
+  ui.FragmentShader? _shader;
+  EarthTextures? _textures;
+  ui.Image? _borders;
+  List<CountryLabel> _labels = const <CountryLabel>[];
+  final Map<(String, int), TextPainter> _labelCache =
+      <(String, int), TextPainter>{};
+  bool _ultraRequested = false;
+  Timer? _ultraTimer;
+  Timer? _warmTimer;
+  Timer? _preloadTimer;
+
+  late final MapLibreCloseupController _closeup;
+  bool _closeupMounted = false;
+  bool _flightNeedsCloseup = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timeline = ref.read(timelineControllerProvider.notifier);
+    _instant = ValueNotifier<DateTime>(
+      ref.read(timelineControllerProvider).instantUtc,
+    );
+    _places = ValueNotifier<List<Place>>(ref.read(filteredPlacesProvider));
+    _selectedPlaceId = ValueNotifier<String?>(
+      ref.read(feedControllerProvider).selectedPlaceId,
+    );
+
+    _focusThrottle = Throttler<GeoPoint>(
+      const Duration(milliseconds: 80),
+      _timeline.updateFocus,
+    );
+
+    _instantSub = ref.listenManual<DateTime>(
+      timelineControllerProvider.select((s) => s.instantUtc),
+      (_, next) => _instant.value = next,
+    );
+    _placesSub = ref.listenManual<List<Place>>(
+      filteredPlacesProvider,
+      (_, next) {
+        _places.value = next;
+        _closeup.updatePlaces(next, selectedPlaceId: _selectedPlaceId.value);
+      },
+    );
+    _selectedSub = ref.listenManual<String?>(
+      feedControllerProvider.select((s) => s.selectedPlaceId),
+      (_, next) {
+        _selectedPlaceId.value = next;
+        _closeup.updatePlaces(_places.value, selectedPlaceId: next);
+      },
+    );
+
+    _scene
+      ..flightHandler = _flyTo
+      ..zoomHandler = _zoomBy;
+
+    _closeup = MapLibreCloseupController(
+      camera: _camera,
+      insets: widget.ornamentInsets,
+      handoverZoom: AuroraMapView.maxSpaceZoom,
+      initialPlaces: _places.value,
+      initialSelectedPlaceId: _selectedPlaceId.value,
+      onSpotTapped: (placeId) {
+        ref.read(feedControllerProvider.notifier).selectPlaceById(placeId);
+      },
+    );
+
+    _scene.addListener(_forwardLighting);
+    _closeup.active.addListener(_onCloseupActive);
+    _camera.addListener(_onCameraChanged);
+    _motion.start();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _timeline.detachScene(_scene);
+    _instantSub?.close();
+    _placesSub?.close();
+    _selectedSub?.close();
+    _camera.removeListener(_onCameraChanged);
+    _closeup.active.removeListener(_onCloseupActive);
+    _scene.removeListener(_forwardLighting);
+    _preloadTimer?.cancel();
+    _ultraTimer?.cancel();
+    _warmTimer?.cancel();
+    _closeup.dispose();
+    if (widget.camera == null) _camera.dispose();
+    _instant.dispose();
+    _places.dispose();
+    _selectedPlaceId.dispose();
+    _scene.dispose();
+    _focusThrottle.dispose();
+    _flight?.dispose();
+    _motion.dispose();
+    _focus.dispose();
+    _shader?.dispose();
+    _textures?.dispose();
+    _borders?.dispose();
+    for (final text in _labelCache.values) {
+      text.dispose();
+    }
+    super.dispose();
+  }
+
+  // ------------------------------------------------------------- textures
+
+  Future<void> _loadBordersAndLabels() async {
+    try {
+      final labels = await CountryLabel.load();
+      if (mounted) setState(() => _labels = labels);
+      final borders = await EarthTextures.loadBorders();
+      if (!mounted) {
+        borders.dispose();
+        return;
+      }
+      final old = _borders;
+      setState(() => _borders = borders);
+      old?.dispose();
+    } catch (_) {
+      // Optional labels/borders fallback gracefully.
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final program = await ui.FragmentProgram.fromAsset('shaders/earth.frag');
+      final low = await EarthTextures.load(EarthTextureTier.low);
+      if (!mounted) {
+        low.dispose();
+        return;
+      }
+      setState(() {
+        _shader = program.fragmentShader();
+        _textures = low;
+        _borders = EarthTextures.noBorders();
+      });
+      _timeline.attachScene(_scene);
+      unawaited(_loadBordersAndLabels());
+
+      final high = await EarthTextures.load(EarthTextureTier.high);
+      if (!mounted) {
+        high.dispose();
+        return;
+      }
+      setState(() => _textures = high);
+      low.dispose();
+      _maybeLoadUltra();
+
+      // Warm up MapLibre Native style discovery shortly after first frame.
+      _warmTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted) _closeup.prepare();
+      });
+    } catch (error) {
+      if (mounted) _timeline.reportSceneError('$error');
+    }
+  }
+
+  bool get _ultraWanted {
+    final current = _textures;
+    final zoom = _camera.value.zoom;
+    return !_ultraRequested &&
+        current != null &&
+        current.tier == EarthTextureTier.high &&
+        zoom >= _ultraZoom &&
+        zoom < _closeupMountZoom &&
+        !_closeupMounted &&
+        !_flightNeedsCloseup &&
+        EarthTextures.ultraAllowed;
+  }
+
+  void _maybeLoadUltra() {
+    if (!_ultraWanted) {
+      _ultraTimer?.cancel();
+      _ultraTimer = null;
+      return;
+    }
+    _ultraTimer ??= Timer(const Duration(milliseconds: 1500), () {
+      _ultraTimer = null;
+      if (mounted && _ultraWanted) _loadUltra();
+    });
+  }
+
+  void _loadUltra() {
+    final current = _textures!;
+    _ultraRequested = true;
+    unawaited(() async {
+      try {
+        final ultra = await EarthTextures.load(
+          EarthTextureTier.ultra,
+          stars: current.stars,
+        );
+        if (!mounted) {
+          ultra.dispose();
+          return;
+        }
+        setState(() => _textures = ultra);
+        current.dispose(keepStars: true);
+      } catch (_) {
+        // Keep 4K set.
+      }
+    }());
+  }
+
+  // --------------------------------------------------------------- camera
+
+  void _onCameraChanged() {
+    final camera = _camera.value;
+    _focusThrottle(camera.center);
+    _maybeLoadUltra();
+    _updateCloseupMount();
+
+    if (_closeup.active.value) return;
+    if (camera.zoom < AuroraMapView.maxSpaceZoom - 0.8) return;
+    _preloadTimer ??= Timer(const Duration(milliseconds: 160), () {
+      _preloadTimer = null;
+      if (!_closeup.active.value) _closeup.preload(_camera.value);
+    });
+  }
+
+  void _updateCloseupMount() {
+    final zoom = _camera.value.zoom;
+    final wantActiveOrWarm =
+        _closeup.active.value ||
+        _flightNeedsCloseup ||
+        zoom > _closeupMountZoom;
+
+    // Once mounted, keep the native MapLibre widget alive and pause its GPU
+    // loop whenever hidden so cached tiles & style survive zoom-out cycles.
+    _closeup.setPaused(!wantActiveOrWarm);
+
+    if (!wantActiveOrWarm || _closeupMounted) return;
+    _closeup.prepare();
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updateCloseupMount();
+      });
+      return;
+    }
+    setState(() => _closeupMounted = true);
+  }
+
+  void _forwardLighting() {
+    final lighting = _scene.lighting;
+    final subsolar = _scene.subsolar;
+    if (lighting == null || subsolar == null) return;
+    _closeup.applyLighting(lighting, subsolar);
+  }
+
+  void _onCloseupActive() {
+    _velocity = Offset.zero;
+    _zoomTarget = null;
+    _interact();
+    _updateCloseupMount();
+    if (mounted) setState(() {});
+  }
+
+  double get _zoomLimit => AuroraMapView.maxSpaceZoom + _overzoom;
+
+  void _handOver() {
+    if (!_closeup.available || _closeup.active.value) return;
+    _velocity = Offset.zero;
+    _zoomTarget = null;
+    _flight?.stop();
+    _closeup.enter(_camera.value);
+  }
+
+  void _setCamera(GlobeCamera requested) {
+    _camera.value = _clampZoom(requested);
+    if (requested.zoom > AuroraMapView.maxSpaceZoom + 0.01) _handOver();
+  }
+
+  // ----------------------------------------------------- fit, spin, inertia
+
+  void _fit(Size size) {
+    if (_fitted || size.isEmpty) return;
+    _fitted = true;
+    if (_touched) return;
+    final insets = widget.ornamentInsets.value;
+    final free = math.min(
+      size.width - insets.horizontal,
+      size.height - insets.vertical,
+    );
+    final s = 0.42 * math.max(free, 200.0);
+    final c = GlobeCamera.cameraDistance(size);
+    final r = (s * s + s * math.sqrt(s * s + c * c)) / c;
+    final zoom =
+        math.log(r * 2 * math.pi * math.cos(math.pi / 4) / 512) / math.ln2;
+    _camera.value = _camera.value.withZoom(zoom);
+  }
+
+  void _interact() {
+    _touched = true;
+    _idleSince = _lastTick;
+    _spin = 0;
+  }
+
+  void _onMotionTick(Duration elapsed) {
+    final dt = math.min((elapsed - _lastTick).inMicroseconds / 1e6, 0.05);
+    _lastTick = elapsed;
+    if (_closeup.active.value) return;
+
+    var cam = _camera.value;
+    var moved = false;
+
+    final target = _zoomTarget;
+    if (target != null) {
+      final limit = math.min(target, _zoomLimit);
+      var zoom =
+          cam.zoom + (limit - cam.zoom) * (1 - math.exp(-dt / _zoomEase));
+      if ((limit - zoom).abs() < 0.002) zoom = limit;
+      cam = cam.withZoom(zoom);
+      moved = true;
+      _idleSince = elapsed;
+      if (zoom == limit) _zoomTarget = null;
+    }
+
+    if (cam.zoom > AuroraMapView.maxSpaceZoom + 0.01 && _closeup.available) {
+      _camera.value = cam;
+      _handOver();
+      final rest = (target ?? cam.zoom) - cam.zoom;
+      if (rest > 0.05 && _closeup.active.value) _closeup.zoomBy(rest);
+      return;
+    }
+
+    if (_velocity != Offset.zero) {
+      _velocity *= math.exp(-3.2 * dt);
+      cam = cam.panBy(_velocity * dt);
+      moved = true;
+      if (_velocity.distance < 8) {
+        _velocity = Offset.zero;
+        _idleSince = elapsed;
+        _focusThrottle.flush();
+      }
+    }
+
+    final flying = _flight?.isAnimating ?? false;
+    final busy = flying || moved;
+    final idle = !busy && elapsed - _idleSince > _idleBeforeSpin;
+    final wanted = idle && cam.zoom < 2.2 ? 1.0 : 0.0;
+    _spin += (wanted - _spin) * (1 - math.exp(-dt / 1.4));
+    if (_spin > 0.002) {
+      cam = GlobeCamera(
+        center: GeoPoint(
+          cam.center.latitude,
+          ((cam.center.longitude - _spinRate * _spin * dt) + 540) % 360 - 180,
+        ),
+        zoom: cam.zoom,
+      );
+      moved = true;
+    }
+    if (moved) _camera.value = cam;
+  }
+
+  // ------------------------------------------------------------- gestures
+
+  void _stopMotion() {
+    _interact();
+    _velocity = Offset.zero;
+    _flight?.stop();
+  }
+
+  void _zoomBy(double delta) {
+    if (_closeup.active.value) {
+      _closeup.zoomBy(delta);
+      return;
+    }
+    _stopMotion();
+    final from = _zoomTarget ?? _camera.value.zoom;
+    _zoomTarget = (from + delta).clamp(GlobeCamera.minZoom, _zoomLimit);
+    if (_zoomTarget! > _closeupMountZoom) _closeup.prepare();
+  }
+
+  void _onTapUp(TapUpDetails details) {
+    if (_closeup.active.value || _viewportSize.isEmpty) return;
+    final tap = details.localPosition;
+    final cam = _camera.value;
+    final pad = widget.ornamentInsets.value;
+    Place? best;
+    double bestDist = 24.0;
+    for (final place in _places.value) {
+      final projected = cam.project(place.target, _viewportSize, padding: pad);
+      if (projected == null) continue;
+      final dist = (projected - tap).distance;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = place;
+      }
+    }
+    if (best != null) {
+      HapticFeedback.selectionClick();
+      ref.read(feedControllerProvider.notifier).selectPlace(best);
+    }
+  }
+
+  void _onScaleStart(ScaleStartDetails details) {
+    _stopMotion();
+    _zoomTarget = null;
+    _scaleStartZoom = _camera.value.zoom;
+  }
+
+  void _onScaleUpdate(ScaleUpdateDetails details) {
+    if (_closeup.active.value) return;
+    _interact();
+    var camera = _camera.value.panBy(details.focalPointDelta);
+    if (details.pointerCount > 1 || details.scale != 1.0) {
+      camera = camera.withZoom(
+        _scaleStartZoom + math.log(details.scale) / math.ln2,
+      );
+    }
+    _setCamera(camera);
+  }
+
+  void _onScaleEnd(ScaleEndDetails details) {
+    if (_closeup.active.value) return;
+    _interact();
+    if (details.pointerCount > 0) return;
+    final v = details.velocity.pixelsPerSecond;
+    if (v.distance < 60) {
+      _focusThrottle.flush();
+      return;
+    }
+    _velocity = v;
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (_closeup.active.value) return;
+    switch (event) {
+      case PointerScrollEvent(:final scrollDelta):
+        _zoomBy(-scrollDelta.dy / 300);
+      case PointerScaleEvent(:final scale):
+        if (scale > 0) _zoomBy(math.log(scale) / math.ln2);
+      default:
+        return;
+    }
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final inCloseup = _closeup.active.value;
+    void pan(Offset screen) {
+      if (inCloseup) {
+        _closeup.panBy(-screen * 0.35);
+      } else {
+        _interact();
+        _velocity = screen * 3;
+      }
+    }
+
+    if (key == LogicalKeyboardKey.equal ||
+        key == LogicalKeyboardKey.add ||
+        key == LogicalKeyboardKey.numpadAdd ||
+        key == LogicalKeyboardKey.pageUp) {
+      _zoomBy(0.5);
+    } else if (key == LogicalKeyboardKey.minus ||
+        key == LogicalKeyboardKey.numpadSubtract ||
+        key == LogicalKeyboardKey.pageDown) {
+      _zoomBy(-0.5);
+    } else if (key == LogicalKeyboardKey.arrowLeft) {
+      pan(const Offset(220, 0));
+    } else if (key == LogicalKeyboardKey.arrowRight) {
+      pan(const Offset(-220, 0));
+    } else if (key == LogicalKeyboardKey.arrowUp) {
+      pan(const Offset(0, 220));
+    } else if (key == LogicalKeyboardKey.arrowDown) {
+      pan(const Offset(0, -220));
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _onDoubleTap() {
+    if (_camera.value.zoom > AuroraMapView.maxSpaceZoom - 0.05 &&
+        _closeup.available) {
+      _handOver();
+      return;
+    }
+    _zoomBy(1);
+  }
+
+  GlobeCamera _clampZoom(GlobeCamera camera) =>
+      camera.zoom > _zoomLimit ? camera.withZoom(_zoomLimit) : camera;
+
+  // --------------------------------------------------------------- flights
+
+  Future<void> _flyTo(Place place) async {
+    if (_closeup.active.value) {
+      await _closeup.flyTo(place);
+      return;
+    }
+    _zoomTarget = null;
+    _flightNeedsCloseup = true;
+    _updateCloseupMount();
+    _closeup.prepare();
+    try {
+      final arrived = await _animateTo(
+        GlobeCamera(
+          center: place.target,
+          zoom: math.min(place.zoom, AuroraMapView.maxSpaceZoom),
+        ),
+      );
+      if (!arrived || !mounted) return;
+      if (!await _closeup.whenReady(const Duration(seconds: 20)) || !mounted) {
+        return;
+      }
+      _closeup.enter(_camera.value);
+    } finally {
+      _flightNeedsCloseup = false;
+      if (mounted) _updateCloseupMount();
+    }
+    await _closeup.flyTo(place);
+  }
+
+  Future<bool> _animateTo(GlobeCamera target, {bool arc = true}) async {
+    _interact();
+    _velocity = Offset.zero;
+    _flight?.dispose();
+    final from = _camera.value;
+    final degrees = from.center.angularDistanceTo(target.center);
+    final flight = _flight = AnimationController(
+      vsync: this,
+      duration: Duration(
+        milliseconds: arc ? 1550 + (degrees * 10).round() : 420,
+      ),
+    );
+    final curve = CurvedAnimation(parent: flight, curve: Curves.easeInOutCubic);
+    flight.addListener(() {
+      _camera.value = arc
+          ? GlobeCamera.fly(from, target, curve.value)
+          : GlobeCamera(
+              center: target.center,
+              zoom: ui.lerpDouble(from.zoom, target.zoom, curve.value)!,
+            );
+    });
+    try {
+      await flight.forward().orCancel;
+    } on TickerCanceled {
+      return false;
+    } finally {
+      curve.dispose();
+      _idleSince = _lastTick;
+    }
+    _focusThrottle.flush();
+    return true;
+  }
+
+  // ---------------------------------------------------------------- build
+
+  @override
+  Widget build(BuildContext context) {
+    final shader = _shader;
+    final textures = _textures;
+    if (shader == null || textures == null) {
+      return const ColoredBox(color: AppColors.oled);
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _viewportSize = constraints.biggest;
+        _fit(_viewportSize);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Focus(
+              focusNode: _focus,
+              autofocus: true,
+              onKeyEvent: _onKey,
+              child: Listener(
+                onPointerDown: (_) => _focus.requestFocus(),
+                onPointerSignal: _onPointerSignal,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: _onTapUp,
+                  onScaleStart: _onScaleStart,
+                  onScaleUpdate: _onScaleUpdate,
+                  onScaleEnd: _onScaleEnd,
+                  onDoubleTap: _onDoubleTap,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _EarthPainter(
+                        shader: shader,
+                        textures: textures,
+                        borders: _borders!,
+                        camera: _camera,
+                        scene: _scene,
+                        instant: _instant,
+                        covered: _closeup.covered,
+                        devicePixelRatio: MediaQuery.devicePixelRatioOf(
+                          context,
+                        ),
+                        padding: widget.ornamentInsets,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: GlobeOverlayPainter(
+                    labels: _labels,
+                    places: _places,
+                    selectedPlaceId: _selectedPlaceId,
+                    camera: _camera,
+                    padding: widget.ornamentInsets,
+                    hidden: _closeup.active,
+                    cache: _labelCache,
+                    sunChanges: _scene,
+                    sun: () {
+                      final p = _scene.subsolar;
+                      return p == null
+                          ? null
+                          : geoToVector(p.latitude, p.longitude);
+                    },
+                  ),
+                ),
+              ),
+            ),
+            if (_closeupMounted)
+              Positioned.fill(
+                child: MapLibreCloseupView(
+                  controller: _closeup,
+                  initialCamera: _camera.value,
+                  insets: widget.ornamentInsets.value,
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _EarthPainter extends CustomPainter {
+  _EarthPainter({
+    required this.shader,
+    required this.textures,
+    required this.borders,
+    required this.camera,
+    required this.scene,
+    required this.instant,
+    required this.covered,
+    required this.devicePixelRatio,
+    required this.padding,
+  }) : super(
+         repaint: Listenable.merge(<Listenable>[
+           camera,
+           scene,
+           instant,
+           covered,
+           padding,
+         ]),
+       );
+
+  final ui.FragmentShader shader;
+  final EarthTextures textures;
+  final ui.Image borders;
+  final ValueListenable<GlobeCamera> camera;
+  final AuroraMapScene scene;
+  final ValueListenable<DateTime> instant;
+  final ValueListenable<bool> covered;
+  final double devicePixelRatio;
+  final ValueListenable<EdgeInsets> padding;
+
+  static const double exposure = 0.7;
+  static const double starGain = 0.35;
+  static const double reliefGain = 6.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (covered.value) return;
+    final cam = camera.value;
+    final basis = cam.basis;
+    final subsolar =
+        scene.subsolar ?? SunCalculator.subsolarPoint(instant.value);
+    final sun = geoToVector(subsolar.latitude, subsolar.longitude);
+    final (galX, galY, galZ) = Celestial.earthToGalactic(instant.value);
+
+    var i = 0;
+    void f(double v) => shader.setFloat(i++, v);
+    void v3(Vec3 v) {
+      f(v.x);
+      f(v.y);
+      f(v.z);
+    }
+
+    final center = GlobeCamera.focalPoint(size, padding.value);
+    f(center.dx);
+    f(center.dy);
+    f(cam.radius);
+    f(GlobeCamera.cameraDistance(size));
+    v3(basis.east);
+    v3(basis.north);
+    v3(basis.up);
+    v3(sun);
+    v3(galX);
+    v3(galY);
+    v3(galZ);
+    f(1 / devicePixelRatio);
+    f(textures.tier.width);
+    f(textures.tier.starsWidth);
+    f(exposure);
+    f(starGain);
+    f(reliefGain);
+    const q = FilterQuality.low;
+    shader
+      ..setImageSampler(0, textures.color, filterQuality: q)
+      ..setImageSampler(1, textures.clouds, filterQuality: q)
+      ..setImageSampler(2, textures.lights, filterQuality: q)
+      ..setImageSampler(3, textures.relief, filterQuality: q)
+      ..setImageSampler(4, textures.stars, filterQuality: q)
+      ..setImageSampler(5, borders, filterQuality: q);
+
+    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+  }
+
+  @override
+  bool shouldRepaint(_EarthPainter old) =>
+      old.shader != shader ||
+      old.textures != textures ||
+      old.borders != borders ||
+      old.covered != covered ||
+      old.devicePixelRatio != devicePixelRatio ||
+      old.padding != padding;
+}

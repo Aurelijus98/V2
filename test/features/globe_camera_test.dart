@@ -3,8 +3,8 @@ import 'dart:ui' show Offset, Size;
 import 'package:flutter/painting.dart' show EdgeInsets;
 
 import 'package:aurora_globe/core/geo/geo_point.dart';
-import 'package:aurora_globe/features/globe/lighting/night_overlay.dart';
-import 'package:aurora_globe/features/globe/space/globe_camera.dart';
+import 'package:aurora_globe/features/map/lighting/night_overlay.dart';
+import 'package:aurora_globe/features/map/space/globe_camera.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

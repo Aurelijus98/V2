@@ -1,17 +1,19 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
-import 'package:aurora_globe/features/globe/globe_controller.dart';
-import 'package:aurora_globe/features/globe/globe_destinations.dart';
-import 'package:aurora_globe/features/globe/globe_screen.dart';
-import 'package:aurora_globe/features/globe/lighting/scene_lighting.dart';
-import 'package:aurora_globe/features/globe/map/globe_scene_port.dart';
+import 'package:aurora_globe/features/feed/place.dart';
+import 'package:aurora_globe/features/feed/widgets/feed_panel.dart';
+import 'package:aurora_globe/features/feed/widgets/place_card.dart';
+import 'package:aurora_globe/features/home/aurora_home_screen.dart';
+import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
+import 'package:aurora_globe/features/map/map_scene_port.dart';
+import 'package:aurora_globe/features/timeline/timeline_controller.dart';
 import 'package:aurora_globe/main.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-class _NoopScene implements GlobeScenePort {
+class _NoopScene implements MapScenePort {
   @override
   void applyLighting(SceneLighting lighting) {}
 
@@ -19,7 +21,7 @@ class _NoopScene implements GlobeScenePort {
   void applyNightOverlay(SubsolarPoint subsolar) {}
 
   @override
-  Future<void> flyTo(GlobeDestination destination) async {}
+  Future<void> flyTo(Place place) async {}
 
   @override
   void zoomBy(double delta) {}
@@ -28,7 +30,7 @@ class _NoopScene implements GlobeScenePort {
 void main() {
   setUpAll(TimezoneService.initialize);
 
-  testWidgets('full screen: veil, HUD, stage-2 slots and map insets', (
+  testWidgets('mobile screen: zero BackdropFilter, dark HUD, sheet, attribution', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -43,7 +45,10 @@ void main() {
         clockProvider.overrideWithValue(
           () => DateTime.utc(2026, 12, 7, 13, 20),
         ),
-        globeMapLayerProvider.overrideWithValue((ornamentInsets) {
+        placeThumbnailBuilderProvider.overrideWithValue(
+          (_, _, fallback) => fallback,
+        ),
+        auroraMapLayerProvider.overrideWithValue((ornamentInsets) {
           insets = ornamentInsets;
           return const ColoredBox(color: Color(0xFF000000));
         }),
@@ -57,72 +62,81 @@ void main() {
         child: const AuroraGlobeApp(),
       ),
     );
-    expect(find.text('Ruošiamas gaublys…'), findsOneWidget);
+    expect(find.text('Ruošiamas 3D gaublys…'), findsOneWidget);
 
-    container.read(globeControllerProvider.notifier).attachScene(_NoopScene());
+    container
+        .read(timelineControllerProvider.notifier)
+        .attachScene(_NoopScene());
     await tester.pump(const Duration(seconds: 1));
 
-    expect(find.text('Europe/Vilnius'), findsOneWidget);
+    // Zero BackdropFilter mandate (0-lag over MapLibre Native).
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(MobileFeedSheet), findsOneWidget);
+    expect(find.byType(DesktopFeedPanel), findsNothing);
+
+    // Short timezone badge & city name in top HUD.
+    expect(find.text('Vilnius'), findsWidgets);
+    expect(find.text('EET +2'), findsWidgets);
+    expect(insets, isNotNull);
     expect(tester.takeException(), isNull);
 
-    // HUD insets were measured and published for ornaments and the side rail;
-    // the compact HUD leaves most of the screen to the globe.
-    expect(insets, isNotNull);
-    expect(insets!.value.top, inInclusiveRange(24 + 30, 24 + 90));
-    expect(insets!.value.bottom, inInclusiveRange(16 + 60, 16 + 160));
-
-    // Details show the light phase.
+    // Details expand & show light phase.
     await tester.tap(find.byTooltip('Daugiau informacijos'));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Auksinė valanda'), findsOneWidget);
 
-    // The eye hides every overlay; the remaining button brings them back.
+    // Compact `i` attribution opens dialog cleanly.
+    await tester.tap(find.byTooltip('Šaltiniai ir licencijos'));
+    await tester.pumpAndSettle();
+    expect(find.text('Žemėlapio duomenys ir šaltiniai'), findsOneWidget);
+    await tester.tap(find.text('Uždaryti'));
+    await tester.pumpAndSettle();
+
+    // Hide & restore UI.
     await tester.tap(find.byTooltip('Slėpti valdiklius'));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
 
-    container.read(globeControllerProvider.notifier).setLive(false);
+    container.read(timelineControllerProvider.notifier).setLive(false);
     await tester.pump();
   });
 
-  testWidgets('stage-2 side rail sits between HUD panels', (tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.625;
+  testWidgets('desktop screen shows floating left feed panel', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     final container = ProviderContainer(
       overrides: [
         clockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 7, 10)),
-        globeMapLayerProvider.overrideWithValue((_) => const SizedBox.expand()),
+        placeThumbnailBuilderProvider.overrideWithValue(
+          (_, _, fallback) => fallback,
+        ),
+        auroraMapLayerProvider.overrideWithValue(
+          (_) => const SizedBox.expand(),
+        ),
       ],
     );
     addTearDown(container.dispose);
 
-    const railKey = Key('rail');
-    const dockKey = Key('dock');
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(
-          home: GlobeScreen(
-            sideRail: SizedBox(key: railKey, width: 48, height: 120),
-            bottomDock: SizedBox(key: dockKey, height: 56),
-          ),
-        ),
+        child: const AuroraGlobeApp(),
       ),
     );
-    await tester.pump();
-    await tester.pump();
+    container
+        .read(timelineControllerProvider.notifier)
+        .attachScene(_NoopScene());
+    await tester.pump(const Duration(milliseconds: 900));
 
-    final rail = tester.getRect(find.byKey(railKey));
-    final dock = tester.getRect(find.byKey(dockKey));
-    final screen = tester.getRect(find.byType(GlobeScreen));
-    expect(rail.right, closeTo(screen.right - 16, 0.5));
-    expect(dock.bottom, lessThanOrEqualTo(screen.bottom - 12));
-    expect(rail.bottom, lessThan(dock.top));
+    expect(find.byType(DesktopFeedPanel), findsOneWidget);
+    expect(find.byType(MobileFeedSheet), findsNothing);
+    expect(find.text('Tokijas'), findsWidgets);
+    expect(find.byType(BackdropFilter), findsNothing);
     expect(tester.takeException(), isNull);
 
-    container.read(globeControllerProvider.notifier).setLive(false);
+    container.read(timelineControllerProvider.notifier).setLive(false);
     await tester.pump();
   });
 }
