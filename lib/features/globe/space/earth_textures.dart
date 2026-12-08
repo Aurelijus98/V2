@@ -69,6 +69,22 @@ class EarthTextures {
     );
   }
 
+  /// Distance field of the land borders (see `tool/borders.py`).
+  static Future<ui.Image> loadBorders() => _decode('assets/earth/borders.webp');
+
+  /// Stand-in for [loadBorders] while it loads: "far from any border".
+  static ui.Image noBorders() {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder)
+        .drawPaint(ui.Paint()..color = const ui.Color(0xFFFFFFFF));
+    final picture = recorder.endRecording();
+    try {
+      return picture.toImageSync(1, 1);
+    } finally {
+      picture.dispose();
+    }
+  }
+
   /// Whether this device may load [EarthTextureTier.ultra].
   static bool get ultraAllowed => supportsUltraTextures();
 

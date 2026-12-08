@@ -7,14 +7,16 @@
 // cannot see. Soft edges come from 3×3 hardware-filtered PCF. Shadows fall
 // on the ground, on roofs and on facades, and follow the real sun.
 //
-// It also flattens the terrain under the city: the global elevation model
-// is a surface model with bumps where tall buildings stand, which would
-// lift buildings off the streets.
+// The ground is the real terrain: buildings stand where MapLibre puts them
+// (elevation at the footprint centre), and a terrain grid receives and
+// casts shadows, so shadows run down slopes and mountains shade valleys.
+// It also eases the relief from the orbit exaggeration to real scale.
 (function () {
   'use strict';
 
-  var FLAT_START = 12.0; // terrain starts flattening (map zoom)
-  var FLAT_END = 13.8; // fully flat: buildings stand on the streets
+  var EASE_START = 11.0; // relief eases from the orbit exaggeration…
+  var EASE_END = 13.5; // …to real scale (map zoom)
+  var GRID = 128; // terrain cells across the shadow square
   var SHADOW_START = 14.0; // shadows fade in…
   var SHADOW_FULL = 14.6; // …to full strength
   var REBUILD_MS = 700;
@@ -136,6 +138,8 @@
     'uniform vec3 u_tint;\n' +
     'uniform vec2 u_fade;\n' +
     'uniform float u_debug;\n' +
+    'uniform float u_ground;\n' +
+    'uniform float u_sun_z;\n' +
     'in vec4 v_light;\n' +
     'in float v_ndotl;\n' +
     'in vec2 v_xy;\n' +
@@ -156,7 +160,11 @@
     '  }\n' +
     // Per pixel: the ground square's corners are all far out.
     '  float fade = 1.0 - smoothstep(u_fade.x, u_fade.y, length(v_xy));\n' +
-    '  float shade = (1.0 - lit) * facing * fade * u_strength;\n' +
+    '  float shade = (1.0 - lit) * facing;\n' +
+    // Terrain is not lit by MapLibre: slopes turned from the sun darken
+    // relative to flat ground (the photo already holds its own shading).
+    '  if (u_ground > 0.5) shade = max(shade, 0.55 * clamp(1.0 - v_ndotl / max(u_sun_z, 0.05), 0.0, 1.0));\n' +
+    '  shade *= fade * u_strength;\n' +
     '  o_color = vec4(mix(vec3(1.0), u_tint, shade), 1.0);\n' +
     '  if (u_debug > 1.5) o_color = vec4(1.0, 0.3, 0.3, 1.0);\n' +
     '  else if (u_debug > 0.5) o_color = vec4(1.0, lit, lit, 1.0);\n' +
@@ -198,8 +206,10 @@
     this.radius = options.radius || 1500;
     this.mapSize = options.mapSize || 4096;
     this.terrainExaggeration = options.terrainExaggeration || 1;
+    this.streetExaggeration = options.streetExaggeration || 1;
+    this.demSource = options.demSource || 'terrain';
     this.sun = { azimuth: 180, elevation: -10, strength: 0, tint: [0.6, 0.64, 0.75] };
-    this.mesh = null; // {buffer, vao, count, casters, origin, scale, maxHeight}
+    this.mesh = null; // {buffer, vao, count, buildings, origin, scale, minZ, maxZ}
     this.shadowDirty = true;
     this.failed = false;
     this._rebuildTimer = null;
@@ -237,21 +247,23 @@
     }
 
     var self = this;
-    this._onMove = function () { self._flattenTerrain(); self._maybeRebuild(); };
+    this._onMove = function () { self._easeRelief(); self._maybeRebuild(); };
     this._onData = function (e) {
-      if (e && e.sourceId === self.source && e.tile) {
+      if (e && (e.sourceId === self.source || e.sourceId === self.demSource) && e.tile) {
         self._tilesChanged = true;
         self._scheduleRebuild();
       }
     };
     // Only rebuild for new tiles or a first mesh, never just for repaints.
     this._onIdle = function () {
-      if (!self.mesh || self._tilesChanged) self._scheduleRebuild();
+      if (!self.grid || self._tilesChanged || (self._meshWanted() && !self.mesh)) {
+        self._scheduleRebuild();
+      }
     };
     map.on('move', this._onMove);
     map.on('sourcedata', this._onData);
     map.on('idle', this._onIdle);
-    this._flattenTerrain();
+    this._easeRelief();
   };
 
   BuildingShadows.prototype.onRemove = function (map, gl) {
@@ -272,22 +284,51 @@
         s.tint[0] === tint[0] && s.tint[1] === tint[1] && s.tint[2] === tint[2]) return;
     this.sun = { azimuth: azimuth, elevation: elevation, strength: strength, tint: tint.slice(0, 3) };
     this.shadowDirty = true;
-    if (this.map) this.map.triggerRepaint();
+    if (!this.map) return;
+    if (this._meshWanted() && !this.mesh) this._scheduleRebuild(); // sunrise
+    this.map.triggerRepaint();
   };
 
-  BuildingShadows.prototype._flattenTerrain = function () {
+  BuildingShadows.prototype._easeRelief = function () {
     var terrain = this.map && this.map.terrain;
     if (!terrain) return;
-    var z = this.map.getZoom();
-    terrain.exaggeration = this.terrainExaggeration * (1 - smoothstep(FLAT_START, FLAT_END, z));
+    var k = smoothstep(EASE_START, EASE_END, this.map.getZoom());
+    terrain.exaggeration = this.terrainExaggeration + (this.streetExaggeration - this.terrainExaggeration) * k;
   };
 
   BuildingShadows.prototype._zoomStrength = function () {
     return smoothstep(SHADOW_START, SHADOW_FULL, this.map.getZoom());
   };
 
+  /// Street zooms: the building pass runs day and night (at night only
+  /// for the camera's height grid, without shadow geometry).
   BuildingShadows.prototype._wanted = function () {
-    return !this.failed && this.sun.strength > 0.001 && this.map.getZoom() >= SHADOW_START - 0.2;
+    return !this.failed && this.map.getZoom() >= SHADOW_START - 0.2;
+  };
+
+  BuildingShadows.prototype._meshWanted = function () {
+    return this.sun.strength > 0.001;
+  };
+
+  /// Highest roof (metres above sea level, as rendered) within [margin]
+  /// metres of a point, from the last building pass; -Infinity if none.
+  BuildingShadows.prototype.heightAt = function (lng, lat, margin) {
+    var g = this.grid;
+    if (!g) return -Infinity;
+    var x = ((lng + 180) / 360 - g.ox) / g.scale;
+    var sn = Math.sin(lat * Math.PI / 180);
+    var y = (0.5 - Math.log((1 + sn) / (1 - sn)) / (4 * Math.PI) - g.oy) / g.scale;
+    var r = Math.ceil(margin / g.cell);
+    var ci = Math.floor((x + g.R) / g.cell);
+    var cj = Math.floor((y + g.R) / g.cell);
+    var best = -Infinity;
+    for (var j = Math.max(0, cj - r); j <= Math.min(g.n - 1, cj + r); j++) {
+      for (var i = Math.max(0, ci - r); i <= Math.min(g.n - 1, ci + r); i++) {
+        var h = g.data[j * g.n + i];
+        if (h > best) best = h;
+      }
+    }
+    return best;
   };
 
   BuildingShadows.prototype._scheduleRebuild = function () {
@@ -300,11 +341,11 @@
 
   BuildingShadows.prototype._maybeRebuild = function () {
     if (!this._wanted()) return;
-    var m = this.mesh;
-    if (!m) { this._scheduleRebuild(); return; }
+    var g = this.grid;
+    if (!g || (this._meshWanted() && !this.mesh)) { this._scheduleRebuild(); return; }
     var c = maplibregl.MercatorCoordinate.fromLngLat(this.map.getCenter(), 0);
-    var dx = (c.x - m.origin[0]) / m.scale;
-    var dy = (c.y - m.origin[1]) / m.scale;
+    var dx = (c.x - g.ox) / g.scale;
+    var dy = (c.y - g.oy) / g.scale;
     if (Math.hypot(dx, dy) > this.radius * 0.3) this._scheduleRebuild();
   };
 
@@ -317,10 +358,10 @@
     this.mesh = null;
   };
 
-  /// One mesh (x east, y south, z up, metres around the view centre) of all
-  /// buildings within the radius: walls, roofs and a ground square last.
-  /// Built in slices of a few milliseconds per frame so the map never
-  /// stutters; the previous mesh stays on screen meanwhile.
+  /// One mesh (x east, y south, z up, metres above sea level around the
+  /// view centre): every building within the radius (walls, roofs), then
+  /// the terrain grid. Built in slices of a few milliseconds so the map
+  /// never stutters; the previous mesh stays on screen meanwhile.
   BuildingShadows.prototype._rebuild = function () {
     this._rebuildTimer = null;
     if (!this._wanted() || !this.gl) return;
@@ -335,6 +376,47 @@
     var ox = origin.x, oy = origin.y;
     var R = this.radius;
     var reach = R + 400;
+    var withMesh = this._meshWanted();
+    var terrain = map.terrain;
+    var exaggeration = terrain ? terrain.exaggeration : 0;
+    var zoom = map.getZoom();
+    var ll = maplibregl.LngLat;
+    var dem = globalThis.AuroraTerrain;
+
+    // Roof heights on an 8 m grid: the camera keeps out of buildings.
+    var CELL = 8;
+    var gn = Math.ceil(2 * R / CELL);
+    var grid = new Float32Array(gn * gn).fill(-Infinity);
+
+    // Terrain grid (as MapLibre renders it), sampled first: buildings
+    // read their ground height from it.
+    var G = GRID;
+    var step = 2 * R / G;
+    var elev = new Float32Array((G + 1) * (G + 1));
+    var minZ = Infinity, maxZ = -Infinity;
+    function lngOf(x) { return (ox + x * scale) * 360 - 180; }
+    function latOf(y) {
+      return Math.atan(Math.sinh(Math.PI * (1 - 2 * (oy + y * scale)))) * 180 / Math.PI;
+    }
+    function sampleGround(lng, lat) {
+      if (!terrain || exaggeration <= 0) return 0;
+      var e = terrain.getElevationForLngLatZoom(new ll(lng, lat), zoom);
+      if (e === 0 && dem) {
+        // No MapLibre tile here (behind the camera): the filtered DEM.
+        var d = dem.sample(lng, lat, 12);
+        if (isFinite(d)) e = d * exaggeration;
+      }
+      return e;
+    }
+    function groundAt(x, y) {
+      var gx = Math.max(0, Math.min(G - 1e-3, (x + R) / step));
+      var gy = Math.max(0, Math.min(G - 1e-3, (y + R) / step));
+      var ix = Math.floor(gx), iy = Math.floor(gy);
+      var ax = gx - ix, ay = gy - iy;
+      var i = iy * (G + 1) + ix;
+      return (elev[i] * (1 - ax) + elev[i + 1] * ax) * (1 - ay) +
+        (elev[i + G + 1] * (1 - ax) + elev[i + G + 2] * ax) * ay;
+    }
 
     var list = [];
     var layers = [['building', false], ['building_part', true]];
@@ -350,7 +432,6 @@
 
     var data = new Float32Array(1 << 20);
     var used = 0;
-    var maxHeight = 10;
     var seen = new Set();
     function push(x, y, z, nx, ny, nz) {
       if (used + 6 > data.length) {
@@ -365,6 +446,38 @@
     function my(lat) {
       var s = Math.sin(lat * Math.PI / 180);
       return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI) - oy) / scale;
+    }
+
+    function stamp(pts, top) {
+      var n = pts.length / 2;
+      var minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+      for (var v = 0; v < n; v++) {
+        var px = pts[v * 2], py = pts[v * 2 + 1];
+        if (px < minx) minx = px; if (px > maxx) maxx = px;
+        if (py < miny) miny = py; if (py > maxy) maxy = py;
+      }
+      var i0 = Math.max(0, Math.floor((minx + R) / CELL));
+      var i1 = Math.min(gn - 1, Math.floor((maxx + R) / CELL));
+      var j0 = Math.max(0, Math.floor((miny + R) / CELL));
+      var j1 = Math.min(gn - 1, Math.floor((maxy + R) / CELL));
+      for (var j = j0; j <= j1; j++) {
+        var cy = (j + 0.5) * CELL - R;
+        for (var i = i0; i <= i1; i++) {
+          var cx = (i + 0.5) * CELL - R;
+          var inside = false;
+          for (var a = 0, b = n - 1; a < n; b = a++) {
+            var ya = pts[a * 2 + 1], yb = pts[b * 2 + 1];
+            if ((ya > cy) !== (yb > cy) &&
+                cx < (pts[b * 2] - pts[a * 2]) * (cy - ya) / (yb - ya) + pts[a * 2]) inside = !inside;
+          }
+          if (inside && grid[j * gn + i] < top) grid[j * gn + i] = top;
+        }
+      }
+      // Footprints smaller than a cell: the cell under the first corner.
+      var fi = Math.floor((pts[0] + R) / CELL), fj = Math.floor((pts[1] + R) / CELL);
+      if (fi >= 0 && fj >= 0 && fi < gn && fj < gn && grid[fj * gn + fi] < top) {
+        grid[fj * gn + fi] = top;
+      }
     }
 
     function addPolygon(rings, base, height) {
@@ -385,6 +498,18 @@
         local.push(pts);
       }
       if (!local.length) return;
+      // Same placement as MapLibre's fill-extrusion on terrain: the ground
+      // under the outline's mean point; whole buildings sink 10 m.
+      var outer = local[0];
+      var cx = 0, cy = 0;
+      for (var c = 0; c < outer.length; c += 2) { cx += outer[c]; cy += outer[c + 1]; }
+      var ground = groundAt(cx / (outer.length / 2), cy / (outer.length / 2));
+      var bottom = ground + base - (base > 0 ? 0 : 10);
+      var top = ground + height;
+      stamp(outer, top);
+      if (!withMesh) return;
+      if (top > maxZ) maxZ = top;
+      if (bottom < minZ) minZ = bottom;
       // Walls, normals pointing out of the solid.
       for (var k = 0; k < local.length; k++) {
         var p = local[k];
@@ -402,16 +527,15 @@
           var len = Math.hypot(dx, dy);
           if (len < 0.05) continue;
           var nx = sign * dy / len, ny = -sign * dx / len;
-          push(ax, ay, base, nx, ny, 0); push(bx, by, base, nx, ny, 0); push(bx, by, height, nx, ny, 0);
-          push(ax, ay, base, nx, ny, 0); push(bx, by, height, nx, ny, 0); push(ax, ay, height, nx, ny, 0);
+          push(ax, ay, bottom, nx, ny, 0); push(bx, by, bottom, nx, ny, 0); push(bx, by, top, nx, ny, 0);
+          push(ax, ay, bottom, nx, ny, 0); push(bx, by, top, nx, ny, 0); push(ax, ay, top, nx, ny, 0);
         }
       }
       // Roof.
       var tris = triangulate(flat, holes.length ? holes : null, 2);
       for (var t = 0; t < tris.length; t++) {
-        push(flat[tris[t] * 2], flat[tris[t] * 2 + 1], height, 0, 0, 1);
+        push(flat[tris[t] * 2], flat[tris[t] * 2 + 1], top, 0, 0, 1);
       }
-      if (height > maxHeight) maxHeight = height;
     }
 
     function addFeature(feature, isPart) {
@@ -441,14 +565,51 @@
       }
     }
 
+    // The terrain grid as triangles; lifted a little so it wins the depth
+    // test against MapLibre's own (differently triangulated) terrain.
+    function addTerrain() {
+      var lift = 1.5;
+      for (var j = 0; j < G; j++) {
+        for (var i = 0; i < G; i++) {
+          var x0 = -R + i * step, y0 = -R + j * step;
+          var corners = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i, j + 1]];
+          for (var c = 0; c < 6; c++) {
+            var ci = corners[c][0], cj = corners[c][1];
+            var z = elev[cj * (G + 1) + ci];
+            var zl = elev[cj * (G + 1) + Math.max(0, ci - 1)];
+            var zr = elev[cj * (G + 1) + Math.min(G, ci + 1)];
+            var zu = elev[Math.max(0, cj - 1) * (G + 1) + ci];
+            var zd = elev[Math.min(G, cj + 1) * (G + 1) + ci];
+            var gx = (zr - zl) / (2 * step), gy = (zd - zu) / (2 * step);
+            var len = Math.hypot(gx, gy, 1);
+            push(x0 + (ci - i) * step, y0 + (cj - j) * step, z + lift, -gx / len, -gy / len, 1 / len);
+          }
+        }
+      }
+    }
+
     var self = this;
     var job = { cancelled: false };
     this._job = job;
+    var row = 0;
     var next = 0;
     function slice() {
       if (job.cancelled || self.failed || !self.gl) return;
       try {
         var start = performance.now();
+        // 1. Terrain heights, a few rows at a time.
+        while (row <= G) {
+          var lat = latOf(-R + row * step);
+          for (var i = 0; i <= G; i++) {
+            var h = sampleGround(lngOf(-R + i * step), lat);
+            elev[row * (G + 1) + i] = h;
+            if (h < minZ) minZ = h;
+            if (h > maxZ) maxZ = h;
+          }
+          row++;
+          if (performance.now() - start > 8) { setTimeout(slice, 0); return; }
+        }
+        // 2. Buildings.
         while (next < list.length) {
           addFeature(list[next], list[next + 1]);
           next += 2;
@@ -459,11 +620,15 @@
           return;
         }
         self._job = null;
-        var casters = used / 6;
-        // Ground square (receives, does not cast).
-        push(-R, -R, 0, 0, 0, 1); push(R, -R, 0, 0, 0, 1); push(R, R, 0, 0, 0, 1);
-        push(-R, -R, 0, 0, 0, 1); push(R, R, 0, 0, 0, 1); push(-R, R, 0, 0, 0, 1);
-        self._upload(data.subarray(0, used), casters, [ox, oy], scale, maxHeight);
+        self.grid = { data: grid, n: gn, cell: CELL, R: R, ox: ox, oy: oy, scale: scale };
+        if (!withMesh) return;
+        var buildings = used / 6;
+        addTerrain();
+        self._upload({
+          vertices: data.subarray(0, used), buildings: buildings,
+          origin: [ox, oy], scale: scale,
+          minZ: isFinite(minZ) ? minZ : 0, maxZ: isFinite(maxZ) ? maxZ : 10,
+        });
       } catch (e) {
         self.failed = true;
         if (globalThis.console) console.warn('Aurora shadows off:', e && e.message);
@@ -474,19 +639,18 @@
 
   /// GL work only happens inside MapLibre's frame (prerender), which
   /// resets its cached GL state afterwards.
-  BuildingShadows.prototype._upload = function (vertices, casters, origin, scale, maxHeight) {
-    this._pending = { vertices: vertices, casters: casters, origin: origin, scale: scale, maxHeight: maxHeight };
+  BuildingShadows.prototype._upload = function (mesh) {
+    this._pending = mesh;
     this.map.triggerRepaint();
   };
 
   BuildingShadows.prototype._uploadNow = function (gl) {
     var p = this._pending;
     this._pending = null;
-    var vertices = p.vertices, casters = p.casters, origin = p.origin, scale = p.scale, maxHeight = p.maxHeight;
     this._dropMesh();
     var buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, p.vertices, gl.STATIC_DRAW);
     var vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     gl.enableVertexAttribArray(0);
@@ -501,8 +665,8 @@
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     this.mesh = {
       buffer: buffer, vao: vao, depthVao: depthVao,
-      count: vertices.length / 6, casters: casters,
-      origin: origin, scale: scale, maxHeight: maxHeight,
+      count: p.vertices.length / 6, buildings: p.buildings,
+      origin: p.origin, scale: p.scale, minZ: p.minZ, maxZ: p.maxZ,
     };
     this.shadowDirty = true;
   };
@@ -523,10 +687,14 @@
     var R = this.radius;
     var eye = [sun[0] * 4000, sun[1] * 4000, sun[2] * 4000];
     var up = Math.abs(sun[2]) > 0.98 ? [0, -1, 0] : [0, 0, 1];
-    var view = lookAt(eye, up);
+    // Looks at the middle of the box from terrain bottom to highest roof.
+    var mid = (m.minZ + m.maxZ) / 2;
+    var view = mul(lookAt(eye, up), new Float64Array([
+      1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -mid, 1,
+    ]));
     var l = Infinity, r = -Infinity, b = Infinity, t = -Infinity, n = Infinity, f = -Infinity;
     for (var i = 0; i < 8; i++) {
-      var p = transform(view, i & 1 ? R : -R, i & 2 ? R : -R, i & 4 ? m.maxHeight : 0);
+      var p = transform(view, i & 1 ? R : -R, i & 2 ? R : -R, i & 4 ? m.maxZ : m.minZ);
       l = Math.min(l, p[0]); r = Math.max(r, p[0]);
       b = Math.min(b, p[1]); t = Math.max(t, p[1]);
       n = Math.min(n, -p[2]); f = Math.max(f, -p[2]);
@@ -554,7 +722,7 @@
     gl.useProgram(dp.program);
     gl.uniformMatrix4fv(dp.u.u_light, false, new Float32Array(this.lightMatrix));
     gl.bindVertexArray(m.depthVao);
-    gl.drawArrays(gl.TRIANGLES, 0, m.casters);
+    gl.drawArrays(gl.TRIANGLES, 0, m.count); // buildings and terrain
     gl.bindVertexArray(null);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.colorMask(true, true, true, true);
@@ -591,6 +759,7 @@
     gl.uniform1f(sp.u.u_strength, strength);
     gl.uniform3f(sp.u.u_tint, this.sun.tint[0], this.sun.tint[1], this.sun.tint[2]);
     gl.uniform2f(sp.u.u_fade, this.radius * 0.7, this.radius * 0.95);
+    gl.uniform1f(sp.u.u_sun_z, sun[2]);
     if (sp.u.u_debug) gl.uniform1f(sp.u.u_debug, this.debug || 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.depthTexture);
@@ -614,7 +783,10 @@
     gl.stencilFunc(gl.EQUAL, 0, 0xff);
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
     gl.bindVertexArray(m.vao);
-    gl.drawArrays(gl.TRIANGLES, 0, m.count);
+    gl.uniform1f(sp.u.u_ground, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, m.buildings);
+    gl.uniform1f(sp.u.u_ground, 1);
+    gl.drawArrays(gl.TRIANGLES, m.buildings, m.count - m.buildings);
     gl.bindVertexArray(null);
     gl.clear(gl.STENCIL_BUFFER_BIT);
     gl.disable(gl.STENCIL_TEST);
@@ -638,7 +810,84 @@
     };
   });
 
+  /// Keeps MapLibre's camera out of mountains and buildings: when a move
+  /// would put the eye below the ground (plus a margin for the near plane)
+  /// or inside a building, the eye is lifted where it is and keeps looking
+  /// at the same point, i.e. tilt and zoom stop at the obstacle. (MapLibre's
+  /// own check reads a camera altitude that is NaN on the globe projection,
+  /// and only knows the ground where it has loaded tiles.)
+  var EARTH_CIRCUMFERENCE = 2 * Math.PI * 6371008.8;
+
+  function guardCamera(map, options) {
+    var o = options || {};
+    var layerId = o.layerId || 'building-shadows';
+    var ll = maplibregl.LngLat;
+    function groundAt(lng, lat, zoom) {
+      var terrain = map.terrain;
+      if (!terrain || !(terrain.exaggeration > 0)) return 0;
+      var e = terrain.getElevationForLngLatZoom(new ll(lng, lat), zoom);
+      var dem = globalThis.AuroraTerrain;
+      if (dem) {
+        var d = dem.sample(lng, lat, Math.min(12, zoom - 1));
+        if (isFinite(d)) e = Math.max(e, d * terrain.exaggeration);
+      }
+      return e;
+    }
+    // Fixes the resting camera once the ground under it has loaded (a
+    // jump or flight into unloaded terrain starts from sea level).
+    var timer = null;
+    function recheck() {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        try {
+          if (map.isMoving() || !map.terrain) return;
+          var tr = map.transform;
+          var c = map.getCenter();
+          var e = map.terrain.getElevationForLngLatZoom(c, tr.zoom);
+          var fix = map.transformCameraUpdate(tr.clone ? tr.clone() : tr);
+          if (Math.abs((tr.elevation || 0) - e) > 15 || fix.pitch !== undefined) map.jumpTo({});
+        } catch (err) { /* keep the camera as it is */ }
+      }, 250);
+    }
+    map.on('idle', recheck);
+    map.on('sourcedata', function (e) {
+      if (e && e.tile && e.sourceId === (o.demSource || 'terrain')) recheck();
+    });
+    map.transformCameraUpdate = function (tr) {
+      try {
+        var pitch = tr.pitch * Math.PI / 180;
+        var center = tr.center;
+        var ppm = tr.worldSize / (EARTH_CIRCUMFERENCE * Math.cos(center.lat * Math.PI / 180));
+        var depth = tr.cameraToCenterDistance / ppm; // eye to centre, metres
+        var alt = Math.cos(pitch) * depth + (tr.elevation || 0);
+        if (!isFinite(alt) || tr.zoom < 8) return {};
+        var cam = tr.getCameraLngLat();
+        var lng = cam.lng, lat = cam.lat;
+        // The eye and a ring around it: slopes rise towards the camera.
+        var d = 60;
+        var dLat = d / 111320, dLng = d / (111320 * Math.max(0.05, Math.cos(lat * Math.PI / 180)));
+        var ground = groundAt(lng, lat, tr.zoom);
+        ground = Math.max(ground, groundAt(lng + dLng, lat, tr.zoom), groundAt(lng - dLng, lat, tr.zoom),
+          groundAt(lng, lat + dLat, tr.zoom), groundAt(lng, lat - dLat, tr.zoom));
+        var need = ground + Math.max(30, 0.015 * depth);
+        if (alt - ground < 1200) {
+          var layer = map.getLayer && map.getLayer(layerId);
+          var impl = layer && layer.implementation;
+          var roof = impl && typeof impl.heightAt === 'function' ? impl.heightAt(lng, lat, 16) : -Infinity;
+          if (isFinite(roof)) need = Math.max(need, roof + 15);
+        }
+        if (alt >= need) return {};
+        var c = map.calculateCameraOptionsFromTo(cam, need, center, tr.elevation || 0);
+        if (!isFinite(c.pitch) || !isFinite(c.zoom)) return {};
+        return { pitch: c.pitch, zoom: c.zoom };
+      } catch (err) {
+        return {};
+      }
+    };
+  }
+
   globalThis.AuroraShadows = {
     create: function (options) { return new BuildingShadows(options || {}); },
+    guardCamera: guardCamera,
   };
 })();

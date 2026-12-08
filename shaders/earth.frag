@@ -38,6 +38,7 @@ uniform sampler2D uClouds; // cloud cover (greyscale)
 uniform sampler2D uLights; // 0 water, else 40 + 215·lights^(1/2.2) (half res.)
 uniform sampler2D uRelief; // 0 water, else 1 + h/30 m (half resolution)
 uniform sampler2D uStars;  // galactic panorama
+uniform sampler2D uBorders; // distance to land borders: 32 per texel (180°/2048)
 
 out vec4 fragColor;
 
@@ -240,6 +241,17 @@ void main() {
                        inversesqrt(cosLat));
 
       vec3 albedo = srgbToLinear(colorAt(uv, lod).rgb);
+
+      // Country borders: a soft line of constant on-screen width (logical
+      // px) with a faint glow, drawn into the surface under the clouds and
+      // growing a little stronger as the camera comes closer.
+      float bTexel = texture(uBorders, uv).r * (255.0 / 32.0);
+      float pxPerTexel = (PI / 2048.0) / (t * apx) * uPxScale * sqrt(max(cosV, 0.04));
+      float bPx = bTexel * pxPerTexel;
+      float bLine = max(1.0 - smoothstep(0.25, 1.05, bPx), 0.32 * (1.0 - smoothstep(0.0, 3.0, bPx)));
+      float border = bLine * mix(0.16, 0.5, smoothstep(260.0, 1500.0, uRadius)) *
+                     smoothstep(0.1, 0.4, cosV) * step(bTexel, 7.9);
+      albedo = mix(albedo, vec3(0.78, 0.76, 0.70), border);
       vec2 lw = lightsAt(uv, lod);
       float water = lw.y;
       float lights = lw.x;
@@ -295,6 +307,7 @@ void main() {
       vec3 lampColor = mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.82, 0.6), clamp(lights * 3.0, 0.0, 1.0));
       vec3 emission = 3.4 * lights * lampColor * night;
       ground += emission * (1.0 - 0.85 * cloud);
+      ground += border * night * vec3(0.07, 0.06, 0.045); // faint at night
 
       // Cloud tops: bright, forward-scattering, lit after ground sunset.
       float wrap = clamp((cs + 0.08) / 1.08, 0.0, 1.0);

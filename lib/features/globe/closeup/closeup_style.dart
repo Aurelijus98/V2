@@ -48,15 +48,41 @@ abstract final class CloseupStyle {
 
   static const double terrainExaggeration = 1.25;
 
+  /// Esri World Imagery. blankTile=false: 404 instead of a grey "Map data
+  /// not yet available" tile, so MapLibre keeps the sharpest parent.
+  static const String satelliteTiles =
+      'https://server.arcgisonline.com/ArcGIS/rest/services/'
+      'World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false';
+
+  /// Mapterhorn terrain (terrarium encoding, 512 px tiles to zoom 12).
+  static const String demTiles =
+      'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
+
+  /// The same tiles through web/js/aurora_terrain.js, which removes the
+  /// building bumps of the surface model (buildings stand on the ground).
+  static const String filteredDemTiles =
+      'aurora-dem://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
+
+  /// Real-scale relief at street level; a little stronger from orbit.
+  static const double streetExaggeration = 1.0;
+
+  /// Photo tile size on screen: 128 css px on high-density screens, so a
+  /// tile pixel is about one device pixel instead of a blurry 2×2 block.
+  static int imageryTileSize({required bool retina}) => retina ? 128 : 256;
+
   /// Full style document for `new maplibregl.Map({style})`.
   static Map<String, Object?> document(
     SceneLighting lighting,
     SubsolarPoint subsolar, {
     String overtureRelease = fallbackOvertureRelease,
     required String cloudTiles,
+    bool retina = false,
+    bool filteredDem = false,
   }) => <String, Object?>{
     'version': 8,
     'projection': <String, Object?>{'type': 'globe'},
+    // OpenFreeMap's free font glyphs, for the country names.
+    'glyphs': 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     'sources': <String, Object?>{
       blueMarble: <String, Object?>{
         'type': 'raster',
@@ -65,7 +91,7 @@ abstract final class CloseupStyle {
               'BlueMarble_NextGeneration/default/'
               'GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg',
         ],
-        'tileSize': 256,
+        'tileSize': imageryTileSize(retina: retina),
         'maxzoom': 8,
       },
       clouds: <String, Object?>{
@@ -76,13 +102,8 @@ abstract final class CloseupStyle {
       },
       satellite: <String, Object?>{
         'type': 'raster',
-        'tiles': <String>[
-          'https://server.arcgisonline.com/ArcGIS/rest/services/'
-              // blankTile=false: 404 instead of a grey "Map data not yet
-              // available" tile, so MapLibre keeps the sharpest parent.
-              'World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false',
-        ],
-        'tileSize': 256,
+        'tiles': <String>[satelliteTiles],
+        'tileSize': imageryTileSize(retina: retina),
         'maxzoom': 19,
       },
       cityLights: <String, Object?>{
@@ -97,7 +118,7 @@ abstract final class CloseupStyle {
       },
       demSource: <String, Object?>{
         'type': 'raster-dem',
-        'tiles': <String>['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+        'tiles': <String>[filteredDem ? filteredDemTiles : demTiles],
         'encoding': 'terrarium',
         'tileSize': 512,
         'maxzoom': 12,
@@ -136,7 +157,8 @@ abstract final class CloseupStyle {
         'maxzoom': 8,
         'paint': <String, Object?>{
           ...satellitePaint(lighting),
-          'raster-fade-duration': 0,
+          // Sharper tiles blend in over the softer parent while zooming.
+          'raster-fade-duration': 300,
         },
       },
       <String, Object?>{
@@ -144,20 +166,67 @@ abstract final class CloseupStyle {
         'type': 'raster',
         'source': satellite,
         'minzoom': 4,
-        // Covered by the drawn ground from zoom 14; stop fetching photos.
-        'maxzoom': 15,
         'paint': <String, Object?>{
           ...satellitePaint(lighting),
           'raster-opacity': <Object?>[
             'interpolate',
             <Object?>['linear'],
             <Object?>['zoom'],
-            4.5,
+            // The photo takes over early, before the Blue Marble (512 m
+            // pixels) turns soft.
+            4,
             0,
-            7,
+            5.8,
             1,
           ],
-          'raster-fade-duration': 250,
+          'raster-fade-duration': 400,
+        },
+      },
+      // Country borders continue the space view's soft lines (under the
+      // clouds), then step aside for the streets.
+      <String, Object?>{
+        'id': 'country-borders',
+        'type': 'line',
+        'source': 'osm',
+        'source-layer': 'boundary',
+        'maxzoom': 10,
+        'filter': <Object?>[
+          'all',
+          <Object?>[
+            '==',
+            <Object?>['get', 'admin_level'],
+            2,
+          ],
+          <Object?>[
+            '!=',
+            <Object?>['get', 'maritime'],
+            1,
+          ],
+        ],
+        'layout': <String, Object?>{'line-join': 'round'},
+        'paint': <String, Object?>{
+          'line-color': '#f4efe4',
+          'line-width': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            3,
+            0.9,
+            8,
+            1.6,
+          ],
+          'line-blur': 1.2,
+          'line-opacity': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            3,
+            0.5,
+            7,
+            0.45,
+            9.5,
+            0,
+          ],
         },
       },
       // The space view's clouds, thinning out as the camera descends.
@@ -165,22 +234,24 @@ abstract final class CloseupStyle {
         'id': clouds,
         'type': 'raster',
         'source': clouds,
-        'maxzoom': 8,
+        'maxzoom': 6,
         'paint': <String, Object?>{
           'raster-opacity': <Object?>[
             'interpolate',
             <Object?>['linear'],
             <Object?>['zoom'],
-            4.2,
+            // Gone before the 4 km cloud pixels blur (tiles end at zoom 3).
+            3.6,
             0.92,
-            7.5,
+            5.2,
             0,
           ],
           'raster-fade-duration': 0,
         },
       },
-      // Street level: a clean drawn ground instead of the photo, whose
-      // leaning roofs and shadows would double the 3D buildings.
+      // Street level: towns get a clean drawn ground instead of the photo,
+      // whose leaning roofs and shadows would double the 3D buildings;
+      // countryside and mountains keep the photo on the real relief.
       ..._groundLayers(lighting),
       <String, Object?>{
         'id': 'night-bands',
@@ -257,6 +328,54 @@ abstract final class CloseupStyle {
         },
       },
       ..._buildingLayers(lighting),
+      <String, Object?>{
+        'id': 'country-labels',
+        'type': 'symbol',
+        'source': 'osm',
+        'source-layer': 'place',
+        'maxzoom': 8,
+        'filter': <Object?>[
+          '==',
+          <Object?>['get', 'class'],
+          'country',
+        ],
+        'layout': <String, Object?>{
+          'text-field': <Object?>[
+            'coalesce',
+            <Object?>['get', 'name:lt'],
+            <Object?>['get', 'name_en'],
+            <Object?>['get', 'name'],
+          ],
+          'text-font': <String>['Noto Sans Regular'],
+          'text-transform': 'uppercase',
+          'text-letter-spacing': 0.16,
+          'text-size': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            3,
+            11,
+            7,
+            13,
+          ],
+          'text-max-width': 9,
+        },
+        'paint': <String, Object?>{
+          'text-color': 'rgba(255, 250, 240, 0.8)',
+          'text-halo-color': 'rgba(0, 0, 0, 0.45)',
+          'text-halo-width': 1.2,
+          'text-halo-blur': 1.5,
+          'text-opacity': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            5.5,
+            1,
+            7.5,
+            0,
+          ],
+        },
+      },
     ],
   };
 
@@ -346,7 +465,6 @@ abstract final class CloseupStyle {
 
   /// Drawn ground layers (OpenFreeMap / OpenMapTiles schema), bottom up.
   static const String ground = 'ground';
-  static const String groundCover = 'ground-cover';
   static const String groundLanduse = 'ground-landuse';
   static const String groundWater = 'ground-water';
   static const String groundRail = 'ground-rail';
@@ -364,6 +482,36 @@ abstract final class CloseupStyle {
   ];
 
   /// Fades the drawn ground in while the photo's detail runs out.
+  /// Built-up land use (OpenMapTiles classes): drawn instead of the photo.
+  static const List<String> _urbanClasses = <String>[
+    'residential',
+    'commercial',
+    'industrial',
+    'retail',
+    'garages',
+    'bus_station',
+    'school',
+    'kindergarten',
+    'college',
+    'university',
+    'library',
+    'hospital',
+    'military',
+    'suburb',
+    'quarter',
+    'neighbourhood',
+  ];
+
+  static const List<Object?> _urbanFade = <Object?>[
+    'interpolate',
+    <Object?>['linear'],
+    <Object?>['zoom'],
+    13.5,
+    0,
+    15,
+    1,
+  ];
+
   static const List<Object?> _groundFade = <Object?>[
     'interpolate',
     <Object?>['linear'],
@@ -415,6 +563,7 @@ abstract final class CloseupStyle {
       Object? filter,
       Map<String, Object?> layout = const <String, Object?>{},
       Map<String, Object?> extra = const <String, Object?>{},
+      List<Object?> fade = _groundFade,
     }) => <String, Object?>{
       'id': id,
       'type': type,
@@ -428,7 +577,7 @@ abstract final class CloseupStyle {
       'paint': <String, Object?>{
         ...paint[id]!,
         ...extra,
-        '$type-opacity': _groundFade,
+        '$type-opacity': fade,
       },
     };
     final roads = <Object?>[
@@ -446,8 +595,18 @@ abstract final class CloseupStyle {
     ];
     const round = <String, Object?>{'line-cap': 'round', 'line-join': 'round'};
     return <Object?>[
-      layer(ground, 'background'),
-      layer(groundCover, 'fill', sourceLayer: 'landcover'),
+      layer(
+        ground,
+        'fill',
+        sourceLayer: 'landuse',
+        filter: <Object?>[
+          'in',
+          <Object?>['get', 'class'],
+          <Object?>['literal', _urbanClasses],
+        ],
+        // The photo stays a little longer than the streets on top of it.
+        fade: _urbanFade,
+      ),
       layer(
         groundLanduse,
         'fill',
@@ -532,24 +691,7 @@ abstract final class CloseupStyle {
 
     final green = tone(0xFFCFE1B9, 0xFF121B17);
     return <String, Map<String, Object?>>{
-      ground: <String, Object?>{
-        'background-color': tone(0xFFECE8E0, 0xFF0D1018),
-      },
-      groundCover: <String, Object?>{
-        'fill-color': <Object?>[
-          'match',
-          <Object?>['get', 'class'],
-          'wood',
-          tone(0xFFBCD6A3, 0xFF101A14),
-          'sand',
-          tone(0xFFF1E7CD, 0xFF18181B),
-          'ice',
-          tone(0xFFF4F7FA, 0xFF1A1E26),
-          'rock',
-          tone(0xFFDDD9D2, 0xFF16181D),
-          green,
-        ],
-      },
+      ground: <String, Object?>{'fill-color': tone(0xFFECE8E0, 0xFF0D1018)},
       groundLanduse: <String, Object?>{
         'fill-color': <Object?>[
           'match',

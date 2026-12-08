@@ -13,6 +13,34 @@ bool get pmTilesAvailable => globalContext.has('pmtiles');
 bool get shadowsAvailable =>
     globalContext.has('AuroraShadows') && globalContext.has('earcut');
 
+@JS('AuroraTerrain.install')
+external void _installTerrain(String tiles);
+
+/// Routes the elevation tiles through web/js/aurora_terrain.js (building
+/// bumps removed); false when that script is missing.
+bool installFilteredDem(String tiles) {
+  if (!globalContext.has('AuroraTerrain')) return false;
+  try {
+    _installTerrain(tiles);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+@JS('AuroraShadows.guardCamera')
+external void _guardCamera(MlMap map);
+
+/// Keeps the camera out of mountains and buildings (web/js/aurora_shadows.js).
+void guardCamera(MlMap map) {
+  if (!globalContext.has('AuroraShadows')) return;
+  try {
+    _guardCamera(map);
+  } catch (_) {
+    // Without the guard MapLibre still keeps the eye above the terrain.
+  }
+}
+
 @JS('AuroraShadows.create')
 external ShadowLayer _createShadowLayer(JSAny options);
 
@@ -22,6 +50,8 @@ ShadowLayer createShadowLayer({
   required double radius,
   required int mapSize,
   required double terrainExaggeration,
+  required double streetExaggeration,
+  required String demSource,
 }) => _createShadowLayer(
   toJsObject(<String, Object?>{
     'id': 'building-shadows',
@@ -29,6 +59,8 @@ ShadowLayer createShadowLayer({
     'radius': radius,
     'mapSize': mapSize,
     'terrainExaggeration': terrainExaggeration,
+    'streetExaggeration': streetExaggeration,
+    'demSource': demSource,
   }),
 );
 
@@ -45,6 +77,14 @@ extension type ShadowLayer(JSObject _) implements JSObject {
 extension type _PmTilesProtocol._(JSObject _) implements JSObject {
   external factory _PmTilesProtocol();
   external JSFunction get tile;
+  external _PmTiles? get(String url);
+  external void add(_PmTiles archive);
+}
+
+@JS('pmtiles.PMTiles')
+extension type _PmTiles._(JSObject _) implements JSObject {
+  external factory _PmTiles(String url);
+  external JSPromise<JSAny?> getZxy(int z, int x, int y);
 }
 
 @JS('maplibregl.setWorkerCount')
@@ -78,7 +118,33 @@ bool _pmTilesRegistered = false;
 void registerPmTilesProtocol() {
   if (_pmTilesRegistered) return;
   _pmTilesRegistered = true;
-  _addProtocol('pmtiles', _PmTilesProtocol().tile);
+  _addProtocol('pmtiles', (_pmTiles = _PmTilesProtocol()).tile);
+}
+
+_PmTilesProtocol? _pmTiles;
+
+/// Reads one tile of a `pmtiles://` archive through MapLibre's protocol
+/// instance, so its header and directories are cached before the map
+/// asks for them (three round trips saved on the first building tile).
+void warmPmTiles(String sourceUrl, int z, int x, int y) {
+  final protocol = _pmTiles;
+  if (protocol == null) return;
+  final url = sourceUrl.replaceFirst('pmtiles://', '');
+  try {
+    var archive = protocol.get(url);
+    if (archive == null) protocol.add(archive = _PmTiles(url));
+    archive.getZxy(z, x, y).toDart.ignore();
+  } catch (_) {
+    // A reader without these methods: the map loads it on its own.
+  }
+}
+
+/// Tile URL templates of a loaded vector or raster source, if known yet.
+List<String> sourceTileUrls(MlMap map, String id) {
+  final source = map.getSource(id) as JSObject?;
+  final tiles = source?['tiles'];
+  if (tiles == null || !tiles.isA<JSArray<JSString>>()) return const [];
+  return [for (final t in (tiles as JSArray<JSString>).toDart) t.toDart];
 }
 
 @JS('maplibregl.Map')

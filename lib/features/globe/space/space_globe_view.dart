@@ -22,6 +22,7 @@ import '../globe_strings.dart';
 import '../lighting/scene_lighting.dart';
 import '../map/globe_scene_port.dart';
 import 'celestial.dart';
+import 'country_labels.dart';
 import 'earth_textures.dart';
 import 'globe_camera.dart';
 
@@ -107,6 +108,10 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
   /// The close-up map is mounted (and downloaded) from this zoom on.
   static const double _closeupMountZoom = SpaceGlobeView.maxZoom - 1.3;
 
+  /// How far past [SpaceGlobeView.maxZoom] the globe keeps zooming while
+  /// the street-level map is still loading, so zooming never stalls.
+  static const double _overzoom = 1.0;
+
   late final GlobeController _controller;
   late final Throttler<GeoPoint> _focusThrottle;
   final SpaceGlobeScene _scene = SpaceGlobeScene();
@@ -135,6 +140,12 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
 
   ui.FragmentShader? _shader;
   EarthTextures? _textures;
+
+  /// Border distance field (a 1×1 "no border" image until it loads).
+  ui.Image? _borders;
+  List<CountryLabel> _labels = const <CountryLabel>[];
+  final Map<(String, int), TextPainter> _labelCache =
+      <(String, int), TextPainter>{};
   bool _ultraRequested = false;
   Timer? _ultraTimer;
   Timer? _warmTimer;
@@ -198,10 +209,32 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     _focus.dispose();
     _shader?.dispose();
     _textures?.dispose();
+    _borders?.dispose();
+    for (final text in _labelCache.values) {
+      text.dispose();
+    }
     super.dispose();
   }
 
   // ------------------------------------------------------------- textures
+
+  /// Country borders and names: small, after the first frame.
+  Future<void> _loadBordersAndLabels() async {
+    try {
+      final labels = await CountryLabel.load();
+      if (mounted) setState(() => _labels = labels);
+      final borders = await EarthTextures.loadBorders();
+      if (!mounted) {
+        borders.dispose();
+        return;
+      }
+      final old = _borders;
+      setState(() => _borders = borders);
+      old?.dispose();
+    } catch (_) {
+      // Without them the globe is simply unlabelled.
+    }
+  }
 
   Future<void> _load() async {
     try {
@@ -214,8 +247,10 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
       setState(() {
         _shader = program.fragmentShader();
         _textures = low;
+        _borders = EarthTextures.noBorders();
       });
       _controller.attachScene(_scene);
+      unawaited(_loadBordersAndLabels());
 
       // Sharper set in the background; the first frame is already up.
       final high = await EarthTextures.load(EarthTextureTier.high);
@@ -345,6 +380,11 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     if (mounted) setState(() {});
   }
 
+  /// Deepest space-view zoom: past the handover while the map loads.
+  double get _zoomLimit => _closeup == null
+      ? SpaceGlobeView.maxZoom
+      : SpaceGlobeView.maxZoom + _overzoom;
+
   /// Hands the camera to the close-up when the user zooms past the limit.
   void _handOver() {
     final port = _closeup?.port;
@@ -395,21 +435,28 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     // Eased zoom towards the target (wheel, trackpad, keys, buttons).
     final target = _zoomTarget;
     if (target != null) {
-      final limit = math.min(target, SpaceGlobeView.maxZoom);
+      final limit = math.min(target, _zoomLimit);
       var zoom =
           cam.zoom + (limit - cam.zoom) * (1 - math.exp(-dt / _zoomEase));
       if ((limit - zoom).abs() < 0.002) zoom = limit;
       cam = cam.withZoom(zoom);
       moved = true;
       _idleSince = elapsed;
-      if (zoom == limit) {
-        _zoomTarget = null;
-        if (target > SpaceGlobeView.maxZoom + 0.01) {
-          _camera.value = cam;
-          _handOver();
-          return;
-        }
-      }
+      if (zoom == limit) _zoomTarget = null;
+    }
+
+    // Past the limit (zoomed on while the map was loading): hand over as
+    // soon as the street-level map is ready, mid-zoom included.
+    final port = _closeup?.port;
+    if (cam.zoom > SpaceGlobeView.maxZoom + 0.01 &&
+        port != null &&
+        port.available) {
+      _camera.value = cam;
+      _handOver();
+      // The rest of the wheel or pinch zoom continues in the close-up.
+      final rest = (target ?? cam.zoom) - cam.zoom;
+      if (rest > 0.05 && port.active.value) port.zoomBy(rest);
+      return;
     }
 
     // Throw inertia.
@@ -460,11 +507,7 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     }
     _stopMotion();
     final from = _zoomTarget ?? _camera.value.zoom;
-    final canHandOver = port != null;
-    _zoomTarget = (from + delta).clamp(
-      GlobeCamera.minZoom,
-      canHandOver ? SpaceGlobeView.maxZoom + 0.5 : SpaceGlobeView.maxZoom,
-    );
+    _zoomTarget = (from + delta).clamp(GlobeCamera.minZoom, _zoomLimit);
     if (port != null && _zoomTarget! > _closeupMountZoom) port.prepare();
   }
 
@@ -550,7 +593,10 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
   }
 
   void _onDoubleTap() {
-    if (_camera.value.zoom > SpaceGlobeView.maxZoom - 0.05) {
+    final port = _closeup?.port;
+    if (_camera.value.zoom > SpaceGlobeView.maxZoom - 0.05 &&
+        port != null &&
+        port.available) {
       _handOver();
       return;
     }
@@ -558,9 +604,7 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
   }
 
   GlobeCamera _clampZoom(GlobeCamera camera) =>
-      camera.zoom > SpaceGlobeView.maxZoom
-      ? camera.withZoom(SpaceGlobeView.maxZoom)
-      : camera;
+      camera.zoom > _zoomLimit ? camera.withZoom(_zoomLimit) : camera;
 
   // --------------------------------------------------------------- flights
 
@@ -573,7 +617,10 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     if (port != null) {
       _flightNeedsCloseup = true;
       _updateCloseupMount();
-      port.prepare();
+      port
+        ..prepare()
+        // Destination tiles download during the orbit flight.
+        ..prefetch(destination);
     }
     try {
       final arrived = await _animateTo(
@@ -662,6 +709,7 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
                       painter: _EarthPainter(
                         shader: shader,
                         textures: textures,
+                        borders: _borders!,
                         camera: _camera,
                         scene: _scene,
                         instant: _instant,
@@ -676,6 +724,27 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
                 ),
               ),
             ),
+            if (_labels.isNotEmpty)
+              IgnorePointer(
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: CountryLabelPainter(
+                      labels: _labels,
+                      camera: _camera,
+                      padding: widget.ornamentInsets,
+                      hidden: _closeupActive,
+                      cache: _labelCache,
+                      sunChanges: _scene,
+                      sun: () {
+                        final p = _scene.subsolar;
+                        return p == null
+                            ? null
+                            : geoToVector(p.latitude, p.longitude);
+                      },
+                    ),
+                  ),
+                ),
+              ),
             if (closeup != null && _closeupMounted)
               Positioned.fill(child: closeup.widget),
             ValueListenableBuilder<EdgeInsets>(
@@ -735,6 +804,7 @@ class _EarthPainter extends CustomPainter {
   _EarthPainter({
     required this.shader,
     required this.textures,
+    required this.borders,
     required this.camera,
     required this.scene,
     required this.instant,
@@ -753,6 +823,7 @@ class _EarthPainter extends CustomPainter {
 
   final ui.FragmentShader shader;
   final EarthTextures textures;
+  final ui.Image borders;
   final ValueListenable<GlobeCamera> camera;
   final SpaceGlobeScene scene;
   final ValueListenable<DateTime> instant;
@@ -810,7 +881,8 @@ class _EarthPainter extends CustomPainter {
       ..setImageSampler(1, textures.clouds, filterQuality: q)
       ..setImageSampler(2, textures.lights, filterQuality: q)
       ..setImageSampler(3, textures.relief, filterQuality: q)
-      ..setImageSampler(4, textures.stars, filterQuality: q);
+      ..setImageSampler(4, textures.stars, filterQuality: q)
+      ..setImageSampler(5, borders, filterQuality: q);
 
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
@@ -819,6 +891,7 @@ class _EarthPainter extends CustomPainter {
   bool shouldRepaint(_EarthPainter old) =>
       old.shader != shader ||
       old.textures != textures ||
+      old.borders != borders ||
       old.covered != covered ||
       old.devicePixelRatio != devicePixelRatio ||
       old.padding != padding;

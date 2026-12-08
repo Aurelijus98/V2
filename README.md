@@ -29,10 +29,12 @@ grupėms ir pokalbiams.
 * **Gatvių lygis (web):** priartinus daugiau nei ~3,4 zoom, gaublys sklandžiai
   perduoda kamerą MapLibre GL. Tada matosi Esri palydovo nuotraukos, Mapterhorn
   3D reljefas ir **Overture Maps 3D pastatai** su tikru aukščiu ir aukštais.
-  Arčiausiai (nuo ~14 zoom) palydovo nuotrauką pakeičia švarus pieštas
+  Gyvenvietėse (nuo ~14–15 zoom) palydovo nuotrauką pakeičia švarus pieštas
   pagrindas iš OpenFreeMap: keliai, parkai, vanduo, geležinkeliai. Nuotraukoje
   matomi pakrypę stogai ir šešėliai nebedubliuoja 3D pastatų, o spalvos keičiasi
-  pagal saulę (diena, auksinė valanda, naktis).
+  pagal saulę (diena, auksinė valanda, naktis). Už miestų (kalnai, laukai,
+  miškai) tikra nuotrauka lieka iki pat zoom 19 ant tikro reljefo, o keliai
+  nupiešiami ant jos.
   Greiti šuoliai nuskraidina iki zoom 15,8 ir 62° pasvirimo. Perėjimas
   nešokinėja: MapLibre rodo tą patį Blue Marble paviršių ir tuos pačius debesis
   kaip kosminis gaublys, ir jie pamažu užleidžia vietą palydovo nuotraukai.
@@ -53,10 +55,30 @@ grupėms ir pokalbiams.
   melsvi nuo dangaus šviesos, saulėlydžio metu violetiniai, o kryptis ir ilgis
   tiksliai pagal saulės padėtį laiko slankiklyje. Geometrija perskaičiuojama
   dalimis po ~8 ms kadre, kad vaizdas nestrigtų.
-* **Pastatai ant žemės:** pasaulinis reljefo modelis (Copernicus DSM) miestuose
-  turi kauburius ten, kur stovi aukšti pastatai, todėl MapLibre juos pakeldavo
-  į orą. Leidžiantis nuo 12 iki 13,8 zoom reljefas tolygiai išsilygina, o
-  kalnai iš toliau lieka 3D.
+  Šešėliai krenta ant tikro reljefo (128×128 reljefo tinklelis priima ir meta
+  šešėlius): pastato šešėlis nusileidžia šlaitu, kalnas užtemdo slėnį, o nuo
+  saulės nusisukę šlaitai švelniai patamsėja.
+* **Pastatai ant žemės, kalnai lieka kalnais:** pasaulinis reljefo modelis
+  (Copernicus DSM) miestuose turi kauburius ten, kur stovi pastatai, todėl
+  MapLibre juos pakeldavo į orą. Dabar kiekviena reljefo plytelė darbiniame
+  sraute (`web/js/aurora_terrain.js`) „atveriama“ (minimumo, po to maksimumo
+  filtras ~110 m spinduliu). Pastatų ir kvartalų kauburiai dingsta, o kalvos,
+  slėniai ir kalnų šlaitai lieka. Reljefas nebeišlyginamas: iš orbitos jis
+  šiek tiek paryškintas (×1,25), o gatvių lygyje tikro mastelio (×1,0).
+* **Kamera nelenda į kalnus ir pastatus:** jei judesys ar pasvirimas nuleistų
+  kamerą žemiau reljefo (su atsarga) arba į pastatą, ji pakeliama toje pačioje
+  vietoje ir toliau žiūri į tą patį tašką. Pasvirimas ir artinimas tiesiog
+  sustoja ties kliūtimi. Žemės aukštis po kamera imamas ir ten, kur MapLibre
+  plytelių neturi (už kadro).
+* **Šalių sienos ir pavadinimai:** švelnios, pusiau permatomos linijos su
+  lengvu išliejimu. Jos piešiamos iš atstumo lauko tekstūros
+  (`assets/earth/borders.webp`), todėl bet kuriame artinime yra vienodo
+  ploto ekrane. Linijos yra po debesimis, artinant ryškėja, o naktį vos
+  švyti. Pavadinimai lietuviškai (CLDR), mažomis išretintomis didžiosiomis
+  raidėmis su minkštu šešėliu. Pirma išryškėja didžiosios šalys, mažesnės
+  atsiranda artinant, persidengiantys pavadinimai laukia vietos, o prie
+  horizonto nublanksta. Gatvių lygyje tas pačias sienas ir pavadinimus tęsia
+  MapLibre (OpenFreeMap).
 * **Naktinis miestas:** sutemus fasadai tolygiai patamsėja iki ramaus tamsiai
   mėlyno (be margų langų), gatvės švyti oranžiškai, o iš toliau matomos NASA
   Black Marble šviesos.
@@ -85,6 +107,15 @@ grupėms ir pokalbiams.
   kompiuteryje lygiagrečiai siunčiama iki 32 paveikslėlių plytelių. Gatvių lygio
   skriptai iš anksto parsiunčiami fone, o prie plytelių serverių jungiamasi iš
   anksto (`preconnect`).
+* Artinant gaublys niekada nelaukia žemėlapio: kol MapLibre dar kraunasi,
+  kosminis vaizdas artėja toliau (iki +1 zoom), o kai žemėlapis pasiruošia,
+  perima kamerą tame pačiame judesyje ir artinimą tęsia.
+* Šuolio metu (kol gaublys skrenda orbita) jau siunčiamos tikslo plytelės:
+  palydovo z5–14, reljefo z9–12, gatvių z12–14 ir Overture pastatų katalogas.
+  Jos patenka į naršyklės podėlį, kur jas randa MapLibre.
+* Didelio tankio ekranuose nuotraukos plytelės imamos lygiu aukštesnės
+  (128 px vietoje 256), todėl vaizdas nebe pikseliuotas. Debesys išnyksta
+  anksčiau, nei jų pikseliai išryškėtų, o nauji sluoksniai įsilieja sklandžiai.
 * WebP pasirinktas vietoje AVIF: išmatavus failai buvo panašaus dydžio, o WebP
   Flutter dekoduoja visose naršyklėse ir greičiau.
 * MapLibre (~1 MB) ir PMTiles skriptai įkeliami tik artinant link gatvių lygio.
@@ -116,9 +147,13 @@ sukurti rankiniu būdu: **Actions → Android APK → Run workflow**.
 | Palydovas (gatvių lygis) | Esri World Imagery | nemokama, reikia nurodyti šaltinį |
 | Variklis | MapLibre GL JS 5.24.1, PMTiles 4.5.0 (`web/vendor/`) | BSD-3 |
 | Trianguliacija (šešėliams) | earcut 3.2.4 (`web/vendor/earcut/`) | ISC |
+| Šalių sienos, pavadinimų vietos | Natural Earth 1:50m | viešoji nuosavybė |
+| Šalių pavadinimai lietuviškai | Unicode CLDR | Unicode License |
+| Šriftas (gatvių lygio pavadinimai) | OpenFreeMap Noto Sans | SIL OFL 1.1 |
 
 Tekstūras iš šių šaltinių atkuria `tool/earth_textures.py` (numpy, Pillow, scipy),
-debesų plyteles – `tool/cloud_tiles.py`.
+debesų plyteles – `tool/cloud_tiles.py`, sienas ir pavadinimus –
+`tool/borders.py`.
 
 ## Architektūra
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+import 'dart:math' as math;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/foundation.dart';
@@ -92,6 +93,13 @@ class _WebCloseup implements CloseupPort {
   ShadowLayer? _shadows;
   String? _overtureRelease;
 
+  /// High-density screen: photo tiles one zoom level sharper.
+  final bool _retina = web.window.devicePixelRatio >= 1.5;
+  final bool _desktop = !web.window.navigator.userAgent.contains('Mobi');
+
+  /// Tile URLs already requested ahead of a flight.
+  final Set<String> _prefetched = <String>{};
+
   late final Widget widget = ValueListenableBuilder<bool>(
     valueListenable: _active,
     builder: (context, active, child) =>
@@ -153,6 +161,8 @@ class _WebCloseup implements CloseupPort {
           _script('vendor/earcut/earcut.min.js'),
           _script('js/aurora_shadows.js'),
         ],
+        if (!globalContext.has('AuroraTerrain'))
+          _script('js/aurora_terrain.js'),
       ]);
     } catch (_) {
       return; // offline: the space view simply stays at its zoom limit
@@ -224,6 +234,7 @@ class _WebCloseup implements CloseupPort {
       desktop: !navigator.userAgent.contains('Mobi'),
     );
     registerPmTilesProtocol();
+    final filteredDem = installFilteredDem(CloseupStyle.demTiles);
     final cam = _camera.value;
     final lat = cam.center.latitude;
     // Absolute URL: tile templates are not resolved against the page.
@@ -235,6 +246,8 @@ class _WebCloseup implements CloseupPort {
           subsolar,
           overtureRelease: release,
           cloudTiles: cloudTiles,
+          retina: _retina,
+          filteredDem: filteredDem,
         ),
         'center': <double>[cam.center.longitude, lat],
         'zoom': CloseupStyle.toMapLibreZoom(cam.zoom, lat),
@@ -255,6 +268,7 @@ class _WebCloseup implements CloseupPort {
       }) as JSObject..['container'] = _host,
     );
     _facadeLight = CloseupStyle.facadeLight(lighting);
+    guardCamera(map);
     map
       ..on('load', _onLoad.toJS)
       // 'load' waits for every first tile; on a slow network or GPU the
@@ -263,7 +277,7 @@ class _WebCloseup implements CloseupPort {
         'style.load',
         ((MlEvent _) {
           _loadFallback = Timer(
-            const Duration(seconds: 3),
+            const Duration(milliseconds: 1500),
             () => _onLoad(null),
           );
         }).toJS,
@@ -292,12 +306,14 @@ class _WebCloseup implements CloseupPort {
     final map = _map;
     if (map == null || !shadowsAvailable || _shadows != null) return;
     try {
-      final desktop = !web.window.navigator.userAgent.contains('Mobi');
+      final desktop = _desktop;
       final layer = createShadowLayer(
         source: CloseupStyle.overture,
         radius: desktop ? 1600 : 1000,
         mapSize: desktop ? 4096 : 2048,
         terrainExaggeration: CloseupStyle.terrainExaggeration,
+        streetExaggeration: CloseupStyle.streetExaggeration,
+        demSource: CloseupStyle.demSource,
       );
       map.addLayer(layer);
       _shadows = layer;
@@ -389,6 +405,80 @@ class _WebCloseup implements CloseupPort {
   }
 
   @override
+  void prefetch(GlobeDestination destination) {
+    prepare();
+    final target = destination.target;
+    final photoZoom = _retina ? 2 : 1; // tile zoom above the map zoom
+    // Photo levels the descent passes through (drawn ground from 13).
+    for (var z = 5; z <= 13; z++) {
+      _prefetchAround(
+        CloseupStyle.satelliteTiles,
+        target,
+        z + photoZoom,
+        z >= 10 && _desktop ? 2 : 1,
+      );
+    }
+    for (var z = 9; z <= 12; z++) {
+      _prefetchAround(CloseupStyle.demTiles, target, z, 1);
+    }
+    // Vector tiles: their URLs are known once the style has loaded.
+    unawaited(
+      _ready.future.then((_) {
+        final map = _map;
+        final release = _overtureRelease;
+        if (map == null || _disposed) return;
+        for (final template in sourceTileUrls(map, 'osm').take(1)) {
+          for (var z = 12; z <= 14; z++) {
+            _prefetchAround(template, target, z, 1);
+          }
+        }
+        if (release != null) {
+          final (x, y) = _tileAt(target, 14);
+          warmPmTiles(CloseupStyle.overtureBuildings(release), 14, x, y);
+        }
+      }),
+    );
+  }
+
+  /// Requests the tiles of [template] within [radius] of [target] at zoom
+  /// [z] into the browser cache, where MapLibre's own requests find them.
+  void _prefetchAround(String template, GeoPoint target, int z, int radius) {
+    final (cx, cy) = _tileAt(target, z);
+    final n = 1 << z;
+    for (var dy = -radius; dy <= radius; dy++) {
+      final y = cy + dy;
+      if (y < 0 || y >= n) continue;
+      for (var dx = -radius; dx <= radius; dx++) {
+        final x = (cx + dx) % n;
+        final url = template
+            .replaceAll('{z}', '$z')
+            .replaceAll('{x}', '$x')
+            .replaceAll('{y}', '$y');
+        if (!_prefetched.add(url)) continue;
+        web.window
+            .fetch(url.toJS, web.RequestInit(credentials: 'same-origin'))
+            .toDart
+            .then<Object?>(
+              (r) => r.ok ? r.arrayBuffer().toDart : null,
+              onError: (Object _) => null,
+            )
+            .ignore();
+      }
+    }
+  }
+
+  static (int, int) _tileAt(GeoPoint p, int z) {
+    final n = 1 << z;
+    final lat = p.latitude.clamp(-85.05, 85.05) * math.pi / 180;
+    final x = ((p.longitude + 180) / 360 * n).floor().clamp(0, n - 1);
+    final y =
+        ((1 - math.log(math.tan(lat) + 1 / math.cos(lat)) / math.pi) / 2 * n)
+            .floor()
+            .clamp(0, n - 1);
+    return (x, y);
+  }
+
+  @override
   void enter(GlobeCamera camera) {
     final map = _map;
     if (map == null || !available || _active.value) return;
@@ -448,7 +538,7 @@ class _WebCloseup implements CloseupPort {
           'zoom': destination.zoom,
           'pitch': destination.pitch,
           'bearing': destination.bearing,
-          'speed': 0.9,
+          'speed': 1.1,
           'curve': 1.5,
           'essential': true,
         }),
