@@ -475,6 +475,10 @@ class _WebCloseup implements CloseupPort {
     ]) {
       photo.forEach((name, value) => paint(layer, name, value));
     }
+    CloseupStyle.groundPaint(lighting).forEach(
+      (layer, props) =>
+          props.forEach((name, value) => paint(layer, name, value)),
+    );
     paint(
       CloseupStyle.cityLights,
       'raster-opacity',

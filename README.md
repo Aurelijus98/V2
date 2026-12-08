@@ -29,6 +29,10 @@ grupėms ir pokalbiams.
 * **Gatvių lygis (web):** priartinus daugiau nei ~3,4 zoom, gaublys sklandžiai
   perduoda kamerą MapLibre GL. Tada matosi Esri palydovo nuotraukos, Mapterhorn
   3D reljefas ir **Overture Maps 3D pastatai** su tikru aukščiu ir aukštais.
+  Arčiausiai (nuo ~14 zoom) palydovo nuotrauką pakeičia švarus pieštas
+  pagrindas iš OpenFreeMap: keliai, parkai, vanduo, geležinkeliai. Nuotraukoje
+  matomi pakrypę stogai ir šešėliai nebedubliuoja 3D pastatų, o spalvos keičiasi
+  pagal saulę (diena, auksinė valanda, naktis).
   Greiti šuoliai nuskraidina iki zoom 15,8 ir 62° pasvirimo. Perėjimas
   nešokinėja: MapLibre rodo tą patį Blue Marble paviršių ir tuos pačius debesis
   kaip kosminis gaublys, ir jie pamažu užleidžia vietą palydovo nuotraukai.
@@ -38,7 +42,9 @@ grupėms ir pokalbiams.
   (`facade_color`, šiek tiek sušvelninta), kitaip pagal medžiagą (stiklas,
   metalas, plyta, betonas…). Kur duomenų nėra, parenkamas natūralus akmens ar
   tinko atspalvis, o dangoraižiams stiklo ir plieno tonas, skirtingas
-  kaimynams. Šonus apšviečia tikra saulės kryptis.
+  kaimynams. Šonus apšviečia tikra saulės kryptis. Plonos ore „kabančios“
+  plokštės (stogeliai, perėjimai be atramų duomenyse) nerodomos, o visas
+  pastatas visada stovi ant žemės.
 * **Naktinis miestas:** sutemus fasadai tolygiai patamsėja iki ramaus tamsiai
   mėlyno (be margų langų), gatvės švyti oranžiškai, o iš toliau matomos NASA
   Black Marble šviesos.
@@ -82,7 +88,7 @@ sukurti rankiniu būdu: **Actions → Android APK → Run workflow**.
 | Reljefas | Mapterhorn (Copernicus GLO-30 ir kt.) | nemokama, reikia nurodyti šaltinį |
 | Debesys, Paukščių Takas | Solar System Scope 8K | CC BY 4.0 |
 | 3D pastatai (gatvių lygis) | Overture Maps (PMTiles, be serverio ir rakto) | ODbL / CDLA Permissive 2.0 |
-| Gatvės naktį | OpenFreeMap (OpenStreetMap) | ODbL |
+| Gatvės, parkai, vanduo (gatvių lygis) | OpenFreeMap (OpenStreetMap) | ODbL |
 | Palydovas (gatvių lygis) | Esri World Imagery | nemokama, reikia nurodyti šaltinį |
 | Variklis | MapLibre GL JS 5.24.1, PMTiles 4.5.0 (`web/vendor/`) | BSD-3 |
 

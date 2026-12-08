@@ -144,6 +144,8 @@ abstract final class CloseupStyle {
         'type': 'raster',
         'source': satellite,
         'minzoom': 4,
+        // Covered by the drawn ground from zoom 14; stop fetching photos.
+        'maxzoom': 15,
         'paint': <String, Object?>{
           ...satellitePaint(lighting),
           'raster-opacity': <Object?>[
@@ -177,6 +179,9 @@ abstract final class CloseupStyle {
           'raster-fade-duration': 0,
         },
       },
+      // Street level: a clean drawn ground instead of the photo, whose
+      // leaning roofs and shadows would double the 3D buildings.
+      ..._groundLayers(lighting),
       <String, Object?>{
         'id': 'night-bands',
         'type': 'fill',
@@ -273,16 +278,36 @@ abstract final class CloseupStyle {
         3.2,
       ],
     ];
-    const sources = <(String, Object?)>[
+    // Thin parts mapped above the ground (canopies, skybridges, roof
+    // slabs) hang in the air without their supports: leave them out.
+    final notFloatingSlab = <Object?>[
+      '!',
+      <Object?>[
+        'all',
+        <Object?>['>=', base, 2.5],
+        <Object?>[
+          '<',
+          <Object?>['-', height, base],
+          10,
+        ],
+      ],
+    ];
+    final sources = <(String, Object?, Object?)>[
       (
         'building',
         <Object?>[
-          '!=',
-          <Object?>['get', 'has_parts'],
-          true,
+          'all',
+          <Object?>[
+            '!=',
+            <Object?>['get', 'has_parts'],
+            true,
+          ],
+          notFloatingSlab,
         ],
+        // A whole building always stands on the ground.
+        0,
       ),
-      ('building_part', null),
+      ('building_part', notFloatingSlab, base),
     ];
     return <Object?>[
       for (var k = 0; k < sources.length; k++)
@@ -296,7 +321,7 @@ abstract final class CloseupStyle {
           'paint': <String, Object?>{
             'fill-extrusion-color': buildingColor(lighting),
             'fill-extrusion-height': height,
-            'fill-extrusion-base': base,
+            'fill-extrusion-base': sources[k].$3,
             'fill-extrusion-opacity': <Object?>[
               'interpolate',
               <Object?>['linear'],
@@ -312,10 +337,247 @@ abstract final class CloseupStyle {
     ];
   }
 
-  /// How much daylight the facades get: 1 by day, down to 0.14 at night,
+  /// Drawn ground layers (OpenFreeMap / OpenMapTiles schema), bottom up.
+  static const String ground = 'ground';
+  static const String groundCover = 'ground-cover';
+  static const String groundLanduse = 'ground-landuse';
+  static const String groundWater = 'ground-water';
+  static const String groundRail = 'ground-rail';
+  static const String groundRoadCasing = 'ground-road-casing';
+  static const String groundRoads = 'ground-roads';
+
+  static const List<String> _roadClasses = <String>[
+    'motorway',
+    'trunk',
+    'primary',
+    'secondary',
+    'tertiary',
+    'minor',
+    'service',
+  ];
+
+  /// Fades the drawn ground in while the photo's detail runs out.
+  static const List<Object?> _groundFade = <Object?>[
+    'interpolate',
+    <Object?>['linear'],
+    <Object?>['zoom'],
+    12.5,
+    0,
+    14,
+    1,
+  ];
+
+  static List<Object?> _roadWidth(double extra) => <Object?>[
+    'interpolate',
+    <Object?>['exponential', 1.6],
+    <Object?>['zoom'],
+    12,
+    <Object?>[
+      'match',
+      <Object?>['get', 'class'],
+      <String>['motorway', 'trunk'],
+      1.8 + extra * 0.3,
+      <String>['primary', 'secondary'],
+      1.3 + extra * 0.3,
+      'tertiary',
+      1.0 + extra * 0.3,
+      0.5 + extra * 0.3,
+    ],
+    18,
+    <Object?>[
+      'match',
+      <Object?>['get', 'class'],
+      <String>['motorway', 'trunk'],
+      30 + extra * 2,
+      <String>['primary', 'secondary'],
+      24 + extra * 2,
+      'tertiary',
+      18 + extra * 2,
+      'service',
+      7 + extra * 2,
+      11 + extra * 2,
+    ],
+  ];
+
+  static List<Object?> _groundLayers(SceneLighting lighting) {
+    final paint = groundPaint(lighting);
+    Map<String, Object?> layer(
+      String id,
+      String type, {
+      String? sourceLayer,
+      Object? filter,
+      Map<String, Object?> layout = const <String, Object?>{},
+      Map<String, Object?> extra = const <String, Object?>{},
+    }) => <String, Object?>{
+      'id': id,
+      'type': type,
+      if (sourceLayer != null) ...<String, Object?>{
+        'source': 'osm',
+        'source-layer': sourceLayer,
+      },
+      'minzoom': 12.5,
+      'filter': ?filter,
+      'layout': layout,
+      'paint': <String, Object?>{
+        ...paint[id]!,
+        ...extra,
+        '$type-opacity': _groundFade,
+      },
+    };
+    final roads = <Object?>[
+      'all',
+      <Object?>[
+        'in',
+        <Object?>['get', 'class'],
+        <Object?>['literal', _roadClasses],
+      ],
+      <Object?>[
+        '!=',
+        <Object?>['get', 'brunnel'],
+        'tunnel',
+      ],
+    ];
+    const round = <String, Object?>{'line-cap': 'round', 'line-join': 'round'};
+    return <Object?>[
+      layer(ground, 'background'),
+      layer(groundCover, 'fill', sourceLayer: 'landcover'),
+      layer(
+        groundLanduse,
+        'fill',
+        sourceLayer: 'landuse',
+        filter: <Object?>[
+          'in',
+          <Object?>['get', 'class'],
+          <Object?>[
+            'literal',
+            <String>[
+              'park',
+              'pitch',
+              'stadium',
+              'playground',
+              'cemetery',
+              'railway',
+            ],
+          ],
+        ],
+      ),
+      layer(groundWater, 'fill', sourceLayer: 'water'),
+      layer(
+        groundRail,
+        'line',
+        sourceLayer: 'transportation',
+        filter: <Object?>[
+          'all',
+          <Object?>[
+            'in',
+            <Object?>['get', 'class'],
+            <Object?>[
+              'literal',
+              <String>['rail', 'transit'],
+            ],
+          ],
+          <Object?>[
+            '!=',
+            <Object?>['get', 'brunnel'],
+            'tunnel',
+          ],
+        ],
+        extra: <String, Object?>{
+          'line-width': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            13,
+            0.6,
+            18,
+            3,
+          ],
+        },
+      ),
+      layer(
+        groundRoadCasing,
+        'line',
+        sourceLayer: 'transportation',
+        filter: roads,
+        layout: round,
+        extra: <String, Object?>{'line-width': _roadWidth(1)},
+      ),
+      layer(
+        groundRoads,
+        'line',
+        sourceLayer: 'transportation',
+        filter: roads,
+        layout: round,
+        extra: <String, Object?>{'line-width': _roadWidth(0)},
+      ),
+    ];
+  }
+
+  /// Ground colours for the light: soft map tones by day, warmer at golden
+  /// hour, deep blue-grey at night (the glowing streets sit on top).
+  static Map<String, Map<String, Object?>> groundPaint(SceneLighting lighting) {
+    final n = nightness(lighting);
+    final g = _golden(lighting);
+    String tone(int day, int night) {
+      final warm = Color.lerp(Color(day), const Color(0xFFE9B48C), 0.22 * g)!;
+      return _hex(Color.lerp(warm, Color(night), n)!);
+    }
+
+    final green = tone(0xFFCFE1B9, 0xFF121B17);
+    return <String, Map<String, Object?>>{
+      ground: <String, Object?>{
+        'background-color': tone(0xFFECE8E0, 0xFF0D1018),
+      },
+      groundCover: <String, Object?>{
+        'fill-color': <Object?>[
+          'match',
+          <Object?>['get', 'class'],
+          'wood',
+          tone(0xFFBCD6A3, 0xFF101A14),
+          'sand',
+          tone(0xFFF1E7CD, 0xFF18181B),
+          'ice',
+          tone(0xFFF4F7FA, 0xFF1A1E26),
+          'rock',
+          tone(0xFFDDD9D2, 0xFF16181D),
+          green,
+        ],
+      },
+      groundLanduse: <String, Object?>{
+        'fill-color': <Object?>[
+          'match',
+          <Object?>['get', 'class'],
+          'railway',
+          tone(0xFFE2DDD4, 0xFF15181F),
+          green,
+        ],
+      },
+      groundWater: <String, Object?>{
+        'fill-color': tone(0xFFA9CBE6, 0xFF0B1524),
+      },
+      groundRail: <String, Object?>{'line-color': tone(0xFFBAB4A9, 0xFF2A2F3A)},
+      groundRoadCasing: <String, Object?>{
+        'line-color': tone(0xFFD8D2C7, 0xFF0D1017),
+      },
+      groundRoads: <String, Object?>{
+        'line-color': tone(0xFFFFFFFF, 0xFF242A36),
+      },
+    };
+  }
+
+  /// 0 outside golden hour, up to 1 as the sun reaches the horizon.
+  static double _golden(SceneLighting lighting) =>
+      lighting.phase == SolarPhase.golden
+      ? (1 - lighting.elevation / SceneLighting.goldenHourCeiling).clamp(
+          0.0,
+          1.0,
+        )
+      : 0.0;
+
+  /// How much daylight the facades get: 1 by day, down to 0.2 at night,
   /// in steps of 0.05 so the slider only restyles buildings now and then.
   static double facadeLight(SceneLighting lighting) =>
-      ((1 - 0.86 * nightness(lighting)) * 20).roundToDouble() / 20;
+      ((1 - 0.8 * nightness(lighting)) * 20).roundToDouble() / 20;
 
   /// Night lighting (moonlit blue, weaker) once the sun is well down.
   static bool nightBuildings(SceneLighting lighting) =>
@@ -329,9 +591,7 @@ abstract final class CloseupStyle {
   /// moonlit (dark, desaturated) at night.
   static Map<String, Object?> satellitePaint(SceneLighting lighting) {
     final n = nightness(lighting);
-    final golden = lighting.phase == SolarPhase.golden
-        ? 1 - lighting.elevation / SceneLighting.goldenHourCeiling
-        : 0.0;
+    final golden = _golden(lighting);
     return <String, Object?>{
       'raster-brightness-max': _r(_lerp(1.0 - 0.22 * golden, 0.16, n)),
       'raster-saturation': _r(_lerp(0.12 + 0.1 * golden, -0.5, n)),
@@ -458,7 +718,7 @@ abstract final class CloseupStyle {
       <Object?>['linear'],
       daylight,
       0,
-      color('#0b0e16'),
+      color('#171c2a'),
       1,
       day,
     ];
