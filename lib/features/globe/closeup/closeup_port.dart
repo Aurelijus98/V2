@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/painting.dart' show Offset;
 
 import '../../../core/sun_calculator.dart';
 import '../globe_destinations.dart';
@@ -21,6 +22,12 @@ abstract interface class CloseupPort {
   /// The close-up is fully opaque; the space view may stop painting.
   ValueListenable<bool> get covered;
 
+  /// Starts downloading the renderer (idempotent).
+  void prepare();
+
+  /// Completes with true once [available], false after [timeout].
+  Future<bool> whenReady(Duration timeout);
+
   /// Keeps the hidden map at [camera] so its tiles are ready for a handover.
   void preload(GlobeCamera camera);
 
@@ -29,6 +36,12 @@ abstract interface class CloseupPort {
 
   /// Continues a flight from the handover point down to [destination].
   Future<void> flyTo(GlobeDestination destination);
+
+  /// Eased zoom by [delta] levels (buttons and keys while active).
+  void zoomBy(double delta);
+
+  /// Eased pan by [delta] screen pixels (arrow keys while active).
+  void panBy(Offset delta);
 
   /// Sun, sky, night side and city lights, same as the space view.
   void applyLighting(SceneLighting lighting, SubsolarPoint subsolar);

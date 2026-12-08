@@ -20,6 +20,9 @@ class _NoopScene implements GlobeScenePort {
 
   @override
   Future<void> flyTo(GlobeDestination destination) async {}
+
+  @override
+  void zoomBy(double delta) {}
 }
 
 void main() {

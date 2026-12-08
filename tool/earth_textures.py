@@ -12,9 +12,13 @@ fills the top W×H, levels 1..n sit in a W×H/2 strip below it
 (level k at x = W·(1 − 2^(1−k)), y = H). The shader picks the level
 analytically, so sampling never aliases and the ±180° seam never shows.
 
-  *_color.jpg   sRGB day surface
-  *_sky.jpg     R cloud cover · G city lights (gamma 2.2) · B water (4:4:4)
-  *_relief.png  0 = water, else 1 + height / 30 m (half resolution, lossless)
+  *_color.webp   sRGB day surface (lossy WebP)
+  *_clouds.webp  cloud cover (greyscale, so no colour transform mixes data)
+  *_lights.webp  0 = water, else 40 + 215 · city lights^(1/2.2) (half res.)
+  *_relief.webp  0 = water, else 1 + height / 30 m (half res., lossless)
+  stars*.webp    Milky Way in galactic coordinates
+
+Tiers: low (2048 px, first frame), high (4096), ultra (8192, on demand).
 
 Usage (needs numpy, pillow, scipy):
   python tool/earth_textures.py <cache_dir> <ssc_clouds.jpg> <ssc_stars.jpg>
@@ -198,37 +202,45 @@ def build(cache: str, clouds_path: str, stars_path: str) -> None:
     def enc_day(a):
         return linear_to_srgb(a)
 
-    def enc_sky(a):
-        r = np.clip(np.round(a[..., 0] * 255), 0, 255)
-        g = np.clip(np.round(np.power(np.clip(a[..., 1], 0, 1), 1 / 2.2) * 255), 0, 255)
-        b = np.clip(np.round(a[..., 2] * 255), 0, 255)
-        return np.stack([r, g, b], -1).astype(np.uint8)
+    def enc_gray(a):
+        return np.clip(np.round(a * 255), 0, 255).astype(np.uint8)
+
+    def enc_lights(a):
+        # a[..., 0] linear lights, a[..., 1] water fraction.
+        lights = np.power(np.clip(a[..., 0], 0, 1), 1 / 2.2)
+        code = np.where(a[..., 1] > 0.5, 0.0, 40.0 + 215.0 * lights)
+        return np.clip(np.round(code), 0, 255).astype(np.uint8)[..., None]
 
     def enc_relief(a):
         return np.clip(np.round(a * 255), 0, 255).astype(np.uint8)
 
-    sky = np.stack([clouds, lights, water], -1)
-    del lights, clouds
+    def save_gray(atlas, path, **kw):
+        Image.fromarray(atlas[..., 0], "L").save(path, "WEBP", method=6, **kw)
+
+    lw = np.stack([lights, water], -1)
+    clouds = clouds[..., None]
+    del lights
+    lw_half = half(lw)
     relief = half(hcode)[..., None]  # relief only needs half resolution
 
-    for tier, scale in (("ultra", 1), ("high", 2)):
-        d0 = day if scale == 1 else half(day)
-        s0 = sky if scale == 1 else half(sky)
-        r0 = relief if scale == 1 else half(relief)
-        Image.fromarray(mip_atlas(d0, enc_day)).save(f"{OUT}/{tier}_color.jpg", quality=90)
-        # keep_rgb: channels are coded independently (no YCbCr), so clouds,
-        # lights and water never bleed into each other.
-        sky_atlas = mip_atlas(s0, enc_sky)
-        Image.fromarray(sky_atlas).save(f"{OUT}/{tier}_sky.jpg", quality=84, subsampling=0, keep_rgb=True)
-        err = np.abs(np.asarray(Image.open(f"{OUT}/{tier}_sky.jpg"), np.int16) - sky_atlas)
-        print(tier, "sky |err| p99.9 per channel:", [float(np.percentile(err[..., i], 99.9)) for i in range(3)])
-        Image.fromarray(mip_atlas(r0, enc_relief, min_size=4)[..., 0], "L").save(f"{OUT}/{tier}_relief.png", optimize=True)
+    for tier, scale in (("ultra", 1), ("high", 2), ("low", 4)):
+        def down(a, n=scale):
+            while n > 1:
+                a, n = half(a), n // 2
+            return a
+
+        Image.fromarray(mip_atlas(down(day), enc_day)).save(
+            f"{OUT}/{tier}_color.webp", "WEBP", quality=85, method=6)
+        save_gray(mip_atlas(down(clouds), enc_gray), f"{OUT}/{tier}_clouds.webp", quality=80)
+        save_gray(mip_atlas(down(lw_half), enc_lights), f"{OUT}/{tier}_lights.webp", quality=90)
+        save_gray(mip_atlas(down(relief), enc_relief, min_size=4), f"{OUT}/{tier}_relief.webp", lossless=True)
         print(tier, "done")
 
     print("stars (galactic: l grows to the left, b grows downward)…")
     stars = srgb_to_linear(np.asarray(Image.open(stars_path).convert("RGB"), np.float32))
     stars = resize_float(stars, 4096, 2048)
-    Image.fromarray(mip_atlas(stars, linear_to_srgb)).save(f"{OUT}/stars.jpg", quality=92)
+    Image.fromarray(mip_atlas(stars, linear_to_srgb)).save(f"{OUT}/stars.webp", "WEBP", quality=85, method=6)
+    Image.fromarray(mip_atlas(half(stars), linear_to_srgb)).save(f"{OUT}/stars_low.webp", "WEBP", quality=85, method=6)
 
     for f in sorted(os.listdir(OUT)):
         print(f, os.path.getsize(os.path.join(OUT, f)) // 1024, "KiB")

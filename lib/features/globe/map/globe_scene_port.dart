@@ -13,4 +13,7 @@ abstract interface class GlobeScenePort {
 
   /// Cinematic camera flight.
   Future<void> flyTo(GlobeDestination destination);
+
+  /// Eased zoom by [delta] levels (on-screen buttons).
+  void zoomBy(double delta);
 }

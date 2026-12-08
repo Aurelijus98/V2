@@ -38,6 +38,7 @@ extension type MlMap._(JSObject _) implements JSObject {
   external void flyTo(JSAny options);
   external void easeTo(JSAny options);
   external void stop();
+  external void panBy(JSAny offset, [JSAny? options]);
   external MlLngLat getCenter();
   external double getZoom();
   external double getPitch();

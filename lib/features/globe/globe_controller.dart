@@ -157,6 +157,9 @@ class GlobeController extends Notifier<GlobeState> {
     await _scene?.flyTo(destination);
   }
 
+  /// Eased zoom in (positive) or out by [delta] levels.
+  void zoomBy(double delta) => _scene?.zoomBy(delta);
+
   /// The map finished configuring its style and can receive scene updates.
   void attachScene(GlobeScenePort scene) {
     _scene = scene;

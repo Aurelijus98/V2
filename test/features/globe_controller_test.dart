@@ -22,6 +22,11 @@ class FakeScene implements GlobeScenePort {
   @override
   Future<void> flyTo(GlobeDestination destination) async =>
       flights.add(destination);
+
+  final zooms = <double>[];
+
+  @override
+  void zoomBy(double delta) => zooms.add(delta);
 }
 
 void main() {

@@ -34,7 +34,8 @@ uniform float uExposure;
 uniform float uStarGain;
 uniform float uReliefGain;
 uniform sampler2D uColor;  // sRGB albedo
-uniform sampler2D uSky;    // R clouds, G lights (γ2.2), B water
+uniform sampler2D uClouds; // cloud cover (greyscale)
+uniform sampler2D uLights; // 0 water, else 40 + 215·lights^(1/2.2) (half res.)
 uniform sampler2D uRelief; // 0 water, else 1 + h/30 m (half resolution)
 uniform sampler2D uStars;  // galactic panorama
 
@@ -83,11 +84,22 @@ vec4 colorAt(vec2 uv, float lod) {
              texture(uColor, atlasUV(uv, k + 1.0, uTexW)), l - k);
 }
 
-vec4 skyAt(vec2 uv, float lod) {
+float cloudsAt(vec2 uv, float lod) {
   float l = clamp(lod, 0.0, log2(uTexW) - 4.0);
   float k = floor(l);
-  return mix(texture(uSky, atlasUV(uv, k, uTexW)),
-             texture(uSky, atlasUV(uv, k + 1.0, uTexW)), l - k);
+  return mix(texture(uClouds, atlasUV(uv, k, uTexW)).r,
+             texture(uClouds, atlasUV(uv, k + 1.0, uTexW)).r, l - k);
+}
+
+// x: linear city lights, y: water fraction. [lod] is in colour-atlas units.
+vec2 lightsAt(vec2 uv, float lod) {
+  float w = 0.5 * uTexW;
+  float l = clamp(lod - 1.0, 0.0, log2(w) - 4.0);
+  float k = floor(l);
+  float code = 255.0 * mix(texture(uLights, atlasUV(uv, k, w)).r,
+                           texture(uLights, atlasUV(uv, k + 1.0, w)).r, l - k);
+  return vec2(pow(clamp((code - 40.0) / 215.0, 0.0, 1.0), 2.2),
+              1.0 - smoothstep(12.0, 28.0, code));
 }
 
 float heightAt(vec2 uv, float lod) {
@@ -228,10 +240,10 @@ void main() {
                        inversesqrt(cosLat));
 
       vec3 albedo = srgbToLinear(colorAt(uv, lod).rgb);
-      vec4 sky = skyAt(uv, lod);
-      float water = smoothstep(0.35, 0.65, sky.b);
-      float cloud = smoothstep(0.06, 0.95, sky.r);
-      float lights = pow(sky.g, 2.2);
+      vec2 lw = lightsAt(uv, lod);
+      float water = lw.y;
+      float lights = lw.x;
+      float cloud = smoothstep(0.06, 0.95, cloudsAt(uv, lod));
 
       vec3 east = normalize(vec3(-w.y, w.x, 0.0) + vec3(1e-6, 0.0, 0.0));
       vec3 north = cross(w, east);
@@ -257,7 +269,7 @@ void main() {
       // Cloud shadows: the cloud deck sits ~9 km up along the sun ray.
       float sunUp = max(cs, 0.12);
       vec2 shift = 0.0014 * vec2(dot(uSun, east), dot(uSun, north)) / sunUp;
-      float shadow = smoothstep(0.06, 0.95, skyAt(uv + vec2(shift.x / (TAU * cosLat), -shift.y / PI), lod).r);
+      float shadow = smoothstep(0.06, 0.95, cloudsAt(uv + vec2(shift.x / (TAU * cosLat), -shift.y / PI), lod));
 
       // Sky light (blue fill) fading through twilight.
       vec3 ambient = SUN_E * vec3(0.010, 0.017, 0.032) * smoothstep(-0.12, 0.35, cs);
@@ -287,7 +299,7 @@ void main() {
       // Cloud tops: bright, forward-scattering, lit after ground sunset.
       float wrap = clamp((cs + 0.08) / 1.08, 0.0, 1.0);
       vec3 cloudCol = 0.85 / PI * (SUN_E * tCloudTop * wrap + ambient * 1.4);
-      float glow = pow(skyAt(uv, lod + 3.0).g, 2.2);
+      float glow = lightsAt(uv, lod + 3.0).x;
       cloudCol += 0.9 * glow * vec3(1.0, 0.6, 0.3) * night;
       surface = mix(ground, cloudCol, cloud);
 

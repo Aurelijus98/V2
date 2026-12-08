@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' show Color;
 
 import '../../../core/sun_calculator.dart';
@@ -9,7 +8,9 @@ import '../lighting/scene_lighting.dart';
 
 /// MapLibre GL style of the close-up view, built only from free sources:
 ///
-///  * Esri World Imagery — satellite photo (attribution required).
+///  * NASA Blue Marble and the space view's own clouds while the camera is
+///    still high, fading into Esri World Imagery (attribution required) on
+///    the way down, so the handover from the space view shows no seam.
 ///  * Mapterhorn — terrain elevation (terrarium tiles).
 ///  * Overture Maps — 3D buildings and building parts (heights, floors),
 ///    read straight from the release's PMTiles archive (no key, no server).
@@ -24,14 +25,13 @@ abstract final class CloseupStyle {
   static const String nightStreets = 'night-streets';
   static const String overture = 'overture-buildings';
 
-  /// Day and night extrusion layers, for whole buildings and their parts.
-  static const List<String> dayBuildings = <String>[
+  static const String blueMarble = 'blue-marble';
+  static const String clouds = 'clouds';
+
+  /// Extrusion layers for whole buildings and for building parts.
+  static const List<String> buildingLayers = <String>[
     'buildings',
     'building-parts',
-  ];
-  static const List<String> nightBuildingLayers = <String>[
-    'buildings-night',
-    'building-parts-night',
   ];
 
   /// Overture release used when the release catalogue cannot be read.
@@ -43,7 +43,6 @@ abstract final class CloseupStyle {
 
   static String overtureBuildings(String release) =>
       'pmtiles://https://tiles.overturemaps.org/$release/buildings.pmtiles';
-  static const String windowPattern = 'aurora-windows';
   static const String nightSource = 'night-overlay';
   static const String demSource = 'terrain';
 
@@ -54,10 +53,27 @@ abstract final class CloseupStyle {
     SceneLighting lighting,
     SubsolarPoint subsolar, {
     String overtureRelease = fallbackOvertureRelease,
+    required String cloudTiles,
   }) => <String, Object?>{
     'version': 8,
     'projection': <String, Object?>{'type': 'globe'},
     'sources': <String, Object?>{
+      blueMarble: <String, Object?>{
+        'type': 'raster',
+        'tiles': <String>[
+          'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/'
+              'BlueMarble_NextGeneration/default/'
+              'GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg',
+        ],
+        'tileSize': 256,
+        'maxzoom': 8,
+      },
+      clouds: <String, Object?>{
+        'type': 'raster',
+        'tiles': <String>[cloudTiles],
+        'tileSize': 512,
+        'maxzoom': 3,
+      },
       satellite: <String, Object?>{
         'type': 'raster',
         'tiles': <String>[
@@ -112,13 +128,53 @@ abstract final class CloseupStyle {
         // Ground tone under tiles that are still loading.
         'paint': <String, Object?>{'background-color': '#1e231d'},
       },
+      // Same albedo as the space view at the handover, then the photo.
+      <String, Object?>{
+        'id': blueMarble,
+        'type': 'raster',
+        'source': blueMarble,
+        'maxzoom': 8,
+        'paint': <String, Object?>{
+          ...satellitePaint(lighting),
+          'raster-fade-duration': 0,
+        },
+      },
       <String, Object?>{
         'id': satellite,
         'type': 'raster',
         'source': satellite,
+        'minzoom': 4,
         'paint': <String, Object?>{
           ...satellitePaint(lighting),
-          'raster-fade-duration': 200,
+          'raster-opacity': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            4.5,
+            0,
+            7,
+            1,
+          ],
+          'raster-fade-duration': 250,
+        },
+      },
+      // The space view's clouds, thinning out as the camera descends.
+      <String, Object?>{
+        'id': clouds,
+        'type': 'raster',
+        'source': clouds,
+        'maxzoom': 8,
+        'paint': <String, Object?>{
+          'raster-opacity': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            4.2,
+            0.92,
+            7.5,
+            0,
+          ],
+          'raster-fade-duration': 0,
         },
       },
       <String, Object?>{
@@ -200,23 +256,10 @@ abstract final class CloseupStyle {
   };
 
   /// Overture `building` features without parts plus every `building_part`
-  /// (towers, setbacks), once plain for day and once with lit windows for
-  /// night; only one set is visible at a time.
+  /// (towers, setbacks). Colour follows the light: stone and glass by day,
+  /// calm dark facades at night (the streets carry the light).
   static List<Object?> _buildingLayers(SceneLighting lighting) {
-    final night = nightBuildings(lighting);
-    final height = <Object?>[
-      'coalesce',
-      <Object?>['get', 'height'],
-      <Object?>[
-        '*',
-        <Object?>[
-          'coalesce',
-          <Object?>['get', 'num_floors'],
-          2.8,
-        ],
-        3.2,
-      ],
-    ];
+    const height = _height;
     final base = <Object?>[
       'coalesce',
       <Object?>['get', 'min_height'],
@@ -241,28 +284,17 @@ abstract final class CloseupStyle {
       ),
       ('building_part', null),
     ];
-    final layers = <Object?>[];
-    for (final (isNight, ids) in <(bool, List<String>)>[
-      (false, dayBuildings),
-      (true, nightBuildingLayers),
-    ]) {
-      for (var k = 0; k < sources.length; k++) {
-        final (sourceLayer, filter) = sources[k];
-        layers.add(<String, Object?>{
-          'id': ids[k],
+    return <Object?>[
+      for (var k = 0; k < sources.length; k++)
+        <String, Object?>{
+          'id': buildingLayers[k],
           'type': 'fill-extrusion',
           'source': overture,
-          'source-layer': sourceLayer,
+          'source-layer': sources[k].$1,
           'minzoom': 13,
-          'filter': ?filter,
-          'layout': <String, Object?>{
-            'visibility': night == isNight ? 'visible' : 'none',
-          },
+          'filter': ?sources[k].$2,
           'paint': <String, Object?>{
-            if (isNight)
-              'fill-extrusion-pattern': windowPattern
-            else
-              'fill-extrusion-color': buildingColor(lighting),
+            'fill-extrusion-color': buildingColor(lighting),
             'fill-extrusion-height': height,
             'fill-extrusion-base': base,
             'fill-extrusion-opacity': <Object?>[
@@ -274,62 +306,20 @@ abstract final class CloseupStyle {
               14.5,
               1,
             ],
-            'fill-extrusion-vertical-gradient': !isNight,
+            'fill-extrusion-vertical-gradient': true,
           },
-        });
-      }
-    }
-    return layers;
+        },
+    ];
   }
 
-  /// Lit-window buildings replace the plain ones once it is dark enough.
+  /// How much daylight the facades get: 1 by day, down to 0.14 at night,
+  /// in steps of 0.05 so the slider only restyles buildings now and then.
+  static double facadeLight(SceneLighting lighting) =>
+      ((1 - 0.86 * nightness(lighting)) * 20).roundToDouble() / 20;
+
+  /// Night lighting (moonlit blue, weaker) once the sun is well down.
   static bool nightBuildings(SceneLighting lighting) =>
       nightness(lighting) > 0.55;
-
-  /// RGBA pixels of the [windowPattern] image: a grid of window cells on a
-  /// dark facade, about two in five lit in warm (and a few cool) tones.
-  static const int windowPatternSize = 64;
-
-  static Uint8List windowPatternPixels() {
-    const n = windowPatternSize;
-    const cell = 8;
-    final px = Uint8List(n * n * 4);
-    final random = math.Random(7);
-    const facade = (11, 13, 19);
-    const dark = (26, 31, 44);
-    const lit = <(int, int, int)>[
-      (255, 214, 150),
-      (255, 196, 120),
-      (255, 236, 196),
-      (255, 182, 102),
-      (196, 214, 255),
-    ];
-    void put(int x, int y, (int, int, int) c) {
-      final i = (y * n + x) * 4;
-      px[i] = c.$1;
-      px[i + 1] = c.$2;
-      px[i + 2] = c.$3;
-      px[i + 3] = 255;
-    }
-
-    for (var y = 0; y < n; y++) {
-      for (var x = 0; x < n; x++) {
-        put(x, y, facade);
-      }
-    }
-    for (var cy = 0; cy < n ~/ cell; cy++) {
-      for (var cx = 0; cx < n ~/ cell; cx++) {
-        final on = random.nextDouble() < 0.42;
-        final colour = on ? lit[random.nextInt(lit.length)] : dark;
-        for (var y = 2; y < 6; y++) {
-          for (var x = 2; x < 7; x++) {
-            put(cx * cell + x, cy * cell + y, colour);
-          }
-        }
-      }
-    }
-    return px;
-  }
 
   /// How dark the scene is: 0 in daylight, 1 once the sun is 9° down.
   static double nightness(SceneLighting lighting) =>
@@ -380,32 +370,113 @@ abstract final class CloseupStyle {
     ];
   }
 
-  /// Stone and plaster for low buildings, cooler glass and steel for
-  /// towers. Sunrise and sunset warmth comes from the light colour.
-  static Object buildingColor(SceneLighting lighting) => <Object?>[
-    'interpolate',
-    <Object?>['linear'],
-    <Object?>[
-      'coalesce',
-      <Object?>['get', 'height'],
+  /// Facade colour per building: the mapped colour (OSM building:colour,
+  /// softened), else the facade material, else a plausible tone (stone and
+  /// plaster low, glass and steel for towers) picked from the feature id so
+  /// neighbours differ. Darkened towards a night blue as the light goes.
+  static Object buildingColor(SceneLighting lighting) {
+    final daylight = facadeLight(lighting);
+    final pick = <Object?>[
+      '%',
       <Object?>[
-        '*',
+        'floor',
+        <Object?>[
+          '/',
+          <Object?>[
+            'to-number',
+            <Object?>['id'],
+            0,
+          ],
+          1e9,
+        ],
+      ],
+    ];
+    Object tone(List<String> colors) => <Object?>[
+      'at',
+      <Object?>[...pick, colors.length],
+      <Object?>['literal', colors],
+    ];
+    // Every branch is an explicit colour: untyped string literals would
+    // make the expression parser infer a string output.
+    Object color(Object value) => <Object?>['to-color', value];
+    const neutral = '#d9d4ca';
+    final day = <Object?>[
+      'case',
+      <Object?>['has', 'facade_color'],
+      <Object?>[
+        'interpolate',
+        <Object?>['linear'],
+        0.55,
+        0,
+        color(neutral),
+        1,
+        <Object?>[
+          'to-color',
+          <Object?>['get', 'facade_color'],
+          neutral,
+        ],
+      ],
+      color(<Object?>[
+        'match',
         <Object?>[
           'coalesce',
-          <Object?>['get', 'num_floors'],
-          2.8,
+          <Object?>['get', 'facade_material'],
+          '',
         ],
-        3.2,
+        'glass',
+        '#a9bccb',
+        'metal',
+        '#b7bdc3',
+        'brick',
+        '#b07a63',
+        'concrete',
+        '#cdc8bf',
+        'stone',
+        '#d6ccb9',
+        'plaster',
+        '#e6dfd2',
+        'wood',
+        '#b08e69',
+        <Object?>[
+          'case',
+          <Object?>['>=', _height, 60],
+          tone(const <String>['#aebfcd', '#c2cbd3', '#9fb1c1', '#cfd2d4']),
+          tone(const <String>[
+            '#e8e1d4',
+            '#ddd6ca',
+            '#d3cbbd',
+            '#e3ddd3',
+            '#cfc7ba',
+            '#e9e4dc',
+          ]),
+        ],
+      ]),
+    ];
+    if (daylight >= 1) return day;
+    return <Object?>[
+      'interpolate',
+      <Object?>['linear'],
+      daylight,
+      0,
+      color('#0b0e16'),
+      1,
+      day,
+    ];
+  }
+
+  /// Extrusion height in metres (floors × 3.2 m where none is mapped).
+  static const List<Object?> _height = <Object?>[
+    'coalesce',
+    <Object?>['get', 'height'],
+    <Object?>[
+      '*',
+      <Object?>[
+        'coalesce',
+        <Object?>['get', 'num_floors'],
+        2.8,
       ],
+      3.2,
     ],
-    0,
-    '#ddd7cd',
-    25,
-    '#d2cfc9',
-    80,
-    '#bfc6cf',
-    250,
-    '#a9b6c4',
   ];
 
   /// Directional light for extrusions, from the real sun direction.
@@ -420,7 +491,7 @@ abstract final class CloseupStyle {
         _r((90.0 - lighting.elevation).clamp(20.0, 68.0)),
       ],
       'color': night
-          ? '#ffffff'
+          ? '#9fb2dc'
           : _hex(
               Color.lerp(
                 const Color(0xFFFFFFFF),
@@ -428,7 +499,7 @@ abstract final class CloseupStyle {
                 0.45,
               )!,
             ),
-      'intensity': night ? 0.12 : 0.5,
+      'intensity': night ? 0.35 : 0.62,
     };
   }
 

@@ -11,7 +11,7 @@ grupėms ir pokalbiams.
   `core/sun_calculator.dart` (NOAA / Meeus), o LIVE režimas rodo dabartinį momentą.
 * **Diena:** NASA Blue Marble paviršius ir Mapterhorn reljefo šešėliai (kalnai
   matyti prie terminatoriaus). Vandenynuose saulės atspindys skaičiuojamas pagal
-  GGX ir Fresnel. Debesys yra 8K ir meta šešėlius ant žemės.
+  GGX ir Fresnel. Debesys meta šešėlius ant žemės.
 * **Naktis:** miestų šviesos iš NASA Black Marble. Debesys jas pridengia, o virš
   miestų švyti oranžiškai.
 * **Atmosfera:** fizikinis Rayleigh + Mie + ozono sklaidos modelis. Iš jo
@@ -20,24 +20,46 @@ grupėms ir pokalbiams.
 * **Fonas:** Paukščių Takas tikromis galaktinėmis koordinatėmis, sukamas pagal
   žvaigždinį laiką.
 * **Valdymas:** neliečiamas gaublys pamažu sukasi. Galima tempti, sukti su
-  inercija, artinti ratuku, žnybiu ar dvigubu bakstelėjimu, skristi per greitus
-  šuolius (Niujorkas, Tokija, Vilnius, Dubajus).
+  inercija ir skristi per greitus šuolius (Niujorkas, Tokija, Vilnius, Dubajus).
+  Artinimas yra sklandus (su švelniu įsibėgėjimu): pelės ratukas, nešiojamojo
+  kompiuterio jutiklinio kilimėlio žnybis ar dviem pirštais, telefono žnybis,
+  dvigubas bakstelėjimas, mygtukai **+ / −** dešinėje ir klavišai `+` `−`
+  `PageUp` `PageDown`, rodyklės sukioja vaizdą.
 * **Spalvos:** HDR → ACES filmic → sRGB, su ditheringu (gradientuose nėra juostų).
 * **Gatvių lygis (web):** priartinus daugiau nei ~3,4 zoom, gaublys sklandžiai
   perduoda kamerą MapLibre GL. Tada matosi Esri palydovo nuotraukos, Mapterhorn
   3D reljefas ir **Overture Maps 3D pastatai** su tikru aukščiu ir aukštais.
-  Greiti šuoliai nuskraidina iki zoom 15,8 ir 62° pasvirimo. Atitolinus kamera
-  grįžta į kosminį gaublį.
-* **Naktinis miestas:** kai saulė nusileidžia, pastatuose įsijungia šviečiantys
-  langai, gatvės švyti oranžiškai, o iš toliau matomos NASA Black Marble šviesos.
+  Greiti šuoliai nuskraidina iki zoom 15,8 ir 62° pasvirimo. Perėjimas
+  nešokinėja: MapLibre rodo tą patį Blue Marble paviršių ir tuos pačius debesis
+  kaip kosminis gaublys, ir jie pamažu užleidžia vietą palydovo nuotraukai.
+  Atitolinant kamera pirma išsilygina (be pasvirimo, šiaurė viršuje), kyla
+  toliau ir tik tada sklandžiai pereina į kosminį gaublį.
+* **Pastatai:** fasadų spalva paimama iš Overture / OpenStreetMap
+  (`facade_color`, šiek tiek sušvelninta), kitaip pagal medžiagą (stiklas,
+  metalas, plyta, betonas…). Kur duomenų nėra, parenkamas natūralus akmens ar
+  tinko atspalvis, o dangoraižiams stiklo ir plieno tonas, skirtingas
+  kaimynams. Šonus apšviečia tikra saulės kryptis.
+* **Naktinis miestas:** sutemus fasadai tolygiai patamsėja iki ramaus tamsiai
+  mėlyno (be margų langų), gatvės švyti oranžiškai, o iš toliau matomos NASA
+  Black Marble šviesos.
 * **Švarus ekranas:** viršutinė juosta kompaktiška (laikas, vieta, LIVE). Rodyklė
   atidaro daugiau informacijos (data, saulėtekis ir saulėlydis), o akies mygtukas
   paslepia visus valdiklius.
 
-Tekstūros yra „mip atlasai“: analitiškai parenkamas lygis, todėl vaizdas
-nemirguliuoja ir nėra siūlės ties 180°. Iš pradžių įkeliamas 4K rinkinys
-(~6,5 MB), o pajėgiuose kompiuteriuose jis automatiškai pakeičiamas 8K
-(~23 MB, `space/gpu_caps*.dart`).
+## Greitis
+
+* Tekstūros yra WebP „mip atlasai“: analitiškai parenkamas lygis, todėl vaizdas
+  nemirguliuoja ir nėra siūlės ties 180°. Spalva, debesys, šviesos ir reljefas
+  laikomi atskiruose failuose (debesys ir šviesos pilki, šviesos ir reljefas
+  perpus mažesnės raiškos), todėl spalvos neišplaukia.
+* Įkeliama pakopomis: pirmas kadras rodomas iš 2K rinkinio (~1 MB, maždaug per
+  2 s), tada fone įkeliamas 4K (~3,8 MB). 8K (~13 MB) įkeliamas tik priartinus ir
+  tik pajėgiuose įrenginiuose (`space/gpu_caps*.dart`).
+* WebP pasirinktas vietoje AVIF: išmatavus failai buvo panašaus dydžio, o WebP
+  Flutter dekoduoja visose naršyklėse ir greičiau.
+* MapLibre (~1 MB) ir PMTiles skriptai įkeliami tik artinant link gatvių lygio.
+  Debesų plytelės gatvių lygiui (`web/tiles/clouds`, 512 px WebP su alfa,
+  4,7 MB, z0–3) iškerpamos iš tų pačių debesų (`tool/cloud_tiles.py`).
 
 ## Kaip išmėginti
 
@@ -64,7 +86,8 @@ sukurti rankiniu būdu: **Actions → Android APK → Run workflow**.
 | Palydovas (gatvių lygis) | Esri World Imagery | nemokama, reikia nurodyti šaltinį |
 | Variklis | MapLibre GL JS 5.24.1, PMTiles 4.5.0 (`web/vendor/`) | BSD-3 |
 
-Tekstūras iš šių šaltinių atkuria `tool/earth_textures.py` (numpy, Pillow, scipy).
+Tekstūras iš šių šaltinių atkuria `tool/earth_textures.py` (numpy, Pillow, scipy),
+debesų plyteles – `tool/cloud_tiles.py`.
 
 ## Architektūra
 
@@ -79,12 +102,13 @@ lib/
     │   ├── space_globe_view.dart   šeiderio gaublys: tekstūrų lygiai, gestai, sukimasis, skrydžiai
     │   ├── globe_camera.dart       perspektyvinė kamera (36,87° FOV), flyTo lankas
     │   ├── celestial.dart          GMST ir galaktinės koordinatės (žvaigždėms)
-    │   └── earth_textures.dart     4K → 8K tekstūrų įkėlimas
-    ├── closeup/                    gatvių lygis (web): MapLibre, Overture pastatai, naktiniai langai
+    │   └── earth_textures.dart     WebP pakopos 2K → 4K → 8K
+    ├── closeup/                    gatvių lygis (web): MapLibre, Overture pastatai, perėjimai
     ├── lighting/                   saulės fazės, prieblandos juostos
     └── widgets/                    HUD, LIVE, 00–24 slankiklis su haptika, greiti šuoliai
 shaders/earth.frag                  fizikinis Žemės ir atmosferos šeideris
 tool/earth_textures.py              tekstūrų atlasų generatorius
+tool/cloud_tiles.py                 debesų plytelės gatvių lygiui
 ```
 
 ## Toliau

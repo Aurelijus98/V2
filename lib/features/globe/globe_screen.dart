@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
@@ -153,6 +154,17 @@ class _GlobeScreenState extends ConsumerState<GlobeScreen> {
                 child: rail,
               ),
 
+            // Zoom buttons, right edge just above the time panel.
+            ValueListenableBuilder<EdgeInsets>(
+              valueListenable: _hudInsets,
+              builder: (context, insets, child) => Positioned(
+                right: system.right + _margin,
+                bottom: insets.bottom + _gap,
+                child: child!,
+              ),
+              child: _overlay(const _ZoomButtons()),
+            ),
+
             // Bottom controls.
             Positioned(
               left: system.left,
@@ -213,6 +225,43 @@ class _GlobeScreenState extends ConsumerState<GlobeScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Zoom in / out, for mice without a wheel and for one-handed phone use.
+/// Routed through the controller to whichever view owns the camera.
+class _ZoomButtons extends ConsumerWidget {
+  const _ZoomButtons();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    void zoom(double delta) {
+      HapticFeedback.selectionClick();
+      ref.read(globeControllerProvider.notifier).zoomBy(delta);
+    }
+
+    Widget button(IconData icon, String tooltip, double delta) => IconButton(
+      onPressed: () => zoom(delta),
+      tooltip: tooltip,
+      icon: Icon(icon, size: 22),
+      color: AppColors.textPrimary,
+      constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+      padding: EdgeInsets.zero,
+    );
+
+    return GlassPanel(
+      blurSigma: 12,
+      borderRadius: const BorderRadius.all(Radius.circular(22)),
+      padding: EdgeInsets.zero,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button(Icons.add_rounded, GlobeStrings.zoomIn, 1),
+          Container(width: 24, height: 0.8, color: AppColors.glassBorder),
+          button(Icons.remove_rounded, GlobeStrings.zoomOut, -1),
+        ],
       ),
     );
   }

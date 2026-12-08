@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
-import 'dart:math' as math;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/foundation.dart';
@@ -22,8 +21,12 @@ import 'maplibre_interop.dart';
 /// A close-up renderer and the widget that hosts it.
 typedef CloseupLayer = ({CloseupPort port, Widget widget});
 
-/// Web: MapLibre GL JS with satellite imagery, terrain, 3D buildings and a
-/// lit city at night, hosted in an [HtmlElementView] above the space view.
+/// Web: MapLibre GL JS with satellite imagery, terrain and 3D buildings,
+/// hosted in an [HtmlElementView] above the space view.
+///
+/// Nothing is downloaded until [CloseupPort.prepare]: the space view asks
+/// for it only when the camera nears the handover zoom or a flight starts,
+/// so the first screen loads just the globe.
 CloseupLayer? createCloseup({
   required ValueNotifier<GlobeCamera> camera,
   required ValueListenable<EdgeInsets> insets,
@@ -42,13 +45,137 @@ class _WebCloseup implements CloseupPort {
       ..height = '100%'
       ..opacity = '0'
       ..pointerEvents = 'none'
-      ..transition = 'opacity ${_fade.inMilliseconds}ms ease';
+      ..transition = 'opacity ${_fade.inMilliseconds}ms ease-in-out';
     ui_web.platformViewRegistry.registerViewFactory(
       _viewType,
       (int _) => _host,
     );
     _insets.addListener(_applyPadding);
+  }
+
+  static int _instances = 0;
+
+  /// Cross-fade between the space view and the map.
+  static const Duration _fade = Duration(milliseconds: 750);
+
+  /// Highest pitch MapLibre allows (degrees).
+  static const double _maxPitch = 75;
+
+  final ValueNotifier<GlobeCamera> _camera;
+  final ValueListenable<EdgeInsets> _insets;
+  final double _handoverZoom;
+  final String _viewType = 'aurora-closeup-${_instances++}';
+  final web.HTMLDivElement _host = web.HTMLDivElement();
+  final ValueNotifier<bool> _active = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _covered = ValueNotifier<bool>(false);
+  final Completer<void> _ready = Completer<void>();
+
+  MlMap? _map;
+  web.ResizeObserver? _resize;
+  Timer? _coverTimer;
+  Timer? _lightingTimer;
+  Timer? _loadFallback;
+  bool _prepared = false;
+  bool _scriptsLoaded = false;
+  bool _viewCreated = false;
+  bool _styleReady = false;
+  bool _disposed = false;
+
+  /// A programmatic camera move is running (no hand-back check).
+  bool _flying = false;
+
+  /// Straightening up before handing back to the space view.
+  bool _settling = false;
+  SceneLighting? _lighting;
+  SubsolarPoint? _subsolar;
+  double? _facadeLight;
+  String? _overtureRelease;
+
+  late final Widget widget = ValueListenableBuilder<bool>(
+    valueListenable: _active,
+    builder: (context, active, child) =>
+        IgnorePointer(ignoring: !active, child: child),
+    child: HtmlElementView(
+      viewType: _viewType,
+      onPlatformViewCreated: (_) {
+        _viewCreated = true;
+        _createWhenReady();
+      },
+    ),
+  );
+
+  @override
+  bool get available => _styleReady && !_disposed;
+
+  @override
+  ValueListenable<bool> get active => _active;
+
+  @override
+  ValueListenable<bool> get covered => _covered;
+
+  // ------------------------------------------------------------- creation
+
+  @override
+  void prepare() {
+    if (_prepared || _disposed) return;
+    _prepared = true;
+    unawaited(_loadScripts());
     unawaited(_findOvertureRelease());
+  }
+
+  @override
+  Future<bool> whenReady(Duration timeout) {
+    prepare();
+    return _ready.future
+        .then((_) => true)
+        .timeout(timeout, onTimeout: () => false);
+  }
+
+  /// MapLibre GL JS and the PMTiles reader, injected on first use (they
+  /// are ~1 MB that the space view never needs).
+  Future<void> _loadScripts() async {
+    final head = web.document.head;
+    if (head == null) return;
+    if (web.document.querySelector('link[data-aurora-maplibre]') == null) {
+      head.append(
+        web.HTMLLinkElement()
+          ..rel = 'stylesheet'
+          ..href = 'vendor/maplibre-gl/maplibre-gl.css'
+          ..setAttribute('data-aurora-maplibre', ''),
+      );
+    }
+    try {
+      await Future.wait(<Future<void>>[
+        if (!mapLibreAvailable) _script('vendor/maplibre-gl/maplibre-gl.js'),
+        if (!pmTilesAvailable) _script('vendor/pmtiles/pmtiles.js'),
+      ]);
+    } catch (_) {
+      return; // offline: the space view simply stays at its zoom limit
+    }
+    _scriptsLoaded = true;
+    _createWhenReady();
+  }
+
+  static Future<void> _script(String src) {
+    final done = Completer<void>();
+    final script = web.HTMLScriptElement()
+      ..src = src
+      ..async = true;
+    script
+      ..addEventListener(
+        'load',
+        ((web.Event _) {
+          if (!done.isCompleted) done.complete();
+        }).toJS,
+      )
+      ..addEventListener(
+        'error',
+        ((web.Event _) {
+          if (!done.isCompleted) done.completeError(StateError(src));
+        }).toJS,
+      );
+    web.document.head!.append(script);
+    return done.future;
   }
 
   /// Newest Overture release from its catalogue (old releases are removed
@@ -71,88 +198,32 @@ class _WebCloseup implements CloseupPort {
     _createWhenReady();
   }
 
-  static int _instances = 0;
-  static const Duration _fade = Duration(milliseconds: 450);
-
-  /// Highest pitch MapLibre allows (degrees).
-  static const double _maxPitch = 75;
-
-  final ValueNotifier<GlobeCamera> _camera;
-  final ValueListenable<EdgeInsets> _insets;
-  final double _handoverZoom;
-  final String _viewType = 'aurora-closeup-${_instances++}';
-  final web.HTMLDivElement _host = web.HTMLDivElement();
-  final ValueNotifier<bool> _active = ValueNotifier<bool>(false);
-  final ValueNotifier<bool> _covered = ValueNotifier<bool>(false);
-
-  MlMap? _map;
-  web.ResizeObserver? _resize;
-  Timer? _waitForLibrary;
-  Timer? _coverTimer;
-  Timer? _lightingTimer;
-  bool _styleReady = false;
-
-  /// A programmatic flight is running (no hand-back, no tilt limit).
-  bool _flying = false;
-  bool _disposed = false;
-  SceneLighting? _lighting;
-  SubsolarPoint? _subsolar;
-  bool? _nightBuildings;
-  String? _overtureRelease;
-
-  late final Widget widget = ValueListenableBuilder<bool>(
-    valueListenable: _active,
-    builder: (context, active, child) =>
-        IgnorePointer(ignoring: !active, child: child),
-    child: HtmlElementView(
-      viewType: _viewType,
-      onPlatformViewCreated: (_) => _createWhenReady(),
-    ),
-  );
-
-  @override
-  bool get available => _styleReady && !_disposed;
-
-  @override
-  ValueListenable<bool> get active => _active;
-
-  @override
-  ValueListenable<bool> get covered => _covered;
-
-  // ------------------------------------------------------------- creation
-
-  /// Creates the map once both the element and MapLibre GL JS (a deferred
-  /// script) are there, and the first lighting has arrived.
+  /// Creates the map once the element is in the page, the scripts and the
+  /// Overture release are known and the first lighting has arrived.
   void _createWhenReady() {
-    _waitForLibrary?.cancel();
-    if (_tryCreate()) return;
-    _waitForLibrary = Timer.periodic(const Duration(milliseconds: 250), (t) {
-      if (_tryCreate()) t.cancel();
-    });
-  }
-
-  bool _tryCreate() {
-    if (_disposed) return true;
-    if (_map != null) return true;
+    if (_disposed || _map != null) return;
     final lighting = _lighting;
     final subsolar = _subsolar;
     final release = _overtureRelease;
-    if (lighting == null ||
+    if (!_viewCreated ||
+        !_scriptsLoaded ||
+        lighting == null ||
         subsolar == null ||
-        release == null ||
-        !mapLibreAvailable ||
-        !pmTilesAvailable) {
-      return false;
+        release == null) {
+      return;
     }
     registerPmTilesProtocol();
     final cam = _camera.value;
     final lat = cam.center.latitude;
+    // Absolute URL: tile templates are not resolved against the page.
+    final cloudTiles = '${Uri.base.resolve('tiles/clouds/')}{z}/{x}/{y}.webp';
     final map = _map = MlMap(
       toJsObject(<String, Object?>{
         'style': CloseupStyle.document(
           lighting,
           subsolar,
           overtureRelease: release,
+          cloudTiles: cloudTiles,
         ),
         'center': <double>[cam.center.longitude, lat],
         'zoom': CloseupStyle.toMapLibreZoom(cam.zoom, lat),
@@ -166,10 +237,20 @@ class _WebCloseup implements CloseupPort {
         'canvasContextAttributes': <String, Object?>{'antialias': true},
       }) as JSObject..['container'] = _host,
     );
-    _nightBuildings = CloseupStyle.nightBuildings(lighting);
+    _facadeLight = CloseupStyle.facadeLight(lighting);
     map
       ..on('load', _onLoad.toJS)
-      ..on('styleimagemissing', _onImageMissing.toJS)
+      // 'load' waits for every first tile; on a slow network or GPU the
+      // style alone is enough to start (tiles stream in during the fade).
+      ..once(
+        'style.load',
+        ((MlEvent _) {
+          _loadFallback = Timer(
+            const Duration(seconds: 3),
+            () => _onLoad(null),
+          );
+        }).toJS,
+      )
       ..on('move', _onMove.toJS)
       // Missing tiles (404 past local imagery depth) are expected: keep them
       // out of the console instead of MapLibre's default error logging.
@@ -178,26 +259,14 @@ class _WebCloseup implements CloseupPort {
       ((JSArray<JSAny?> _, web.ResizeObserver _) => _map?.resize()).toJS,
     )..observe(_host);
     _applyPadding();
-    return true;
   }
 
-  void _onLoad(MlEvent _) {
+  void _onLoad(MlEvent? _) {
+    _loadFallback?.cancel();
+    if (_styleReady || _disposed) return;
     _styleReady = true;
     _flushLighting();
-  }
-
-  void _onImageMissing(MlEvent event) {
-    final map = _map;
-    if (map == null || event.id != CloseupStyle.windowPattern) return;
-    if (map.hasImage(CloseupStyle.windowPattern)) return;
-    const size = CloseupStyle.windowPatternSize;
-    map.addImage(
-      CloseupStyle.windowPattern,
-      <String, Object?>{'width': size, 'height': size}.jsify()! as JSObject
-        ..['data'] = CloseupStyle.windowPatternPixels().toJS,
-      // Twice the density: about one window row per storey.
-      toJsObject(<String, Object?>{'pixelRatio': 2}),
-    );
+    if (!_ready.isCompleted) _ready.complete();
   }
 
   void _applyPadding() {
@@ -214,36 +283,57 @@ class _WebCloseup implements CloseupPort {
 
   // --------------------------------------------------------------- camera
 
-  /// MapLibre zoom where the space view takes over again, at [lat].
-  double _handoverAt(double lat) =>
-      CloseupStyle.toMapLibreZoom(_handoverZoom, lat);
-
-  void _onMove(MlEvent event) {
+  void _onMove(MlEvent _) {
     final map = _map;
-    if (map == null || !_active.value) return;
+    if (map == null || !_active.value || _settling) return;
     final c = map.getCenter();
-    final zoom = map.getZoom();
-    final spaceZoom = CloseupStyle.toSpaceZoom(zoom, c.lat);
+    final spaceZoom = CloseupStyle.toSpaceZoom(map.getZoom(), c.lat);
 
     // Every move outside our own flights comes from the user (MapLibre does
     // not tag all gesture moves with their original DOM event).
-    if (!_flying) {
-      // Tilt opens up as the ground comes closer, and is gone by the time
-      // the space view takes over (it has no pitch).
-      final allowed = ((zoom - _handoverAt(c.lat) - 0.6) * 14).clamp(
-        0.0,
-        _maxPitch,
-      );
-      if (map.getPitch() > allowed + 0.5) map.setMaxPitch(allowed);
-      if (spaceZoom < _handoverZoom - 0.15) {
-        _exit(GeoPoint(c.lat, c.lng), spaceZoom);
-        return;
-      }
+    if (!_flying && spaceZoom < _handoverZoom - 0.08) {
+      _settleAndExit();
+      return;
     }
     _camera.value = GlobeCamera(
       center: GeoPoint(c.lat, _wrap(c.lng)),
       zoom: spaceZoom,
     );
+  }
+
+  /// Rising out of the map: level the camera (no tilt, north up, like the
+  /// space view) while still climbing, then cross-fade to the space view.
+  void _settleAndExit() {
+    final map = _map;
+    if (map == null || _settling) return;
+    _settling = true;
+    final c = map.getCenter();
+    final level = map.getPitch() < 0.5 && map.getBearing().abs() < 0.5;
+    void finish() {
+      _settling = false;
+      final after = map.getCenter();
+      _exit(
+        GeoPoint(after.lat, after.lng),
+        CloseupStyle.toSpaceZoom(map.getZoom(), after.lat),
+      );
+    }
+
+    if (level) {
+      finish();
+      return;
+    }
+    map
+      ..stop()
+      ..once('moveend', ((MlEvent _) => finish()).toJS)
+      ..easeTo(
+        toJsObject(<String, Object?>{
+          'pitch': 0,
+          'bearing': 0,
+          'zoom': CloseupStyle.toMapLibreZoom(_handoverZoom - 0.25, c.lat),
+          'duration': 900,
+          'essential': true,
+        }),
+      );
   }
 
   @override
@@ -278,7 +368,7 @@ class _WebCloseup implements CloseupPort {
     _setActive(false);
     _camera.value = GlobeCamera(
       center: GeoPoint(center.latitude, _wrap(center.longitude)),
-      zoom: math.min(spaceZoom, _handoverZoom - 0.15),
+      zoom: spaceZoom.clamp(GlobeCamera.minZoom, _handoverZoom - 0.08),
     );
   }
 
@@ -329,6 +419,28 @@ class _WebCloseup implements CloseupPort {
     return done.future;
   }
 
+  @override
+  void zoomBy(double delta) {
+    final map = _map;
+    if (map == null || !_active.value || _settling) return;
+    map.easeTo(
+      toJsObject(<String, Object?>{
+        'zoom': map.getZoom() + delta,
+        'duration': 380,
+      }),
+    );
+  }
+
+  @override
+  void panBy(Offset delta) {
+    final map = _map;
+    if (map == null || !_active.value || _settling) return;
+    map.panBy(
+      <double>[delta.dx, delta.dy].jsify()!,
+      toJsObject(<String, Object?>{'duration': 300}),
+    );
+  }
+
   // ------------------------------------------------------------- lighting
 
   @override
@@ -356,8 +468,13 @@ class _WebCloseup implements CloseupPort {
     void paint(String layer, String name, Object? value) =>
         map.setPaintProperty(layer, name, toJsObject(value));
 
-    CloseupStyle.satellitePaint(lighting)
-        .forEach((name, value) => paint(CloseupStyle.satellite, name, value));
+    final photo = CloseupStyle.satellitePaint(lighting);
+    for (final layer in <String>[
+      CloseupStyle.blueMarble,
+      CloseupStyle.satellite,
+    ]) {
+      photo.forEach((name, value) => paint(layer, name, value));
+    }
     paint(
       CloseupStyle.cityLights,
       'raster-opacity',
@@ -368,22 +485,11 @@ class _WebCloseup implements CloseupPort {
       'line-opacity',
       CloseupStyle.nightStreetsOpacity(lighting),
     );
-    final night = CloseupStyle.nightBuildings(lighting);
-    if (night != _nightBuildings) {
-      _nightBuildings = night;
-      for (final id in CloseupStyle.dayBuildings) {
-        map.setLayoutProperty(
-          id,
-          'visibility',
-          (night ? 'none' : 'visible').toJS,
-        );
-      }
-      for (final id in CloseupStyle.nightBuildingLayers) {
-        map.setLayoutProperty(
-          id,
-          'visibility',
-          (night ? 'visible' : 'none').toJS,
-        );
+    final facadeLight = CloseupStyle.facadeLight(lighting);
+    if (facadeLight != _facadeLight) {
+      _facadeLight = facadeLight;
+      for (final id in CloseupStyle.buildingLayers) {
+        paint(id, 'fill-extrusion-color', CloseupStyle.buildingColor(lighting));
       }
     }
     map
@@ -400,9 +506,9 @@ class _WebCloseup implements CloseupPort {
   void dispose() {
     _disposed = true;
     _insets.removeListener(_applyPadding);
-    _waitForLibrary?.cancel();
     _coverTimer?.cancel();
     _lightingTimer?.cancel();
+    _loadFallback?.cancel();
     _resize?.disconnect();
     _map?.remove();
     _map = null;
