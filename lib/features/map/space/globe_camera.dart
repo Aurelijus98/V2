@@ -135,10 +135,10 @@ class GlobeCamera {
     final target = unproject(anchor, viewport, padding: padding);
     var result = withZoom(nextZoom);
     if (target == null) return result;
-    // Two quick pan corrections keep the anchor locked within < 0.2 px without
-    // overshooting near the limb or poles.
+    // Up to 6 tiny pan corrections converge to < 0.25 px even on large zoom
+    // jumps while exiting early if the residual stops shrinking near a pole.
     var bestDist = double.infinity;
-    for (var i = 0; i < 2; i++) {
+    for (var i = 0; i < 6; i++) {
       final projected = result.project(target, viewport, padding: padding);
       if (projected == null) break;
       final delta = anchor - projected;
