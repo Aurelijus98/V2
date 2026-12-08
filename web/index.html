@@ -23,12 +23,23 @@
   <link rel="preload" href="assets/assets/earth/low_relief.webp" as="fetch" crossorigin>
   <link rel="preload" href="assets/assets/earth/stars_low.webp" as="fetch" crossorigin>
   <!-- Street-level hosts: connections ready before the first flight.
-       MapLibre GL JS v6 and PMTiles v4 are loaded on demand by maplibre_web. -->
+       MapLibre GL JS v6 and PMTiles v4 come from this site (web/vendor),
+       loaded on demand by js/aurora_maplibre.js before the first map. -->
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="preconnect" href="https://tiles.overturemaps.org" crossorigin>
   <link rel="preconnect" href="https://tiles.mapterhorn.com" crossorigin>
   <link rel="preconnect" href="https://gibs.earthdata.nasa.gov" crossorigin>
   <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+  <script>
+    // If the bundled loader is not used, the maplibre package still takes
+    // MapLibre GL JS and PMTiles from this site, not a CDN.
+    window.flutterMapLibre = {
+      maplibreGlBaseUrl: 'vendor/maplibre-gl/',
+      pmtilesBaseUrl: 'vendor/pmtiles/',
+    };
+  </script>
+  <script src="js/aurora_tiles.js" defer></script>
+  <script src="js/aurora_maplibre.js" defer></script>
   <script>
     // Request discrete/high-performance GPU for every WebGL context.
     (function () {

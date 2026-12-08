@@ -115,9 +115,12 @@ class GlobeCamera {
     final vz = roZ + rdz * t;
 
     final camBasis = basis;
-    final wx = vx * camBasis.east.x + vy * camBasis.north.x + vz * camBasis.up.x;
-    final wy = vx * camBasis.east.y + vy * camBasis.north.y + vz * camBasis.up.y;
-    final wz = vx * camBasis.east.z + vy * camBasis.north.z + vz * camBasis.up.z;
+    final wx =
+        vx * camBasis.east.x + vy * camBasis.north.x + vz * camBasis.up.x;
+    final wy =
+        vx * camBasis.east.y + vy * camBasis.north.y + vz * camBasis.up.y;
+    final wz =
+        vx * camBasis.east.z + vy * camBasis.north.z + vz * camBasis.up.z;
 
     final lat = math.asin(wz.clamp(-1.0, 1.0)) / _toRad;
     final lng = math.atan2(wy, wx) / _toRad;

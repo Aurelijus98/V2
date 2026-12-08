@@ -21,6 +21,13 @@ abstract final class AuroraMapStyle {
   static const String blueMarble = 'blue-marble';
   static const String clouds = 'clouds';
   static const String satellite = 'satellite';
+
+  /// The same photo at low resolution under it: where a sharp tile is
+  /// still loading, a soft copy of the same imagery shows instead of the
+  /// background (no patchwork while zooming or panning).
+  static const String satelliteLow = 'satellite-low';
+  static const int satelliteLowMaxZoom = 9;
+  static const String cityLabels = 'city-labels';
   static const String terrainHillshade = 'terrain-hillshade';
   static const String cityLights = 'city-lights';
   static const String nightStreets = 'night-streets';
@@ -150,6 +157,12 @@ abstract final class AuroraMapStyle {
         'tileSize': imageryTileSize(retina: retina),
         'maxzoom': 19,
       },
+      satelliteLow: <String, Object?>{
+        'type': 'raster',
+        'tiles': <String>[satelliteTiles],
+        'tileSize': 256,
+        'maxzoom': satelliteLowMaxZoom,
+      },
       cityLights: <String, Object?>{
         'type': 'raster',
         'tiles': <String>[
@@ -199,6 +212,18 @@ abstract final class AuroraMapStyle {
         'paint': <String, Object?>{
           ...satellitePaintJson(lighting),
           'raster-fade-duration': 300,
+        },
+      },
+      // Above the underlay's own zoom only: below it both would load the
+      // same tiles.
+      <String, Object?>{
+        'id': satelliteLow,
+        'type': 'raster',
+        'source': satelliteLow,
+        'minzoom': satelliteLowMaxZoom + 1.0,
+        'paint': <String, Object?>{
+          ...satellitePaintJson(lighting),
+          'raster-fade-duration': 0,
         },
       },
       <String, Object?>{
@@ -411,6 +436,96 @@ abstract final class AuroraMapStyle {
             5.5,
             1,
             8.0,
+            0,
+          ],
+        },
+      },
+      // City and town names, written lightly: the biggest from the country
+      // view, smaller towns closer in (the tiles bring them in), gone at
+      // street level.
+      <String, Object?>{
+        'id': cityLabels,
+        'type': 'symbol',
+        'source': 'osm',
+        'source-layer': 'place',
+        'minzoom': 4,
+        'maxzoom': 14.5,
+        'filter': <Object?>[
+          'in',
+          <Object?>['get', 'class'],
+          <Object?>[
+            'literal',
+            <String>['city', 'town'],
+          ],
+        ],
+        'layout': <String, Object?>{
+          'text-field': <Object?>[
+            'coalesce',
+            <Object?>['get', 'name:lt'],
+            <Object?>['get', 'name_en'],
+            <Object?>['get', 'name'],
+          ],
+          'text-font': <String>['Noto Sans Regular'],
+          'text-letter-spacing': 0.04,
+          'text-size': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            4,
+            <Object?>[
+              'case',
+              <Object?>[
+                '<=',
+                <Object?>[
+                  'coalesce',
+                  <Object?>['get', 'rank'],
+                  10,
+                ],
+                3,
+              ],
+              11.5,
+              10,
+            ],
+            10,
+            <Object?>[
+              'case',
+              <Object?>[
+                '<=',
+                <Object?>[
+                  'coalesce',
+                  <Object?>['get', 'rank'],
+                  10,
+                ],
+                3,
+              ],
+              15,
+              12.5,
+            ],
+          ],
+          'text-max-width': 8,
+          'text-padding': 8,
+          'symbol-sort-key': <Object?>[
+            'coalesce',
+            <Object?>['get', 'rank'],
+            10,
+          ],
+        },
+        'paint': <String, Object?>{
+          'text-color': 'rgba(255, 252, 246, 0.82)',
+          'text-halo-color': 'rgba(0, 0, 0, 0.42)',
+          'text-halo-width': 1.1,
+          'text-halo-blur': 1.4,
+          'text-opacity': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            4,
+            0,
+            4.8,
+            0.9,
+            12.5,
+            0.9,
+            14.5,
             0,
           ],
         },

@@ -7,14 +7,23 @@ Fotorealistinis 3D gaublys ir 3D miestų žemėlapis **Android APK, iOS ir Web**
 * **3D kosminis gaublys (orbita, zoom ≤ 3,4):** grynas GPU fragment šeideris (`shaders/earth.frag`) per **Impeller** (Android Vulkan/OpenGL ES, iOS Metal) ir CanvasKit/WebGL naršyklėje. NASA Blue/Black Marble, 8K debesys, fizikinė Rayleigh + Mie + ozono atmosfera, Paukščių Takas, švelnios šalių sienos (`0.15–0.35`) ir didžiųjų raidžių lietuviški šalių pavadinimai piešiami tiesiai ant drobės.
 * **3D miestai ir gatvių lygis (zoom > 3,4):** oficialus **`maplibre: ^0.4.1`** paketas:
   * **Android / iOS / Desktop:** grynas **MapLibre Native C++** per FFI tiesiai į Flutter `Texture` (Vulkan / OpenGL ES / Metal), be WebView.
-  * **Web:** automatiškai naudoja **MapLibre GL JS v6** + PMTiles iš to paties Dart kodo.
+  * **Web:** **MapLibre GL JS v6.21** + PMTiles 4.5 iš to paties Dart kodo, laikomi pačioje svetainėje (`web/vendor`, be CDN). `web/js/aurora_maplibre.js` juos įkelia prieš pirmą žemėlapį ir prideda tai, ko paketas nedaro (žr. *Greitis*). Žemėlapį galima pakreipti iki 75° (telefonuose – 60°).
   * **Šaltiniai (100 % nemokami):** Esri World Imagery, Mapterhorn DEM reljefas (`hillshade` + 3D reljefas web'e), OpenFreeMap vektorinės plytelės (keliai, vanduo, parkai, naktinės šviečiančios gatvės, šalių sienos ir pavadinimai), Overture Maps 3D pastatai (`pmtiles://`).
 * **Suderinta sutemų kreivė:** žemė, vanduo ir 3D pastatai temsta sklandžiai ir sinchroniškai, o fasadai išlaiko subtilų naktinį švytėjimą (netampa juodi, kol žemė dar šviesi). Visi stiliaus atnaujinimai siunčiami atominiu `style.batch(...)`.
 * **Jokių `BackdropFilter` (blur) virš žemėlapio:** visi valdikliai naudoja švarius tamsius pusiau permatomus paviršius (`Color(0xD60C0E12)` / `Color(0xEA090B0F)`), kad palaikytų 60–120 FPS.
 
+## Greitis (web)
+
+* **Flutter → WebAssembly (Skwasm):** pirmas kadras ~1 s greičiau (1,5 s vietoj 2,5 s), mažiau atminties. Naršyklės be WasmGC automatiškai gauna JavaScript versiją su CanvasKit. Impeller naršyklėje nenaudojamas.
+* **Be „pusė taip, pusė taip“:** po ryškia nuotrauka visada guli ta pati nuotrauka žema raiška (Esri z9, visose platformose), tad kol ryški plytelė kraunasi, matosi neryškus tas pats vaizdas, o ne fonas ar kitos spalvos lopai.
+* **Krovimas iš anksto (`web/js/aurora_tiles.js`):** judant pagal paskutinį judesį numatomas vaizdas po ~0,8 s, ir jo plytelės (nuotrauka, reljefas, gatvės, pastatai) siunčiamos žemu prioritetu. Sustojus atsisiunčiamas žiedas aplink vaizdą ir du lygiai žemiau, todėl patraukus ar atitolinus tuščių plytelių nėra.
+* **Skrydis:** vos paspaudus kraunamos tikslo plytelės (nuotrauka z6–14, reljefas, gatvės), Overture pastatai aplink tikslą skaitomi į atmintį, o paslėptas žemėlapis jau stovi galutiniame vaizde: atskridus pastatai neiššoka.
+* **Perėjimas iš kosmoso:** žemėlapis perima kamerą tik turėdamas visas vaizdo plyteles (arba po 0,7 s); tol gaublys artėja toliau.
+
 ## Funkcionalumas
 
 * **Laiko juosta (`lib/features/timeline/`):** realaus laiko `LIVE` režimas, **`Play / Pause` (Timelapse)** 24 val. paros animacija, saulės aukščio gradiento slankiklis su haptika, kompaktiška tamsi viršutinė juosta su sutrumpinta laiko zona (`EET +2`, `CET +1`, `JST +9`).
+* **Miestų pavadinimai:** priartinus prie šalies lengvai užrašomi miestai (OSM `name:lt`, jei yra): pirma didieji, artinant – mažesni, gatvių lygyje nublanksta.
 * **Kompaktiškas attribution:** `i` mygtukas dešinėje (niekada nesikerta su laiko juosta).
 * **Tikslus liečiamasis priartinimas:** *pinch-to-zoom* ir pelės ratukas priartina tiksliai ties pirštų / žymeklio tašku be jokių atsitiktinių slydimų į ašigalius, o gaublys visada išlieka ekrano centre.
 
@@ -65,6 +74,6 @@ flutter build apk --release
 # iOS (MapLibre Native C++ Metal, iOS 15+, Swift Package Manager)
 flutter build ios --release
 
-# Web (MapLibre GL JS v6 + PMTiles iš to paties kodo)
-flutter build web --release --no-web-resources-cdn
+# Web (WebAssembly + MapLibre GL JS v6 ir PMTiles iš web/vendor)
+flutter build web --wasm --release --no-web-resources-cdn
 ```

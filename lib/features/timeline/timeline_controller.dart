@@ -21,9 +21,7 @@ final clockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 /// Timeline & sun state: camera focus, simulated instant, LIVE mode,
 /// Play/Pause timelapse, solar day & scene lighting.
 final timelineControllerProvider =
-    NotifierProvider<TimelineController, TimelineState>(
-      TimelineController.new,
-    );
+    NotifierProvider<TimelineController, TimelineState>(TimelineController.new);
 
 /// Owns the globe's time model and pushes lighting/night updates imperatively
 /// to the attached [MapScenePort] so the map widget tree never rebuilds on
@@ -101,7 +99,9 @@ class TimelineController extends Notifier<TimelineState> {
       0,
       second.clamp(0, Duration.secondsPerDay - 1),
     ).toUtc();
-    if (!current.isLive && !current.isPlaying && instant == current.instantUtc) {
+    if (!current.isLive &&
+        !current.isPlaying &&
+        instant == current.instantUtc) {
       return;
     }
     _emit(

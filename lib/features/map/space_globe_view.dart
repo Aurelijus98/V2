@@ -63,12 +63,7 @@ class AuroraMapScene extends ChangeNotifier implements MapScenePort {
     double pitch = 56,
     double bearing = 0,
   }) =>
-      flightHandler?.call(
-        target,
-        zoom: zoom,
-        pitch: pitch,
-        bearing: bearing,
-      ) ??
+      flightHandler?.call(target, zoom: zoom, pitch: pitch, bearing: bearing) ??
       Future<void>.value();
 
   @override
@@ -85,11 +80,7 @@ class AuroraMapScene extends ChangeNotifier implements MapScenePort {
 ///    Overture 3D buildings, OpenFreeMap streets, Mapterhorn DEM hillshade, and
 ///    synchronized twilight lighting.
 class AuroraMapView extends ConsumerStatefulWidget {
-  const AuroraMapView({
-    super.key,
-    required this.ornamentInsets,
-    this.camera,
-  });
+  const AuroraMapView({super.key, required this.ornamentInsets, this.camera});
 
   final ValueListenable<EdgeInsets> ornamentInsets;
   final ValueNotifier<GlobeCamera>? camera;
@@ -153,6 +144,12 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   Timer? _ultraTimer;
   Timer? _warmTimer;
   Timer? _preloadTimer;
+
+  /// When the camera went past the limit with the map available.
+  Duration? _pastLimitSince;
+
+  /// Longest wait past the limit for the map's tiles.
+  static const Duration _handoverPatience = Duration(milliseconds: 700);
 
   late final MapLibreCloseupController _closeup;
   bool _closeupMounted = false;
@@ -383,9 +380,9 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _closeup.enter(_camera.value);
   }
 
+  /// Past the limit the next frame hands over (once the map has its tiles).
   void _setCamera(GlobeCamera requested) {
     _camera.value = _clampZoom(requested);
-    if (requested.zoom > AuroraMapView.maxSpaceZoom + 0.01) _handOver();
   }
 
   // ----------------------------------------------------- fit, spin, inertia
@@ -444,7 +441,17 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       }
     }
 
-    if (cam.zoom > AuroraMapView.maxSpaceZoom + 0.01 && _closeup.available) {
+    // Past the limit (zoomed on while the map was loading): hand over as
+    // soon as the street map has its tiles, mid-zoom included; the globe
+    // keeps zooming meanwhile, but not for long.
+    final pastLimit =
+        cam.zoom > AuroraMapView.maxSpaceZoom + 0.01 && _closeup.available;
+    if (!pastLimit) _pastLimitSince = null;
+    final since = pastLimit ? (_pastLimitSince ??= elapsed) : elapsed;
+    if (pastLimit &&
+        (_closeup.settled ||
+            elapsed - since > _handoverPatience ||
+            cam.zoom >= _zoomLimit - 0.02)) {
       _camera.value = cam;
       _handOver();
       final rest = (target ?? cam.zoom) - cam.zoom;
@@ -678,7 +685,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _zoomAnchor = null;
     _flightNeedsCloseup = true;
     _updateCloseupMount();
-    _closeup.prepare();
+    _closeup.prefetch(target, zoom: zoom, pitch: pitch, bearing: bearing);
     try {
       final arrived = await _animateTo(
         GlobeCamera(

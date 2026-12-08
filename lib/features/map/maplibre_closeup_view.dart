@@ -12,6 +12,7 @@ import 'aurora_map_style.dart';
 import 'lighting/night_overlay.dart';
 import 'lighting/scene_lighting.dart';
 import 'space/globe_camera.dart';
+import 'web/aurora_web.dart';
 
 /// Unified street-level & 3D city renderer powered by the official `maplibre`
 /// Flutter package:
@@ -28,7 +29,10 @@ class MapLibreCloseupController {
   }
 
   static const Duration fadeDuration = Duration(milliseconds: 620);
-  static const double maxPitch = 60.0;
+
+  /// Steeper on the web, towards the horizon (the terrain and sky are
+  /// there); MapLibre Native keeps a lighter view.
+  static const double maxPitch = kIsWeb ? 75.0 : 60.0;
 
   final ValueNotifier<GlobeCamera> _camera;
   final ValueListenable<EdgeInsets> _insets;
@@ -52,6 +56,9 @@ class MapLibreCloseupController {
   String? _overtureRelease;
 
   bool _prepared = false;
+
+  /// Web: the bundled MapLibre GL JS is in place (the style waits for it).
+  bool _engineLoaded = !kIsWeb;
   bool _styleReady = false;
   bool _flying = false;
   bool _settling = false;
@@ -66,6 +73,75 @@ class MapLibreCloseupController {
     if (_prepared || _disposed) return;
     _prepared = true;
     unawaited(_discoverOvertureRelease());
+    if (!_engineLoaded) {
+      unawaited(
+        loadBundledMapLibre(<String, Object?>{
+          'satellite': AuroraMapStyle.satelliteTiles,
+          'dem': AuroraMapStyle.demTiles,
+          // Tiles fetched ahead of the camera's motion (aurora_tiles.js).
+          'watch': <Map<String, Object?>>[
+            <String, Object?>{'id': AuroraMapStyle.satellite, 'limit': 3},
+            <String, Object?>{'id': AuroraMapStyle.satelliteLow, 'limit': 1},
+            <String, Object?>{
+              'id': AuroraMapStyle.demSource,
+              'terrain': true,
+              'limit': 2,
+              'cap': 12,
+            },
+            <String, Object?>{'id': 'osm', 'limit': 2, 'cap': 16},
+            <String, Object?>{
+              'id': AuroraMapStyle.overture,
+              'minZoom': 13,
+              'limit': 2,
+              'cap': 9,
+            },
+          ],
+        }).whenComplete(() {
+          _engineLoaded = true;
+          _buildInitialStyleIfReady();
+        }),
+      );
+    }
+  }
+
+  /// The hidden map has every tile of its view: a handover now shows a
+  /// finished picture, not one still filling in.
+  bool get settled => available && mapTilesSettled();
+
+  /// Ahead of a flight: warms the destination's tiles and, once the map
+  /// exists, keeps it (hidden) at the final view so terrain and buildings
+  /// are there on arrival; near the end the globe moves it to the handover.
+  void prefetch(
+    GeoPoint target, {
+    required double zoom,
+    required double pitch,
+    required double bearing,
+  }) {
+    prepare();
+    final release = _overtureRelease;
+    prefetchDestination(<String, Object?>{
+      'lng': target.longitude,
+      'lat': target.latitude,
+      if (release != null)
+        'overture': AuroraMapStyle.overtureBuildings(release),
+    });
+    unawaited(
+      whenReady(const Duration(seconds: 20)).then((ready) {
+        final controller = _controller;
+        if (!ready || controller == null || active.value || _disposed) return;
+        unawaited(
+          controller.moveCamera(
+            CameraUpdate.position(
+              center: Geographic(lon: target.longitude, lat: target.latitude),
+              zoom: zoom,
+              pitch: pitch.clamp(0.0, maxPitch),
+              bearing: bearing,
+              padding: _insets.value,
+            ),
+          ),
+        );
+      }),
+    );
   }
 
   Future<bool> whenReady(Duration timeout) {
@@ -97,7 +173,7 @@ class MapLibreCloseupController {
   }
 
   void _buildInitialStyleIfReady() {
-    if (_disposed || _styleJson.value != null) return;
+    if (_disposed || _styleJson.value != null || !_engineLoaded) return;
     final lighting = _lighting;
     final subsolar = _subsolar;
     final release = _overtureRelease;
@@ -340,6 +416,7 @@ class MapLibreCloseupController {
     style.batch(() {
       for (final id in const <String>[
         AuroraMapStyle.blueMarble,
+        AuroraMapStyle.satelliteLow,
         AuroraMapStyle.satellite,
       ]) {
         final layer = style.layers[id];
@@ -355,9 +432,7 @@ class MapLibreCloseupController {
       final hillshade = style.layers[AuroraMapStyle.terrainHillshade];
       if (hillshade is HillshadeStyleLayer) {
         hillshade
-          ..illuminationDirection = RawValue<List<num>>(
-            lighting.azimuth % 360,
-          )
+          ..illuminationDirection = RawValue<List<num>>(lighting.azimuth % 360)
           ..exaggeration = Literal<num>(
             AuroraMapStyle.hillshadeExaggeration(lighting),
           );

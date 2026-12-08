@@ -140,7 +140,10 @@ class GlobeOverlayPainter extends CustomPainter {
           color: Color.fromRGBO(255, 250, 240, 0.80 * alpha),
           shadows: <Shadow>[
             Shadow(blurRadius: 8, color: Color.fromRGBO(0, 0, 0, 0.62 * alpha)),
-            Shadow(blurRadius: 2.5, color: Color.fromRGBO(0, 0, 0, 0.42 * alpha)),
+            Shadow(
+              blurRadius: 2.5,
+              color: Color.fromRGBO(0, 0, 0, 0.42 * alpha),
+            ),
           ],
         ),
       ),

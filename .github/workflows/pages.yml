@@ -25,9 +25,12 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      # Self-contained build (CanvasKit, fonts, shader, texture): no CDN at runtime.
-      # web/index.html has no <base>, so it works from /<repo>/ as-is.
-      - run: flutter build web --release --no-web-resources-cdn
+      # Self-contained build (renderers, fonts, shader, texture, MapLibre GL
+      # JS): no CDN at runtime. WebAssembly with the Skwasm renderer where the
+      # browser has WasmGC (about a second sooner to the first frame), else
+      # JavaScript with CanvasKit. web/index.html has no <base>, so it works
+      # from /<repo>/ as-is.
+      - run: flutter build web --wasm --release --no-web-resources-cdn
       - if: github.ref == 'refs/heads/main'
         uses: actions/configure-pages@v5
       - if: github.ref == 'refs/heads/main'

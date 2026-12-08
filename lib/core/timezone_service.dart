@@ -51,7 +51,9 @@ class TimeZoneInfo {
     final abs = totalMinutes.abs();
     final h = abs ~/ 60;
     final m = abs % 60;
-    final offset = m == 0 ? '$sign$h' : '$sign$h:${m.toString().padLeft(2, '0')}';
+    final offset = m == 0
+        ? '$sign$h'
+        : '$sign$h:${m.toString().padLeft(2, '0')}';
 
     final abbr = zone.abbreviation.trim();
     final isNumericAbbr =

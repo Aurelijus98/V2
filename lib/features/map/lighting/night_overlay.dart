@@ -73,10 +73,7 @@ abstract final class NightOverlay {
         },
     ];
 
-    return <String, Object?>{
-      'type': 'FeatureCollection',
-      'features': features,
-    };
+    return <String, Object?>{'type': 'FeatureCollection', 'features': features};
   }
 
   static List<List<double>> _capRing(double lat, double lng, double radius) {

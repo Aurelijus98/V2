@@ -35,11 +35,7 @@ final auroraMapLayerProvider = Provider<AuroraMapLayerBuilder>(
 /// + 24h gradient scrubber + LIVE), with the 3D Earth strictly centered on
 /// every screen size.
 class AuroraHomeScreen extends ConsumerStatefulWidget {
-  const AuroraHomeScreen({
-    super.key,
-    this.sideRail,
-    this.bottomDock,
-  });
+  const AuroraHomeScreen({super.key, this.sideRail, this.bottomDock});
 
   /// Optional extra vertical rail on the right edge (between HUD and controls).
   final Widget? sideRail;
@@ -86,10 +82,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
     ),
   );
 
-  void _publishInsets({
-    required EdgeInsets system,
-    bool defer = false,
-  }) {
+  void _publishInsets({required EdgeInsets system, bool defer = false}) {
     // Symmetric insets guarantee the 3D globe and MapLibre camera stay dead
     // center (viewport.width / 2, viewport.height / 2) on every screen size.
     final horizontal = math.max(system.left, system.right);
