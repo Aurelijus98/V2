@@ -15,6 +15,38 @@
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="manifest" href="manifest.json">
+  <!-- First-frame textures and the globe shader download alongside the
+       engine instead of after it (same requests Flutter makes later). -->
+  <link rel="preload" href="assets/shaders/earth.frag" as="fetch" crossorigin>
+  <link rel="preload" href="assets/assets/earth/low_color.webp" as="fetch" crossorigin>
+  <link rel="preload" href="assets/assets/earth/low_clouds.webp" as="fetch" crossorigin>
+  <link rel="preload" href="assets/assets/earth/low_lights.webp" as="fetch" crossorigin>
+  <link rel="preload" href="assets/assets/earth/low_relief.webp" as="fetch" crossorigin>
+  <link rel="preload" href="assets/assets/earth/stars_low.webp" as="fetch" crossorigin>
+  <!-- Street-level hosts: connections ready before the first flight. -->
+  <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+  <link rel="preconnect" href="https://tiles.overturemaps.org" crossorigin>
+  <link rel="preconnect" href="https://tiles.mapterhorn.com" crossorigin>
+  <link rel="preconnect" href="https://gibs.earthdata.nasa.gov" crossorigin>
+  <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+  <script>
+    // Ask for the fast GPU (discrete card on laptops with two) for every
+    // WebGL context: the Flutter globe and the MapLibre street view.
+    (function () {
+      function patch(proto) {
+        if (!proto || !proto.getContext) return;
+        var get = proto.getContext;
+        proto.getContext = function (type, attrs) {
+          if (type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl') {
+            attrs = Object.assign({ powerPreference: 'high-performance' }, attrs || {});
+          }
+          return get.call(this, type, attrs);
+        };
+      }
+      patch(window.HTMLCanvasElement && HTMLCanvasElement.prototype);
+      patch(window.OffscreenCanvas && OffscreenCanvas.prototype);
+    })();
+  </script>
   <style>
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
     #boot {

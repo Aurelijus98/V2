@@ -15,6 +15,27 @@ extension type _PmTilesProtocol._(JSObject _) implements JSObject {
   external JSFunction get tile;
 }
 
+@JS('maplibregl.setWorkerCount')
+external void _setWorkerCount(int count);
+
+@JS('maplibregl.setMaxParallelImageRequests')
+external void _setMaxParallelImageRequests(int count);
+
+bool _tuned = false;
+
+/// Before the first map: tile parsing on more CPU cores (MapLibre's
+/// default is half of them, at most 6) and more image tiles in flight.
+void tuneMapLibre({required int cores, required bool desktop}) {
+  if (_tuned) return;
+  _tuned = true;
+  try {
+    _setWorkerCount((cores - 2).clamp(2, 8));
+    _setMaxParallelImageRequests(desktop ? 32 : 20);
+  } catch (_) {
+    // Older builds without these switches: keep the defaults.
+  }
+}
+
 @JS('maplibregl.addProtocol')
 external void _addProtocol(String name, JSFunction loader);
 

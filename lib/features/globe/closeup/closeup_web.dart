@@ -212,6 +212,12 @@ class _WebCloseup implements CloseupPort {
         release == null) {
       return;
     }
+    final navigator = web.window.navigator;
+    final dpr = web.window.devicePixelRatio;
+    tuneMapLibre(
+      cores: navigator.hardwareConcurrency,
+      desktop: !navigator.userAgent.contains('Mobi'),
+    );
     registerPmTilesProtocol();
     final cam = _camera.value;
     final lat = cam.center.latitude;
@@ -234,7 +240,13 @@ class _WebCloseup implements CloseupPort {
         'renderWorldCopies': false,
         'fadeDuration': 180,
         'maxTileCacheZoomLevels': 6,
-        'canvasContextAttributes': <String, Object?>{'antialias': true},
+        // Past 2× the extra pixels cost GPU time without visible gain, and
+        // on high-density screens edges are smooth without MSAA.
+        'pixelRatio': dpr.clamp(1.0, 2.0),
+        'canvasContextAttributes': <String, Object?>{
+          'antialias': dpr < 2,
+          'powerPreference': 'high-performance',
+        },
       }) as JSObject..['container'] = _host,
     );
     _facadeLight = CloseupStyle.facadeLight(lighting);

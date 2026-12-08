@@ -61,6 +61,18 @@ grupėms ir pokalbiams.
 * Įkeliama pakopomis: pirmas kadras rodomas iš 2K rinkinio (~1 MB, maždaug per
   2 s), tada fone įkeliamas 4K (~3,8 MB). 8K (~13 MB) įkeliamas tik priartinus ir
   tik pajėgiuose įrenginiuose (`space/gpu_caps*.dart`).
+* Pirmo kadro tekstūros ir šeideris siunčiami kartu su Flutter varikliu
+  (`preload` `web/index.html`), o ne po jo. 8K įkeliamas tik kamerai kurį laiką
+  pabuvus arti orbitoje, niekada skrydžio metu ir ne prie gatvių lygio, kad
+  nekonkuruotų su žemėlapio plytelėmis.
+* GPU: visi WebGL kontekstai (gaublys ir MapLibre) prašo
+  `powerPreference: high-performance`, todėl nešiojamuosiuose kompiuteriuose su
+  dviem vaizdo plokštėmis naudojama galingoji. MapLibre piešia ne daugiau nei 2×
+  raiška, o MSAA įjungiamas tik ekranuose, kurių tankis mažesnis nei 2×.
+* CPU: MapLibre plyteles apdoroja daugiau gijų (branduoliai − 2, iki 8),
+  kompiuteryje lygiagrečiai siunčiama iki 32 paveikslėlių plytelių. Gatvių lygio
+  skriptai iš anksto parsiunčiami fone, o prie plytelių serverių jungiamasi iš
+  anksto (`preconnect`).
 * WebP pasirinktas vietoje AVIF: išmatavus failai buvo panašaus dydžio, o WebP
   Flutter dekoduoja visose naršyklėse ir greičiau.
 * MapLibre (~1 MB) ir PMTiles skriptai įkeliami tik artinant link gatvių lygio.

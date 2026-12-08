@@ -136,6 +136,8 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
   ui.FragmentShader? _shader;
   EarthTextures? _textures;
   bool _ultraRequested = false;
+  Timer? _ultraTimer;
+  Timer? _warmTimer;
 
   /// Street-level map past [SpaceGlobeView.maxZoom] (web only for now).
   CloseupLayer? _closeup;
@@ -184,6 +186,8 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
     _closeupActive.removeListener(_onCloseupActive);
     _scene.removeListener(_forwardLighting);
     _preloadTimer?.cancel();
+    _ultraTimer?.cancel();
+    _warmTimer?.cancel();
     _closeup?.port.dispose();
     if (widget.camera == null) _camera.dispose();
     _instant.dispose();
@@ -222,21 +226,47 @@ class _SpaceGlobeViewState extends ConsumerState<SpaceGlobeView>
       setState(() => _textures = high);
       low.dispose();
       _maybeLoadUltra();
+      // Street-level scripts (~1 MB) while nothing else is loading, so the
+      // first flight or zoom-in does not wait for them.
+      _warmTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted) _closeup?.port.prepare();
+      });
     } catch (error) {
       if (mounted) _controller.reportSceneError('$error');
     }
   }
 
-  /// 8K only on demand: close orbit, a capable device, the 4K set in place.
-  void _maybeLoadUltra() {
+  /// 8K only on demand: a capable device, the 4K set in place and the
+  /// camera resting in close orbit for a moment. Never during flights or
+  /// near the street-level handover, where it would compete with the
+  /// map's tiles for bandwidth and the GPU upload would stutter.
+  bool get _ultraWanted {
     final current = _textures;
-    if (_ultraRequested ||
-        current == null ||
-        current.tier != EarthTextureTier.high ||
-        _camera.value.zoom < _ultraZoom ||
-        !EarthTextures.ultraAllowed) {
+    final zoom = _camera.value.zoom;
+    return !_ultraRequested &&
+        current != null &&
+        current.tier == EarthTextureTier.high &&
+        zoom >= _ultraZoom &&
+        zoom < _closeupMountZoom &&
+        !_closeupMounted &&
+        !_flightNeedsCloseup &&
+        EarthTextures.ultraAllowed;
+  }
+
+  void _maybeLoadUltra() {
+    if (!_ultraWanted) {
+      _ultraTimer?.cancel();
+      _ultraTimer = null;
       return;
     }
+    _ultraTimer ??= Timer(const Duration(milliseconds: 1500), () {
+      _ultraTimer = null;
+      if (mounted && _ultraWanted) _loadUltra();
+    });
+  }
+
+  void _loadUltra() {
+    final current = _textures!;
     _ultraRequested = true;
     unawaited(() async {
       try {
