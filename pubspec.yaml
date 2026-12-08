@@ -1,0 +1,46 @@
+name: aurora_globe
+description: >-
+  Photoreal 3D globe core, free data only: NASA Blue/Black Marble, 8K clouds,
+  physically based atmosphere and real-time sun, offline timezone tracking
+  and a glassmorphism HUD. Foundation for the social platform.
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Material Design library (decoupled from the framework since Flutter 3.47).
+  material_ui: ^1.12.0
+
+  # State management.
+  flutter_riverpod: ^3.5.0
+
+  # 100% offline timezone resolution: polygon lookup + embedded IANA database.
+  lat_lng_to_timezone: ^0.2.0
+  timezone: ^0.11.2
+
+  # Browser APIs for the web build (GPU capability probe, MapLibre GL JS).
+  web: ^1.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  # Photoreal globe, rendered on the GPU on every platform.
+  shaders:
+    - shaders/earth.frag
+
+  assets:
+    # Built by tool/earth_textures.py (NASA, Mapterhorn, Solar System Scope).
+    - assets/earth/
+    - path: assets/fonts/web/
+      platforms: [web]
