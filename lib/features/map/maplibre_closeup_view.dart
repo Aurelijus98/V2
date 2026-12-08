@@ -85,6 +85,8 @@ class MapLibreCloseupController {
               'terrainExaggeration': AuroraMapStyle.webTerrainExaggeration,
               // Sun shadows from the Overture buildings (aurora_shadows.js).
               'shadows': AuroraMapStyle.overture,
+              // Low-poly trees in OSM woods and parks (aurora_trees.js).
+              'trees': 'osm',
               // Tiles fetched ahead of the camera's motion (aurora_tiles.js).
               'watch': <Map<String, Object?>>[
                 <String, Object?>{'id': AuroraMapStyle.satellite, 'limit': 3},
@@ -463,6 +465,17 @@ class MapLibreCloseupController {
         if (layer is LineStyleLayer) layer.color = Literal<Color>(color);
       }
 
+      final base = style.layers[AuroraMapStyle.groundBase];
+      if (base is BackgroundStyleLayer) {
+        base.color = Literal<Color>(palette.ground);
+      }
+      final cover = style.layers[AuroraMapStyle.groundCover];
+      if (cover is FillStyleLayer) {
+        cover.color = Expression<Color>.raw(
+          AuroraMapStyle.coverColorExpression(palette),
+        );
+      }
+      setLineColor(AuroraMapStyle.groundPaths, palette.path);
       setFillColor(AuroraMapStyle.ground, palette.ground);
       setFillColor(AuroraMapStyle.groundWater, palette.water);
       setLineColor(AuroraMapStyle.groundRail, palette.rail);

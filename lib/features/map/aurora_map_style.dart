@@ -45,6 +45,9 @@ abstract final class AuroraMapStyle {
   ];
 
   /// Drawn urban ground layers (OpenFreeMap / OpenMapTiles schema), bottom up.
+  static const String groundBase = 'ground-base';
+  static const String groundCover = 'ground-cover';
+  static const String groundPaths = 'ground-paths';
   static const String ground = 'ground';
   static const String groundLanduse = 'ground-landuse';
   static const String groundWater = 'ground-water';
@@ -117,6 +120,31 @@ abstract final class AuroraMapStyle {
     0,
     14,
     1,
+  ];
+
+  /// Street level: the drawn ground takes over from the photo, which never
+  /// matches clean 3D buildings (its own roofs, shadows and trees).
+  static const double streetGroundStart = 14.6;
+  static const double streetGroundFull = 16;
+
+  static const List<Object?> _streetFade = <Object?>[
+    'interpolate',
+    <Object?>['linear'],
+    <Object?>['zoom'],
+    streetGroundStart,
+    0,
+    streetGroundFull,
+    1,
+  ];
+
+  static const List<Object?> _photoOut = <Object?>[
+    'interpolate',
+    <Object?>['linear'],
+    <Object?>['zoom'],
+    streetGroundStart,
+    1,
+    streetGroundFull,
+    0,
   ];
 
   static int imageryTileSize({required bool retina}) => retina ? 128 : 256;
@@ -231,6 +259,7 @@ abstract final class AuroraMapStyle {
         'minzoom': satelliteLowMaxZoom + 1.0,
         'paint': <String, Object?>{
           ...satellitePaintJson(lighting),
+          'raster-opacity': _photoOut,
           'raster-fade-duration': 0,
         },
       },
@@ -249,6 +278,10 @@ abstract final class AuroraMapStyle {
             0,
             5.8,
             1,
+            streetGroundStart,
+            1,
+            streetGroundFull,
+            0,
           ],
           'raster-fade-duration': 350,
         },
@@ -701,6 +734,27 @@ abstract final class AuroraMapStyle {
     ];
     const round = <String, Object?>{'line-cap': 'round', 'line-join': 'round'};
     return <Object?>[
+      <String, Object?>{
+        'id': groundBase,
+        'type': 'background',
+        'minzoom': streetGroundStart,
+        'paint': <String, Object?>{
+          'background-color': _hex(palette.ground),
+          'background-opacity': _streetFade,
+        },
+      },
+      <String, Object?>{
+        'id': groundCover,
+        'type': 'fill',
+        'source': 'osm',
+        'source-layer': 'landcover',
+        'minzoom': streetGroundStart,
+        'paint': <String, Object?>{
+          'fill-color': coverColorExpression(palette),
+          'fill-opacity': _streetFade,
+          'fill-antialias': false,
+        },
+      },
       layer(
         ground,
         'fill',
@@ -733,6 +787,42 @@ abstract final class AuroraMapStyle {
         ],
       ),
       layer(groundWater, 'fill', sourceLayer: 'water'),
+      layer(
+        groundPaths,
+        'line',
+        sourceLayer: 'transportation',
+        filter: <Object?>[
+          'all',
+          <Object?>[
+            'in',
+            <Object?>['get', 'class'],
+            <Object?>[
+              'literal',
+              <String>['path', 'track'],
+            ],
+          ],
+          <Object?>[
+            '!=',
+            <Object?>['get', 'brunnel'],
+            'tunnel',
+          ],
+        ],
+        layout: round,
+        fade: _streetFade,
+        extra: <String, Object?>{
+          'line-width': <Object?>[
+            'interpolate',
+            <Object?>['exponential', 2],
+            <Object?>['zoom'],
+            15,
+            0.8,
+            18,
+            4,
+            20,
+            12,
+          ],
+        },
+      ),
       layer(
         groundRail,
         'line',
@@ -827,6 +917,13 @@ abstract final class AuroraMapStyle {
     return GroundPalette(
       ground: tone(0xFFECE8E0, 0xFFEBC8A8, 0xFF101521),
       park: tone(0xFFCFE1B9, 0xFFCDB98E, 0xFF14211D),
+      wood: tone(0xFFAFCB98, 0xFFAFA77A, 0xFF101C18),
+      farmland: tone(0xFFE8E6CF, 0xFFE6CFA8, 0xFF141A20),
+      wetland: tone(0xFFCFE0CF, 0xFFCDC2A4, 0xFF111D1F),
+      sand: tone(0xFFF1E6C8, 0xFFF0D2A8, 0xFF1A1C22),
+      ice: tone(0xFFF5F8FB, 0xFFF6E2D2, 0xFF1A2030),
+      rock: tone(0xFFDEDAD3, 0xFFDDC5B0, 0xFF161B26),
+      path: tone(0xFFF8F4EC, 0xFFF6E0C8, 0xFF1F2737),
       railway: tone(0xFFE2DDD4, 0xFFDBC4AD, 0xFF171D28),
       water: tone(0xFFA9CBE6, 0xFF9FB4D6, 0xFF0D1A2E),
       rail: tone(0xFFBAB4A9, 0xFFB09E8E, 0xFF2B3446),
@@ -834,6 +931,27 @@ abstract final class AuroraMapStyle {
       roads: tone(0xFFFFFFFF, 0xFFFFE5CA, 0xFF273144),
     );
   }
+
+  /// OpenMapTiles `landcover` classes → [palette] colours.
+  static List<Object?> coverColorExpression(GroundPalette palette) => <Object?>[
+    'match',
+    <Object?>['get', 'class'],
+    'wood',
+    _hex(palette.wood),
+    'grass',
+    _hex(palette.park),
+    'farmland',
+    _hex(palette.farmland),
+    'wetland',
+    _hex(palette.wetland),
+    'sand',
+    _hex(palette.sand),
+    'ice',
+    _hex(palette.ice),
+    'rock',
+    _hex(palette.rock),
+    _hex(palette.ground),
+  ];
 
   /// Satellite imagery exposure values matching the synchronized twilight curve.
   static ({
@@ -1119,6 +1237,13 @@ class GroundPalette {
   const GroundPalette({
     required this.ground,
     required this.park,
+    required this.wood,
+    required this.farmland,
+    required this.wetland,
+    required this.sand,
+    required this.ice,
+    required this.rock,
+    required this.path,
     required this.railway,
     required this.water,
     required this.rail,
@@ -1128,6 +1253,13 @@ class GroundPalette {
 
   final Color ground;
   final Color park;
+  final Color wood;
+  final Color farmland;
+  final Color wetland;
+  final Color sand;
+  final Color ice;
+  final Color rock;
+  final Color path;
   final Color railway;
   final Color water;
   final Color rail;
@@ -1140,6 +1272,7 @@ class GroundPalette {
     AuroraMapStyle.groundRail => rail,
     AuroraMapStyle.groundRoadCasing => roadCasing,
     AuroraMapStyle.groundRoads => roads,
+    AuroraMapStyle.groundPaths => path,
     _ => ground,
   };
 }

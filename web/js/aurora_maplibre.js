@@ -14,7 +14,8 @@
 // Street level (web only): terrain without the building bumps of the
 // surface model (aurora_terrain.js), real-time sun shadows on buildings and
 // slopes, and a camera that stays out of mountains and buildings
-// (aurora_shadows.js); setSun() follows the app's sun.
+// (aurora_shadows.js), and low-poly trees in woods and parks
+// (aurora_trees.js); setSun() follows the app's sun.
 (function () {
   'use strict';
 
@@ -94,6 +95,9 @@
         terrainExaggeration: config.terrainExaggeration || 1,
         streetExaggeration: 1,
         demSource: config.demSource || 'terrain',
+        trees: config.trees || null,
+        treeMax: desktop ? 9000 : 3500,
+        treeNear: desktop ? 360 : 200,
       });
       map.addLayer(layer);
       if (sun) layer.setSun(sun[0], sun[1], sun[2], sun[3]);
@@ -160,6 +164,7 @@
       optional(base + 'earcut/earcut.min.js', 'earcut'),
       optional('js/aurora_terrain.js', 'AuroraTerrain'),
       optional('js/aurora_shadows.js', 'AuroraShadows'),
+      optional('js/aurora_trees.js', 'AuroraTrees'),
     ]).then(function (loaded) {
       var module = loaded[0];
       try {

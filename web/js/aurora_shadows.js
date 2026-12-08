@@ -214,7 +214,17 @@
     this.failed = false;
     this._rebuildTimer = null;
     this._lastRebuild = 0;
+    // Low-poly trees in woods and parks (aurora_trees.js), from this
+    // vector source; built with the buildings, drawn and shadowed here.
+    this.treesSource = options.trees || null;
+    this.treeMax = options.treeMax || 8000;
+    this.treeNear = options.treeNear || 180;
+    this.trees = null;
   }
+
+  /// Trees grow in as the drawn street ground takes over from the photo.
+  var TREES_START = 14.6;
+  var TREES_FULL = 15.6;
 
   BuildingShadows.prototype.onAdd = function (map, gl) {
     this.map = map;
@@ -244,12 +254,21 @@
       } catch (e) {
         this.failed = true;
       }
+      if (!this.failed && this.treesSource && globalThis.AuroraTrees) {
+        try {
+          this.trees = AuroraTrees.renderer(gl);
+        } catch (e) {
+          this.trees = null;
+          if (globalThis.console) console.warn('Aurora trees off:', e && e.message);
+        }
+      }
     }
 
     var self = this;
     this._onMove = function () { self._easeRelief(); self._maybeRebuild(); };
     this._onData = function (e) {
-      if (e && (e.sourceId === self.source || e.sourceId === self.demSource) && e.tile) {
+      if (e && e.tile && (e.sourceId === self.source || e.sourceId === self.demSource ||
+          (self.trees && e.sourceId === self.treesSource))) {
         self._tilesChanged = true;
         self._scheduleRebuild();
       }
@@ -272,6 +291,8 @@
     map.off('idle', this._onIdle);
     clearTimeout(this._rebuildTimer);
     this._dropMesh();
+    if (this.trees) this.trees.dispose();
+    this.trees = null;
     if (this.fbo) gl.deleteFramebuffer(this.fbo);
     if (this.depthTexture) gl.deleteTexture(this.depthTexture);
   };
@@ -597,6 +618,7 @@
     this._job = job;
     var row = 0;
     var next = 0;
+    var treeJob = null;
     function slice() {
       if (job.cancelled || self.failed || !self.gl) {
         if (self._job === job) self._job = null;
@@ -626,14 +648,30 @@
           setTimeout(slice, 0);
           return;
         }
+        // 3. Trees, kept off the buildings just stamped.
+        if (self.trees && !treeJob) {
+          treeJob = AuroraTrees.scatter({
+            map: map, source: self.treesSource, R: R, ox: ox, oy: oy, scale: scale,
+            groundAt: groundAt, roofs: { data: grid, n: gn, cell: CELL },
+            max: self.treeMax, near: self.treeNear,
+          });
+        }
+        if (treeJob && !treeJob.step(start + 8)) {
+          setTimeout(slice, 0);
+          return;
+        }
+        var trees = treeJob ? treeJob.result : null;
         self._job = null;
         if (self._again) { self._again = false; self._scheduleRebuild(); }
         self.grid = { data: grid, n: gn, cell: CELL, R: R, ox: ox, oy: oy, scale: scale };
-        if (!withMesh) return;
+        if (!withMesh) {
+          if (trees) self._upload({ vertices: null, trees: trees, origin: [ox, oy], scale: scale });
+          return;
+        }
         var buildings = used / 6;
         addTerrain();
         self._upload({
-          vertices: data.subarray(0, used), buildings: buildings,
+          vertices: data.subarray(0, used), buildings: buildings, trees: trees,
           origin: [ox, oy], scale: scale,
           minZ: isFinite(minZ) ? minZ : 0, maxZ: isFinite(maxZ) ? maxZ : 10,
         });
@@ -655,7 +693,12 @@
   BuildingShadows.prototype._uploadNow = function (gl) {
     var p = this._pending;
     this._pending = null;
+    if (p.trees && this.trees) {
+      this.trees.upload(p.trees, p.origin, p.scale);
+      this.shadowDirty = true;
+    }
     this._dropMesh();
+    if (!p.vertices) return;
     var buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, p.vertices, gl.STATIC_DRAW);
@@ -732,22 +775,63 @@
     gl.bindVertexArray(m.depthVao);
     gl.drawArrays(gl.TRIANGLES, 0, m.count); // buildings and terrain
     gl.bindVertexArray(null);
+    if (this.trees) this.trees.drawDepth(this.lightMatrix, this._treeFrame(m));
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.colorMask(true, true, true, true);
     gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
     gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
   };
 
+  /// Tree uniforms shared by both passes; [m] is the shadow mesh (its
+  /// frame is the shadow map's).
+  BuildingShadows.prototype._treeFrame = function (m) {
+    var t = this.trees;
+    var offset = m ? [(t.origin[0] - m.origin[0]) / m.scale, (t.origin[1] - m.origin[1]) / m.scale] : [0, 0];
+    return {
+      grow: smoothstep(TREES_START, TREES_FULL, this.map.getZoom()),
+      fade: [this.radius * 0.8, this.radius * 0.97],
+      offset: offset,
+    };
+  };
+
+  function frameMatrix(mvp, origin, s) {
+    return mul(mvp, new Float64Array([
+      s, 0, 0, 0,
+      0, s, 0, 0,
+      0, 0, s, 0,
+      origin[0], origin[1], 0, 1,
+    ]));
+  }
+
   BuildingShadows.prototype.render = function (gl, args) {
-    var m = this.mesh;
-    if (!m || !this.lightMatrix || !this._wanted()) return;
+    if (!this._wanted()) return;
     var pd = args && args.defaultProjectionData;
     if (pd && pd.projectionTransition > 0.001) return; // still a globe
     // Mercator [0, 1] world → clip space (MapLibre 5); older builds pass
     // that matrix directly as the second argument.
     var mvp = pd ? pd.mainMatrix : args;
+    if (!mvp) return;
+    var m = this.mesh;
     var strength = this.sun.strength * this._zoomStrength();
-    if (!mvp || strength <= 0.001) return;
+    var shadowed = !!(m && this.lightMatrix && strength > 0.001);
+    if (this.trees && this.trees.count) {
+      var frame = this._treeFrame(shadowed ? m : null);
+      // Growing trees change the shadows too.
+      if (Math.abs(frame.grow - (this._treeGrow || 0)) > 0.04) {
+        this._treeGrow = frame.grow;
+        this.shadowDirty = true;
+        this.map.triggerRepaint();
+      }
+      frame.matrix = frameMatrix(mvp, this.trees.origin, this.trees.scale);
+      frame.lightMatrix = shadowed ? this.lightMatrix : null;
+      frame.shadow = shadowed ? this.depthTexture : null;
+      frame.texel = 1 / this.size;
+      frame.bias = 0.35 + (this.texelWorld || 0) * 1.5;
+      frame.sun = this._sunVector();
+      frame.elevation = this.sun.elevation;
+      this.trees.draw(frame);
+    }
+    if (!shadowed) return;
     var s = m.scale;
     var model = new Float64Array([
       s, 0, 0, 0,
