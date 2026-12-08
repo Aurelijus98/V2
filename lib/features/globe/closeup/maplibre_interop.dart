@@ -118,24 +118,45 @@ bool _pmTilesRegistered = false;
 void registerPmTilesProtocol() {
   if (_pmTilesRegistered) return;
   _pmTilesRegistered = true;
-  _addProtocol('pmtiles', (_pmTiles = _PmTilesProtocol()).tile);
+  final protocol = _pmTiles = _PmTilesProtocol();
+  // With web/js/aurora_tiles.js, tiles read ahead of a flight are served
+  // from memory.
+  _addProtocol(
+    'pmtiles',
+    globalContext.has('AuroraTiles') ? _wrapPmTiles(protocol) : protocol.tile,
+  );
 }
 
 _PmTilesProtocol? _pmTiles;
 
-/// Reads one tile of a `pmtiles://` archive through MapLibre's protocol
-/// instance, so its header and directories are cached before the map
-/// asks for them (three round trips saved on the first building tile).
-void warmPmTiles(String sourceUrl, int z, int x, int y) {
+@JS('AuroraTiles.wrap')
+external JSFunction _wrapPmTiles(_PmTilesProtocol protocol);
+
+@JS('AuroraTiles.prefetch')
+external void _prefetchPmTile(
+  _PmTilesProtocol protocol,
+  String source,
+  int z,
+  int x,
+  int y,
+);
+
+/// Reads tile [z]/[x]/[y] of a `pmtiles://` source into memory ahead of
+/// the map (with web/js/aurora_tiles.js), else just its directories.
+void prefetchPmTile(String source, int z, int x, int y) {
   final protocol = _pmTiles;
   if (protocol == null) return;
-  final url = sourceUrl.replaceFirst('pmtiles://', '');
   try {
+    if (globalContext.has('AuroraTiles')) {
+      _prefetchPmTile(protocol, source, z, x, y);
+      return;
+    }
+    final url = source.replaceFirst('pmtiles://', '');
     var archive = protocol.get(url);
     if (archive == null) protocol.add(archive = _PmTiles(url));
     archive.getZxy(z, x, y).toDart.ignore();
   } catch (_) {
-    // A reader without these methods: the map loads it on its own.
+    // The map loads it on its own.
   }
 }
 

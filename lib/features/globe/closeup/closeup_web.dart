@@ -163,6 +163,7 @@ class _WebCloseup implements CloseupPort {
         ],
         if (!globalContext.has('AuroraTerrain'))
           _script('js/aurora_terrain.js'),
+        if (!globalContext.has('AuroraTiles')) _script('js/aurora_tiles.js'),
       ]);
     } catch (_) {
       return; // offline: the space view simply stays at its zoom limit
@@ -432,9 +433,29 @@ class _WebCloseup implements CloseupPort {
             _prefetchAround(template, target, z, 1);
           }
         }
+        // Buildings into memory: they appear with the ground, not after.
         if (release != null) {
-          final (x, y) = _tileAt(target, 14);
-          warmPmTiles(CloseupStyle.overtureBuildings(release), 14, x, y);
+          final source = CloseupStyle.overtureBuildings(release);
+          for (final z in <int>[14, if (_desktop) 13]) {
+            final (cx, cy) = _tileAt(target, z);
+            for (var dy = -1; dy <= 1; dy++) {
+              for (var dx = -1; dx <= 1; dx++) {
+                prefetchPmTile(source, z, cx + dx, cy + dy);
+              }
+            }
+          }
+        }
+        // The hidden map loads the final view (terrain, buildings, shadows)
+        // while the globe flies; near the end it moves to the handover.
+        if (!_active.value) {
+          map.jumpTo(
+            toJsObject(<String, Object?>{
+              'center': <double>[target.longitude, target.latitude],
+              'zoom': destination.zoom,
+              'pitch': destination.pitch,
+              'bearing': destination.bearing,
+            }),
+          );
         }
       }),
     );
