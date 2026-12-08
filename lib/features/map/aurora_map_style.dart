@@ -66,6 +66,10 @@ abstract final class AuroraMapStyle {
   static const String demTiles =
       'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
 
+  /// 3D relief from orbit on the web; the shadow layer eases it to real
+  /// scale at street level.
+  static const double webTerrainExaggeration = 1.15;
+
   static const List<String> _roadClasses = <String>[
     'motorway',
     'trunk',
@@ -130,6 +134,7 @@ abstract final class AuroraMapStyle {
     String? cloudTiles,
     bool retina = false,
     bool enableWeb3dFeatures = false,
+    String demTileUrl = demTiles,
   }) => <String, Object?>{
     'version': 8,
     'glyphs': 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
@@ -175,7 +180,7 @@ abstract final class AuroraMapStyle {
       },
       demSource: <String, Object?>{
         'type': 'raster-dem',
-        'tiles': <String>[demTiles],
+        'tiles': <String>[demTileUrl],
         'encoding': 'terrarium',
         'tileSize': 512,
         'maxzoom': 12,
@@ -194,7 +199,10 @@ abstract final class AuroraMapStyle {
       },
     },
     if (enableWeb3dFeatures) ...<String, Object?>{
-      'terrain': <String, Object?>{'source': demSource, 'exaggeration': 1.15},
+      'terrain': <String, Object?>{
+        'source': demSource,
+        'exaggeration': webTerrainExaggeration,
+      },
       'sky': skyJson(lighting),
     },
     'light': lightJson(lighting),
@@ -1082,6 +1090,20 @@ abstract final class AuroraMapStyle {
     String h(double v) =>
         (v * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
     return '#${h(c.r)}${h(c.g)}${h(c.b)}';
+  }
+
+  /// Cast shadows (web): strength follows the sun's height, and a fully
+  /// shaded surface keeps a cool skylight tint (warmer at golden hour).
+  static ({double strength, List<double> tint}) shadow(SceneLighting lighting) {
+    final g = _golden(lighting);
+    return (
+      strength: _r(_smooth((lighting.elevation + 0.5) / 4.5) * 0.92),
+      tint: <double>[
+        _r(_lerp(0.56, 0.62, g)),
+        _r(_lerp(0.61, 0.58, g)),
+        _r(_lerp(0.73, 0.74, g)),
+      ],
+    );
   }
 
   static double _r(double v) => (v * 1000).roundToDouble() / 1000;

@@ -2,7 +2,15 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
 @JS('AuroraMapLibre.load')
-external JSPromise<JSBoolean> _load(JSAny? config);
+external JSPromise<JSObject?> _load(JSAny? config);
+
+@JS('AuroraMapLibre.setSun')
+external void _setSun(
+  double azimuth,
+  double elevation,
+  double strength,
+  JSArray<JSNumber> tint,
+);
 
 @JS('AuroraMapLibre.settled')
 external bool _settled();
@@ -14,12 +22,37 @@ bool get _available => globalContext.has('AuroraMapLibre');
 
 /// Loads the bundled MapLibre GL JS and PMTiles before the first map, so the
 /// maplibre package uses them (and their tiles can be fetched ahead).
-Future<void> loadBundledMapLibre(Map<String, Object?> config) async {
-  if (!_available) return;
+/// Returns the terrain tile URL for the style (the filtered DEM), or null.
+Future<String?> loadBundledMapLibre(Map<String, Object?> config) async {
+  if (!_available) return null;
   try {
-    await _load(config.jsify()).toDart;
+    final result = await _load(config.jsify()).toDart;
+    final dem = result?['dem'];
+    return dem != null && dem.isA<JSString>() ? (dem as JSString).toDart : null;
   } catch (_) {
     // The package then loads MapLibre GL JS itself.
+    return null;
+  }
+}
+
+/// Sun for the shadow layer: direction (degrees), strength 0…1 and the
+/// colour a fully shaded surface is multiplied by.
+void setShadowSun(
+  double azimuth,
+  double elevation,
+  double strength,
+  List<double> tint,
+) {
+  if (!_available) return;
+  try {
+    _setSun(
+      azimuth,
+      elevation,
+      strength,
+      <JSNumber>[for (final c in tint) c.toJS].toJS,
+    );
+  } catch (_) {
+    // Buildings without cast shadows.
   }
 }
 

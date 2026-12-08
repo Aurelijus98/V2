@@ -59,6 +59,9 @@ class MapLibreCloseupController {
 
   /// Web: the bundled MapLibre GL JS is in place (the style waits for it).
   bool _engineLoaded = !kIsWeb;
+
+  /// Web: terrain tiles without building bumps (aurora_terrain.js).
+  String _demTileUrl = AuroraMapStyle.demTiles;
   bool _styleReady = false;
   bool _flying = false;
   bool _settling = false;
@@ -76,30 +79,41 @@ class MapLibreCloseupController {
     if (!_engineLoaded) {
       unawaited(
         loadBundledMapLibre(<String, Object?>{
-          'satellite': AuroraMapStyle.satelliteTiles,
-          'dem': AuroraMapStyle.demTiles,
-          // Tiles fetched ahead of the camera's motion (aurora_tiles.js).
-          'watch': <Map<String, Object?>>[
-            <String, Object?>{'id': AuroraMapStyle.satellite, 'limit': 3},
-            <String, Object?>{'id': AuroraMapStyle.satelliteLow, 'limit': 1},
-            <String, Object?>{
-              'id': AuroraMapStyle.demSource,
-              'terrain': true,
-              'limit': 2,
-              'cap': 12,
-            },
-            <String, Object?>{'id': 'osm', 'limit': 2, 'cap': 16},
-            <String, Object?>{
-              'id': AuroraMapStyle.overture,
-              'minZoom': 13,
-              'limit': 2,
-              'cap': 9,
-            },
-          ],
-        }).whenComplete(() {
-          _engineLoaded = true;
-          _buildInitialStyleIfReady();
-        }),
+              'satellite': AuroraMapStyle.satelliteTiles,
+              'dem': AuroraMapStyle.demTiles,
+              'demSource': AuroraMapStyle.demSource,
+              'terrainExaggeration': AuroraMapStyle.webTerrainExaggeration,
+              // Sun shadows from the Overture buildings (aurora_shadows.js).
+              'shadows': AuroraMapStyle.overture,
+              // Tiles fetched ahead of the camera's motion (aurora_tiles.js).
+              'watch': <Map<String, Object?>>[
+                <String, Object?>{'id': AuroraMapStyle.satellite, 'limit': 3},
+                <String, Object?>{
+                  'id': AuroraMapStyle.satelliteLow,
+                  'limit': 1,
+                },
+                <String, Object?>{
+                  'id': AuroraMapStyle.demSource,
+                  'terrain': true,
+                  'limit': 2,
+                  'cap': 12,
+                },
+                <String, Object?>{'id': 'osm', 'limit': 2, 'cap': 16},
+                <String, Object?>{
+                  'id': AuroraMapStyle.overture,
+                  'minZoom': 13,
+                  'limit': 2,
+                  'cap': 9,
+                },
+              ],
+            })
+            .then((dem) {
+              if (dem != null) _demTileUrl = dem;
+            })
+            .whenComplete(() {
+              _engineLoaded = true;
+              _buildInitialStyleIfReady();
+            }),
       );
     }
   }
@@ -189,6 +203,7 @@ class MapLibreCloseupController {
       cloudTiles: cloudTiles,
       retina: !kIsWeb,
       enableWeb3dFeatures: kIsWeb,
+      demTileUrl: _demTileUrl,
     );
     _facadeLight = AuroraMapStyle.facadeLight(lighting);
     _styleJson.value = jsonEncode(doc);
@@ -495,6 +510,14 @@ class MapLibreCloseupController {
         ..color = Literal<Color>(light.color)
         ..intensity = Literal<num>(light.intensity);
     });
+
+    final shadow = AuroraMapStyle.shadow(lighting);
+    setShadowSun(
+      lighting.azimuth,
+      lighting.elevation,
+      shadow.strength,
+      shadow.tint,
+    );
 
     unawaited(
       style.sources.updateGeoJsonData(

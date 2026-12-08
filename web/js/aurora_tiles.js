@@ -91,6 +91,8 @@
       if (!m) return Promise.resolve();
       return prefetch(m[1], +m[2], +m[3], +m[4]);
     }
+    // The filtered DEM (aurora_terrain.js) reads the plain https tile.
+    if (url.indexOf('aurora-dem://') === 0) url = 'https://' + url.slice(13);
     // Same URL and mode as MapLibre's own request: it then reads the
     // browser cache instead of the network.
     return fetch(url, { credentials: 'same-origin', priority: 'low' })

@@ -23,6 +23,7 @@ Fotorealistinis 3D gaublys ir 3D miestų žemėlapis **Android APK, iOS ir Web**
 ## Funkcionalumas
 
 * **Laiko juosta (`lib/features/timeline/`):** realaus laiko `LIVE` režimas, **`Play / Pause` (Timelapse)** 24 val. paros animacija, saulės aukščio gradiento slankiklis su haptika, kompaktiška tamsi viršutinė juosta su sutrumpinta laiko zona (`EET +2`, `CET +1`, `JST +9`).
+* **Gatvių lygis (web, `web/js/aurora_terrain.js`, `web/js/aurora_shadows.js`):** reljefas be pastatų „kauburių“ (DEM filtruojamas web workeryje, kad pastatai stovėtų ant žemės, o ne ant savo pačių kopijos), tikri saulės šešėliai ant pastatų, gatvių ir šlaitų (WebGL2 šešėlių žemėlapis, sekantis programos saulę), kamera neįlenda į kalnus ir pastatus (MapLibre v6 `setTransformCameraUpdate`).
 * **Miestų pavadinimai:** priartinus prie šalies lengvai užrašomi miestai (OSM `name:lt`, jei yra): pirma didieji, artinant – mažesni, gatvių lygyje nublanksta.
 * **Kompaktiškas attribution:** `i` mygtukas dešinėje (niekada nesikerta su laiko juosta).
 * **Tikslus liečiamasis priartinimas:** *pinch-to-zoom* ir pelės ratukas priartina tiksliai ties pirštų / žymeklio tašku be jokių atsitiktinių slydimų į ašigalius, o gaublys visada išlieka ekrano centre.

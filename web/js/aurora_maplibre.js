@@ -10,6 +10,11 @@
 //    to need (AuroraTiles.watch) and to tell Flutter whether its view has
 //    finished loading (settled).
 // prefetch(destination) warms the tiles of a flight's destination.
+//
+// Street level (web only): terrain without the building bumps of the
+// surface model (aurora_terrain.js), real-time sun shadows on buildings and
+// slopes, and a camera that stays out of mountains and buildings
+// (aurora_shadows.js); setSun() follows the app's sun.
 (function () {
   'use strict';
 
@@ -17,6 +22,8 @@
   var config = {};
   var loading = null;
   var desktop = !/Mobi/.test(navigator.userAgent);
+  var SHADOWS = 'aurora-shadows';
+  var sun = null; // [azimuth, elevation, strength, tint]
 
   function abs(path) { return new URL(path, document.baseURI).href; }
 
@@ -46,6 +53,66 @@
     if (globalThis.AuroraTiles && config.watch) {
       AuroraTiles.watch(map, { sources: config.watch, desktop: desktop });
     }
+    if (globalThis.AuroraShadows) {
+      try {
+        AuroraShadows.guardCamera(map, { demSource: config.demSource || 'terrain', layerId: SHADOWS });
+      } catch (e) { /* MapLibre keeps its own terrain check */ }
+      keepShadows(map);
+    }
+  }
+
+  /// A style update from Flutter drops layers the style JSON does not list:
+  /// put the shadow layer back whenever it is missing.
+  function keepShadows(map) {
+    var timer = null;
+    function check() {
+      timer = null;
+      if (map.getLayer(SHADOWS)) return;
+      if (styleReady(map)) addShadows(map);
+      else timer = setTimeout(check, 250);
+    }
+    function soon() { if (!timer) timer = setTimeout(check, 30); }
+    ['load', 'style.load', 'styledata', 'idle'].forEach(function (e) { map.on(e, soon); });
+  }
+
+  /// The style is parsed (isStyleLoaded() also waits for every tile, which
+  /// at street level with live lighting may never happen).
+  function styleReady(map) {
+    var style = map.style;
+    return style ? !!style._loaded : map.isStyleLoaded();
+  }
+
+  /// Real sun shadows on buildings, streets and slopes (WebGL2 shadow map).
+  function addShadows(map) {
+    try {
+      if (!config.shadows || !styleReady(map) || map.getLayer(SHADOWS)) return;
+      var layer = AuroraShadows.create({
+        id: SHADOWS,
+        source: config.shadows,
+        radius: desktop ? 1600 : 1000,
+        mapSize: desktop ? 4096 : 2048,
+        terrainExaggeration: config.terrainExaggeration || 1,
+        streetExaggeration: 1,
+        demSource: config.demSource || 'terrain',
+      });
+      map.addLayer(layer);
+      if (sun) layer.setSun(sun[0], sun[1], sun[2], sun[3]);
+    } catch (e) {
+      console.warn('[Aurora] shadows off', e);
+    }
+  }
+
+  /// Sun direction (degrees), shadow strength 0…1 and the colour a fully
+  /// shaded surface is multiplied by.
+  function setSun(azimuth, elevation, strength, tint) {
+    sun = [azimuth, elevation, strength, tint];
+    maps.forEach(function (map) {
+      try {
+        var layer = map.getLayer(SHADOWS);
+        var impl = layer && layer.implementation;
+        if (impl && impl.setSun) impl.setSun(azimuth, elevation, strength, tint);
+      } catch (e) { /* no shadows on this map */ }
+    });
   }
 
   /// A copy of the module namespace (which is frozen), so the pmtiles
@@ -73,17 +140,26 @@
     return ns;
   }
 
-  /// Resolves true once MapLibre GL JS and PMTiles are in place (false when
-  /// they could not be loaded: the package then loads its own).
+  /// Resolves once MapLibre GL JS, PMTiles and the street-level scripts are
+  /// in place, with {dem}: the terrain tile URL for the style (the
+  /// filtered one when aurora_terrain.js runs), or null when they could not
+  /// be loaded (the package then loads its own MapLibre GL JS).
   function load(options) {
     config = options || {};
     if (loading) return loading;
-    if (globalThis.maplibregl) return (loading = Promise.resolve(false));
+    if (globalThis.maplibregl) return (loading = Promise.resolve(null));
     var base = config.base || 'vendor/';
     stylesheet(abs(base + 'maplibre-gl/maplibre-gl.css'));
+    // Street-level extras: the map works without them.
+    function optional(src, global) {
+      return globalThis[global] ? null : script(abs(src)).catch(function () {});
+    }
     loading = Promise.all([
       import(abs(base + 'maplibre-gl/maplibre-gl.mjs')),
       globalThis.pmtiles ? null : script(abs(base + 'pmtiles/pmtiles.js')),
+      optional(base + 'earcut/earcut.min.js', 'earcut'),
+      optional('js/aurora_terrain.js', 'AuroraTerrain'),
+      optional('js/aurora_shadows.js', 'AuroraShadows'),
     ]).then(function (loaded) {
       var module = loaded[0];
       try {
@@ -93,11 +169,16 @@
         module.setMaxParallelImageRequests(desktop ? 32 : 20);
       } catch (e) { /* defaults */ }
       globalThis.maplibregl = adopt(module);
-      return true;
+      var dem = config.dem || null;
+      if (dem && globalThis.AuroraTerrain) {
+        AuroraTerrain.install(dem);
+        dem = AuroraTerrain.url(dem);
+      }
+      return { dem: dem };
     }).catch(function (e) {
       console.warn('[Aurora] bundled MapLibre GL JS not loaded', e);
       loading = null;
-      return false;
+      return null;
     });
     return loading;
   }
@@ -158,5 +239,5 @@
     }
   }
 
-  globalThis.AuroraMapLibre = { load: load, settled: settled, prefetch: prefetch };
+  globalThis.AuroraMapLibre = { load: load, settled: settled, prefetch: prefetch, setSun: setSun };
 })();
