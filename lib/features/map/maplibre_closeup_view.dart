@@ -92,10 +92,16 @@ class MapLibreCloseupController {
               'trees': 'osm',
               // Tiles fetched ahead of the camera's motion (aurora_tiles.js).
               'watch': <Map<String, Object?>>[
-                <String, Object?>{'id': AuroraMapStyle.satellite, 'limit': 3},
+                // The photo is gone at street level: nothing to fetch there.
+                <String, Object?>{
+                  'id': AuroraMapStyle.satellite,
+                  'limit': 3,
+                  'maxZoom': AuroraMapStyle.streetGroundFull + 0.1,
+                },
                 <String, Object?>{
                   'id': AuroraMapStyle.satelliteLow,
                   'limit': 1,
+                  'maxZoom': AuroraMapStyle.streetGroundFull + 0.1,
                 },
                 <String, Object?>{
                   'id': AuroraMapStyle.demSource,
@@ -468,6 +474,24 @@ class MapLibreCloseupController {
         if (layer is LineStyleLayer) layer.color = Literal<Color>(color);
       }
 
+      final base = style.layers[AuroraMapStyle.groundBase];
+      if (base is BackgroundStyleLayer) {
+        base.color = Literal<Color>(palette.land);
+      }
+      final relief = style.layers[AuroraMapStyle.groundHillshade];
+      if (relief is HillshadeStyleLayer) {
+        relief
+          ..illuminationDirection = RawValue<List<num>>(lighting.azimuth % 360)
+          ..exaggeration = Expression<num>.raw(
+            AuroraMapStyle.groundHillshadeExaggeration(lighting),
+          );
+      }
+      final names = style.layers[AuroraMapStyle.streetNames];
+      if (names is SymbolStyleLayer) {
+        names
+          ..textColor = Literal<Color>(palette.label)
+          ..textHaloColor = Literal<Color>(palette.labelHalo);
+      }
       final cover = style.layers[AuroraMapStyle.groundCover];
       if (cover is FillStyleLayer) {
         cover.color = Expression<Color>.raw(

@@ -163,7 +163,7 @@
   }
 
   /// Starts predicting for [map]. options.sources: [{id, template?,
-  /// terrain?, minZoom?, cap?, limit?}] (template overrides the source's own
+  /// terrain?, minZoom?, maxZoom?, cap?, limit?}] (template overrides the source's own
   /// tile URL; terrain: the source feeds the 3D terrain, one zoom coarser).
   function watch(map, options) {
     var specs = (options && options.sources) || [];
@@ -222,6 +222,7 @@
 
       specs.forEach(function (spec, i) {
         if (spec.minZoom && zoom < spec.minZoom) return;
+        if (spec.maxZoom && zoom > spec.maxZoom) return;
         var src = resolve(spec);
         if (!src) return;
         var cap = spec.cap || (desktop ? 48 : 16);
