@@ -322,8 +322,55 @@
     if (!terrain) return;
     var k = smoothstep(EASE_START, EASE_END, this.map.getZoom());
     var street = this.streetExaggeration * this._relief;
-    terrain.exaggeration = this.terrainExaggeration + (street - this.terrainExaggeration) * k;
+    var next = this.terrainExaggeration + (street - this.terrainExaggeration) * k;
+    // MapLibre keeps a second copy for the camera's ground height (its
+    // elevation index); left at the style's value, the camera would follow
+    // a ground 15 % higher or lower than the one drawn (264 m in
+    // Johannesburg): it hangs in the air or flickers into the hills.
+    var index = terrain.coverage;
+    var same = Math.abs(next - terrain.exaggeration) < 1e-4 &&
+      !(index && typeof index.exaggeration === 'number' && Math.abs(next - index.exaggeration) >= 1e-4);
+    if (same) return;
+    terrain.exaggeration = next;
+    if (index && typeof index.exaggeration === 'number') index.exaggeration = next;
+    terrainChanged(terrain);
+    this._keepCameraOnGround();
   };
+
+  /// After a jump MapLibre holds the camera's ground height until the next
+  /// gesture; with the relief rising or sinking under it, the camera would
+  /// hang in the air or sit inside a hill. At rest it is put back on the
+  /// ground (a moving camera follows the ground by itself).
+  BuildingShadows.prototype._keepCameraOnGround = function () {
+    var map = this.map;
+    try {
+      if (!map.terrain || map.isMoving()) return;
+      var t = map.terrain, c = map.getCenter(), z = Math.floor(map.getZoom());
+      var ground = NaN, slack = 2;
+      var r = typeof t.getElevationAndDEMStateForLngLat === 'function'
+        ? t.getElevationAndDEMStateForLngLat(c, z) : null;
+      if (r && r.demState !== 'loading') {
+        ground = r.elevation;
+      } else if (globalThis.AuroraTerrain) {
+        // MapLibre's tile under the centre is still loading (0 is not the
+        // sea level here): the same filtered heights from our cache.
+        var h = AuroraTerrain.sample(c.lng, c.lat, 12);
+        if (isFinite(h)) { ground = h * t.exaggeration; slack = 8; }
+      }
+      if (!isFinite(ground)) return;
+      if (Math.abs(ground - map.getCenterElevation()) > slack) map.setCenterElevation(ground);
+    } catch (e) { /* the camera stays as it is */ }
+  };
+
+  /// MapLibre learns of a new exaggeration only through a new style; set
+  /// directly, the camera would stay at the old ground height (a plateau
+  /// dropping 1.7 km under it: black frames). Told as if a DEM tile had
+  /// arrived, it re-measures the ground and keeps the camera on it.
+  function terrainChanged(terrain) {
+    try { if (terrain.resetElevationCache) terrain.resetElevationCache(); } catch (e) { /* older engine */ }
+    try { if (terrain.painter && terrain.painter.markTerrainDepthDirty) terrain.painter.markTerrainDepthDirty(); } catch (e) { /* idem */ }
+    try { if (terrain.tileManager && terrain.tileManager.onDEMTileLoaded) terrain.tileManager.onDEMTileLoaded(); } catch (e) { /* idem */ }
+  }
 
   /// How much relief the land around the view has (filtered DEM, ±8 km).
   /// The free elevation model is a surface model: forest canopies and large
@@ -798,7 +845,16 @@
   };
 
   BuildingShadows.prototype.prerender = function (gl) {
+    // Also while nothing moves: after a jump the ground's tiles arrive
+    // later (throttled to one look in 400 ms).
+    this._measureRelief(false);
     this._stepRelief();
+    this._easeRelief(); // a new terrain (style update) starts at the style's value
+    var now = Date.now();
+    if (now - (this._groundCheckAt || 0) > 400) {
+      this._groundCheckAt = now;
+      this._keepCameraOnGround();
+    }
     if (this._pending) this._uploadNow(gl);
     var m = this.mesh;
     if (!m || !this.shadowDirty || !this._wanted()) return;
