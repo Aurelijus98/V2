@@ -322,6 +322,17 @@ class MapLibreCloseupController {
 
   double? _prevSpaceZoom;
 
+  /// Whether a camera move lets My Location's Follow Mode go: only one the
+  /// user's fingers (or mouse) started, never our own flights or glides.
+  static bool releasesFollow(CameraChangeReason reason) =>
+      reason == CameraChangeReason.gesture;
+
+  /// On the web the map's gestures are Flutter's, so MapLibre GL never sends
+  /// the `dragstart` aurora_gps.js listens for: a pan reports it here.
+  void handleCameraMoveStart(MapEventCameraMoveStart event) {
+    if (kIsWeb && releasesFollow(event.reason)) setGpsFollow(false);
+  }
+
   void handleCameraMove(MapEventCameraMove event) {
     if (_disposed || !active.value || _settling) return;
     final cam = event.camera;
@@ -1085,6 +1096,7 @@ class MapLibreCloseupView extends StatelessWidget {
                   ),
                   onMapCreated: controller.handleMapCreated,
                   onStyleLoaded: controller.handleStyleLoaded,
+                  onCameraMoveStart: controller.handleCameraMoveStart,
                   onCameraMove: controller.handleCameraMove,
                   // A long press anywhere on the street map: its coordinates.
                   onLongClick: (event) => MapLongPress.report(
