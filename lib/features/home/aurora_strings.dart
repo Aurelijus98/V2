@@ -34,6 +34,7 @@ abstract final class AuroraStrings {
   // My location
   static const String myLocation = 'My location';
   static const String locating = 'Finding your position…';
+  static const String stopLocation = 'Turn off my location';
   static const String locationServicesOff = 'Location services are turned off';
   static const String locationDenied = 'Location permission was denied';
   static const String locationFailed = 'Could not get your position';

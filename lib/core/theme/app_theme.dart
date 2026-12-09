@@ -105,6 +105,18 @@ abstract final class AppTheme {
         ),
         todayBorder: const BorderSide(color: AppColors.sun),
       ),
+      // Light text on a dark card: the default dark-theme snack bar is an
+      // inverse (light) surface with dark text, unreadable once tinted dark.
+      snackBarTheme: const SnackBarThemeData(
+        backgroundColor: Color(0xF5161C27),
+        contentTextStyle: TextStyle(
+          color: AppColors.textPrimary,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w500,
+        ),
+        actionTextColor: AppColors.sun,
+        behavior: SnackBarBehavior.floating,
+      ),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
           color: const Color(0xF0101318),

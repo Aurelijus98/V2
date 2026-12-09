@@ -17,6 +17,7 @@ import '../../core/moon_calculator.dart';
 import '../../core/sun_calculator.dart';
 import '../../core/theme/app_theme.dart';
 import '../moon/moon_panel.dart';
+import '../places/my_places.dart';
 import '../timeline/timeline_controller.dart';
 import 'gps/user_location.dart';
 import 'lighting/scene_lighting.dart';
@@ -475,6 +476,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
   void _onCameraChanged() {
     final camera = _camera.value;
+    MapCenter.value.value = camera.center;
     if (!_closeup.covered.value) _spaceCamera.value = camera;
     _focusThrottle(camera.center);
     _maybeLoadUltra();

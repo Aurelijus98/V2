@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
@@ -5,12 +6,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
+import '../../core/geo/geo_point.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/aurora_snack.dart';
 import '../../core/ui/glass_controls.dart';
 import '../../core/ui/measure_size.dart';
+import '../../core/ui/swipe_dismiss_sheet.dart';
 import '../map/space_globe_view.dart';
 import '../map/widgets/attribution_button.dart';
 import '../moon/moon_panel.dart';
+import '../places/my_places.dart';
+import '../places/place_menus.dart';
 import '../search/search_bar.dart';
 import '../splash/veromaps_minimal_splash.dart';
 import '../timeline/timeline_controller.dart';
@@ -61,8 +67,20 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 
   late final Widget _map = ref.read(auroraMapLayerProvider)(_hudInsets);
 
+  StreamSubscription<GeoPoint>? _longPress;
+
+  @override
+  void initState() {
+    super.initState();
+    // The user's pins and parked car, back from the device.
+    unawaited(MyPlaces.load());
+    // A long press on the street map: the coordinates of that point.
+    _longPress = MapLongPress.events.listen(MapTool.coordinates);
+  }
+
   @override
   void dispose() {
+    _longPress?.cancel();
     _hudInsets.dispose();
     super.dispose();
   }
@@ -96,6 +114,8 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
   Widget build(BuildContext context) {
     final system = MediaQuery.viewPaddingOf(context);
     final bottomControlsClearance = system.bottom + 12 + _timelineHeight;
+    // Snack bars float just above the LIVE chip / timeline, never on it.
+    AuroraSnack.bottomClearance.value = _timelineHeight + 12 + _gap;
 
     _publishInsets(system: system, defer: true);
 
@@ -205,6 +225,11 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             ),
           ),
 
+          // Add Pin / Get coordinates: the centre crosshair and its card.
+          Positioned.fill(
+            child: MapToolOverlay(bottom: bottomControlsClearance + _gap),
+          ),
+
           // The Moon panel: a card from the left on wide screens, a bottom
           // sheet on phones.
           _MoonPanelSlot(
@@ -240,6 +265,14 @@ class _ZoomButtons extends ConsumerWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        // `+`: add a pin, park the car, get coordinates (and soon spots).
+        GlassCircleButton(
+          icon: Icons.add_rounded,
+          tooltip: 'Add',
+          size: 42,
+          onTap: () => showAddMenu(context, ref),
+        ),
+        const SizedBox(height: 10),
         GlassCircleButton(
           icon: Icons.public_rounded,
           tooltip: AuroraStrings.backToGlobe,
@@ -285,7 +318,15 @@ class _MoonPanelSlot extends ConsumerWidget {
     final hidden = compact
         ? const Offset(0, 1.08)
         : Offset(right ? 1.12 : -1.12, 0);
-    final child = MoonPanel(compact: compact);
+    // Phones: a bottom sheet that also closes with a swipe down (from the
+    // handle, the header, or the content once it is scrolled to the top).
+    final child = compact
+        ? SwipeDismissSheet(
+            open: open,
+            onDismiss: ref.read(moonPanelProvider.notifier).close,
+            child: const MoonPanel(compact: true),
+          )
+        : const MoonPanel();
     final panel = IgnorePointer(
       ignoring: !open,
       child: AnimatedSlide(

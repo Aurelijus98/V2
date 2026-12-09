@@ -64,16 +64,12 @@ class _TimelineBarState extends ConsumerState<TimelineBar> {
   }
 }
 
-/// The whole default footprint: a pulsing-dot LIVE chip (or the simulated
+/// The whole default footprint: a glass LIVE chip with a breathing red dot (or the simulated
 /// clock when off LIVE). Tapping opens the time controls.
 class _LiveChip extends ConsumerWidget {
   const _LiveChip({required this.onTap});
 
   final VoidCallback onTap;
-
-  static const List<FontFeature> _tabular = <FontFeature>[
-    FontFeature.tabularFigures(),
-  ];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -85,11 +81,10 @@ class _LiveChip extends ConsumerWidget {
 
     return Tooltip(
       message: AuroraStrings.changeTime,
-      child: SurfacePill(
-        highlighted: isLive,
-        accentColor: AppColors.live,
+      child: LiveGlass(
+        selected: isLive,
         semanticLabel: AuroraStrings.changeTime,
-        padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
+        padding: const EdgeInsets.fromLTRB(9, 6, 13, 6),
         onTap: () {
           HapticFeedback.selectionClick();
           onTap();
@@ -97,27 +92,11 @@ class _LiveChip extends ConsumerWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isLive ? AppColors.live : AppColors.textTertiary,
-              ),
-            ),
-            const SizedBox(width: 6),
+            LiveDot(active: isLive),
+            const SizedBox(width: 5),
             Text(
               isLive ? AuroraStrings.live : clock,
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.1,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.2,
-                fontFeatures: _tabular,
-                color: isLive
-                    ? AppColors.textPrimary
-                    : AppColors.textSecondary,
-              ),
+              style: LiveGlass.label(isLive),
             ),
           ],
         ),

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/moon_calculator.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/swipe_dismiss_sheet.dart';
 import '../timeline/timeline_controller.dart';
 
 /// The Moon panel: whether it is out (tapping the Moon on the globe toggles
@@ -94,6 +95,8 @@ class MoonPanel extends ConsumerWidget {
         ],
       ),
       child: SingleChildScrollView(
+        // Phones: a pull down at the top moves the sheet (swipe to close).
+        physics: compact ? SwipeDismissSheet.physics : null,
         padding: EdgeInsets.fromLTRB(
           compact ? 16 : 20,
           compact ? 12 : 16,

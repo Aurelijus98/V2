@@ -11,12 +11,36 @@ import '../../home/aurora_strings.dart';
 import '../../timeline/timeline_controller.dart';
 import 'user_location.dart';
 
+/// What the My Location button shows and what its next tap does.
+enum MyLocationMode {
+  /// No GPS: grey button, no puck. A tap starts it.
+  off,
+
+  /// Permission prompt or first fix in flight. Taps are ignored.
+  locating,
+
+  /// GPS on and the map follows the user: green. A tap turns GPS off.
+  centered,
+
+  /// GPS on but the user panned away: green outline. A tap re-centres
+  /// (GPS stays on).
+  away,
+}
+
 /// UI state of the My Location button.
 class LocationState {
-  const LocationState({this.locating = false, this.error, this.location});
+  const LocationState({
+    this.locating = false,
+    this.active = false,
+    this.error,
+    this.location,
+  });
 
   /// A permission prompt or the first high-accuracy fix is in flight.
   final bool locating;
+
+  /// GPS is on: the position stream runs and the puck is shown.
+  final bool active;
 
   /// One-shot error message (shown as a SnackBar, then cleared).
   final String? error;
@@ -24,117 +48,204 @@ class LocationState {
   /// The latest GPS fix (the puck).
   final UserLocation? location;
 
+  /// The button mode, given whether the map currently follows the user.
+  MyLocationMode mode({required bool following}) {
+    if (locating) return MyLocationMode.locating;
+    if (!active) return MyLocationMode.off;
+    return following ? MyLocationMode.centered : MyLocationMode.away;
+  }
+
   LocationState copyWith({
     bool? locating,
+    bool? active,
     String? error,
     bool clearError = false,
     UserLocation? location,
   }) => LocationState(
     locating: locating ?? this.locating,
+    active: active ?? this.active,
     error: clearError ? null : (error ?? this.error),
     location: location ?? this.location,
   );
 }
 
+/// Where fixes come from; tests replace it with a fake.
+abstract interface class LocationSource {
+  /// Throws [LocationError] when services are off or permission is denied.
+  Future<UserLocation> current();
+
+  /// Live fixes after the first one.
+  Stream<UserLocation> positions();
+
+  /// Device heading in degrees (native only); null when there is none.
+  Stream<double>? headings();
+}
+
+/// Geolocator positions and flutter_compass heading.
+class DeviceLocationSource implements LocationSource {
+  const DeviceLocationSource();
+
+  @override
+  Future<UserLocation> current() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      throw const LocationError(AuroraStrings.locationServicesOff);
+    }
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      throw const LocationError(AuroraStrings.locationDenied);
+    }
+    final pos = await Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.best),
+    );
+    return UserLocation(
+      position: GeoPoint(pos.latitude, pos.longitude),
+      accuracy: pos.accuracy,
+    );
+  }
+
+  @override
+  Stream<UserLocation> positions() =>
+      Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.best,
+          distanceFilter: 5,
+        ),
+      ).map(
+        (pos) => UserLocation(
+          position: GeoPoint(pos.latitude, pos.longitude),
+          accuracy: pos.accuracy,
+        ),
+      );
+
+  // The compass has no web implementation; the web puck simply has no cone.
+  @override
+  Stream<double>? headings() {
+    if (kIsWeb) return null;
+    final events = FlutterCompass.events;
+    if (events == null) return null;
+    return events.map((e) => e.heading ?? -1).where((h) => h >= 0);
+  }
+}
+
+final locationSourceProvider = Provider<LocationSource>(
+  (_) => const DeviceLocationSource(),
+);
+
 final locationServiceProvider =
     NotifierProvider<LocationService, LocationState>(LocationService.new);
 
-/// Precise device location for the My Location button: geolocator for the
-/// position (best accuracy, then a live stream), flutter_compass for the
-/// device heading on native. Feeds the existing puck / Follow Mode pipeline
-/// through [TimelineController].
+/// Precise device location for the My Location button, one state machine:
+/// off -> (tap) locating -> centered; centered -> (tap) off;
+/// centered -> (user pans) away; away -> (tap) centered.
+/// Feeds the puck / Follow Mode pipeline through [TimelineController].
 class LocationService extends Notifier<LocationState> {
-  StreamSubscription<Position>? _positions;
-  StreamSubscription<CompassEvent?>? _compass;
+  StreamSubscription<UserLocation>? _positions;
+  StreamSubscription<double>? _compass;
   Throttler<double>? _headingThrottle;
   double? _heading;
 
   @override
   LocationState build() {
-    ref.onDispose(() {
-      _positions?.cancel();
-      _compass?.cancel();
-      _headingThrottle?.dispose();
-    });
+    ref.onDispose(_stopStreams);
     return const LocationState();
   }
 
-  /// My Location tap: fly to the precise position and follow it (heading and
-  /// all). Tapped while already following, it recenters on the puck instead.
-  Future<void> locate() async {
-    final timeline = ref.read(timelineControllerProvider.notifier);
-    if ((timeline.followingUser?.value ?? false) && state.location != null) {
-      await timeline.recenter();
-      return;
+  bool get _following =>
+      ref.read(timelineControllerProvider.notifier).followingUser?.value ??
+      false;
+
+  /// The current button mode.
+  MyLocationMode get mode => state.mode(following: _following);
+
+  /// My Location tap: start, re-centre, or turn GPS off (see [MyLocationMode]).
+  Future<void> tap() async {
+    switch (mode) {
+      case MyLocationMode.locating:
+        return;
+      case MyLocationMode.off:
+        return _start();
+      case MyLocationMode.away:
+        return ref.read(timelineControllerProvider.notifier).recenter();
+      case MyLocationMode.centered:
+        return stop();
     }
+  }
+
+  /// GPS off: stream and compass stopped, puck and follow gone.
+  void stop() {
+    _stopStreams();
+    _heading = null;
+    state = LocationState(error: state.error);
+    ref.read(timelineControllerProvider.notifier)
+      ..followUser(false)
+      ..updateUserLocation(null);
+  }
+
+  Future<void> _start() async {
+    final timeline = ref.read(timelineControllerProvider.notifier);
     state = state.copyWith(locating: true, clearError: true);
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        throw const _LocationError(AuroraStrings.locationServicesOff);
-      }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        throw const _LocationError(AuroraStrings.locationDenied);
-      }
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.best,
-        ),
-      );
+      final fix = await ref.read(locationSourceProvider).current();
       final location = UserLocation(
-        position: GeoPoint(pos.latitude, pos.longitude),
-        accuracy: pos.accuracy,
+        position: fix.position,
+        accuracy: fix.accuracy,
         heading: _heading,
       );
-      state = state.copyWith(locating: false, location: location);
+      state = state.copyWith(locating: false, active: true, location: location);
       timeline
         ..updateUserLocation(location)
         ..followUser(true, withHeading: !kIsWeb);
-      await timeline.flyTo(location.position, zoom: 16, pitch: 56);
       _startStreams();
-    } on _LocationError catch (e) {
+      await timeline.flyTo(location.position, zoom: 16, pitch: 56);
+    } on LocationError catch (e) {
       state = state.copyWith(locating: false, error: e.message);
     } catch (_) {
-      state = state.copyWith(locating: false, error: AuroraStrings.locationFailed);
+      state = state.copyWith(
+        locating: false,
+        error: AuroraStrings.locationFailed,
+      );
     }
   }
 
   /// Clears the one-shot error after the UI has shown it.
   void clearError() => state = state.copyWith(clearError: true);
 
+  void _stopStreams() {
+    _positions?.cancel();
+    _positions = null;
+    _compass?.cancel();
+    _compass = null;
+    _headingThrottle?.dispose();
+    _headingThrottle = null;
+  }
+
   void _startStreams() {
     final timeline = ref.read(timelineControllerProvider.notifier);
+    final source = ref.read(locationSourceProvider);
+    _stopStreams();
+    _positions = source.positions().listen((fix) {
+      if (!state.active) return;
+      final location = UserLocation(
+        position: fix.position,
+        accuracy: fix.accuracy,
+        heading: _heading,
+      );
+      state = state.copyWith(location: location);
+      timeline.updateUserLocation(location);
+    }, onError: (Object _) {});
 
-    _positions?.cancel();
-    _positions =
-        Geolocator.getPositionStream(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.best,
-            distanceFilter: 5,
-          ),
-        ).listen((pos) {
-          final location = UserLocation(
-            position: GeoPoint(pos.latitude, pos.longitude),
-            accuracy: pos.accuracy,
-            heading: _heading,
-          );
-          state = state.copyWith(location: location);
-          timeline.updateUserLocation(location);
-        }, onError: (Object _) {});
-
-    // The compass has no web implementation; the web puck simply has no cone.
-    if (kIsWeb) return;
-    _headingThrottle?.dispose();
+    final headings = source.headings();
+    if (headings == null) return;
     _headingThrottle = Throttler<double>(const Duration(milliseconds: 100), (
       heading,
     ) {
       _heading = heading;
       final current = state.location;
-      if (current == null) return;
+      if (current == null || !state.active) return;
       timeline.updateUserLocation(
         UserLocation(
           position: current.position,
@@ -143,16 +254,12 @@ class LocationService extends Notifier<LocationState> {
         ),
       );
     });
-    _compass?.cancel();
-    _compass = FlutterCompass.events?.listen((event) {
-      final heading = event.heading;
-      if (heading == null || heading < 0) return;
-      _headingThrottle!.call(heading);
-    });
+    _compass = headings.listen((h) => _headingThrottle?.call(h));
   }
 }
 
-class _LocationError implements Exception {
-  const _LocationError(this.message);
+/// A location failure with a message for the user.
+class LocationError implements Exception {
+  const LocationError(this.message);
   final String message;
 }

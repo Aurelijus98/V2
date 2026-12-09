@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/ui/aurora_snack.dart';
 import '../../../core/ui/glass_controls.dart';
 import '../../home/aurora_strings.dart';
 import '../../timeline/timeline_controller.dart';
@@ -10,8 +11,9 @@ import 'location_service.dart';
 
 /// My Location button: flies straight to the device's precise position
 /// (geolocator) and follows it with the compass heading (flutter_compass).
-/// Lit in VeroMaps emerald while Follow Mode is on; a manual map drag turns it
-/// off, tapping again recenters on the puck.
+/// One tap starts GPS and follows the user (filled emerald). Panned away,
+/// the button shows an emerald icon only and a tap re-centres; tapped while
+/// centred, GPS turns off (grey, puck gone). See [MyLocationMode].
 ///
 /// When [embedded] is true, renders cleanly inside the search pill beside the
 /// microphone instead of as a separate floating glass circle.
@@ -45,28 +47,25 @@ class _MyLocationButtonState extends ConsumerState<MyLocationButton> {
     ) {
       if (error == null || !context.mounted) return;
       ref.read(locationServiceProvider.notifier).clearError();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(error),
-          backgroundColor: const Color(0xF011161E),
-          behavior: SnackBarBehavior.floating,
-          width: 320,
-        ),
-      );
+      AuroraSnack.show(context, error, icon: Icons.location_off_rounded);
     });
 
     return ValueListenableBuilder<bool>(
       valueListenable: following,
       builder: (context, isFollowing, _) {
-        final active = isFollowing && !state.locating;
+        final mode = state.mode(following: isFollowing);
+        final active = mode == MyLocationMode.centered;
+        final lit = active || mode == MyLocationMode.away;
         final tooltip = state.locating
             ? AuroraStrings.locating
+            : active
+            ? AuroraStrings.stopLocation
             : AuroraStrings.myLocation;
 
         void onTap() {
           if (state.locating) return;
           if (!kIsWeb) HapticFeedback.selectionClick();
-          ref.read(locationServiceProvider.notifier).locate();
+          ref.read(locationServiceProvider.notifier).tap();
         }
 
         final iconChild = state.locating
@@ -80,11 +79,11 @@ class _MyLocationButtonState extends ConsumerState<MyLocationButton> {
             : Icon(
                 Icons.my_location_rounded,
                 size: widget.embedded ? 17.5 : 19,
-                color: active
+                color: lit
                     ? _emerald
                     : (widget.embedded
-                        ? const Color(0xB8D5DCE6)
-                        : const Color(0xE6F5F7FA)),
+                          ? const Color(0xB8D5DCE6)
+                          : const Color(0xE6F5F7FA)),
               );
 
         if (widget.embedded) {

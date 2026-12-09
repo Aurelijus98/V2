@@ -109,6 +109,10 @@ abstract final class AuroraMapStyle {
   static const String roadCasing = 'road-casing';
   static const String roads = 'roads';
   static const String streetNames = 'street-names';
+  static const String houseNumbers = 'house-numbers';
+
+  /// House numbers appear from here (MapLibre zoom).
+  static const double houseNumbersStart = 16.5;
 
   static const String fallbackOvertureRelease = '2026-11-18.0';
   static const String overtureCatalog =
@@ -468,8 +472,11 @@ abstract final class AuroraMapStyle {
           },
           'paint': <String, Object?>{
             'raster-opacity': cityLightsOpacity(lighting),
-            'raster-fade-duration': enableWeb3dFeatures ? 0 : 200,
-            'raster-contrast': 0.25,
+            // A soft cross-fade when a sharper zoom level of lights comes in
+            // (no popping squares), smooth filtering when scaled.
+            'raster-fade-duration': 240,
+            'raster-resampling': 'linear',
+            'raster-contrast': 0.15,
           },
         },
         <String, Object?>{
@@ -516,149 +523,6 @@ abstract final class AuroraMapStyle {
               2.8,
             ],
             'line-opacity': nightStreetsOpacity(lighting),
-          },
-        },
-        // Main road names from the region view; local streets take over
-        // at z15 (street-names). Line-placed and kept upright when the
-        // camera rotates or tilts.
-        <String, Object?>{
-          'id': roadNamesMid,
-          'type': 'symbol',
-          'source': 'osm',
-          'source-layer': 'transportation_name',
-          'minzoom': 11,
-          'maxzoom': 15,
-          'filter': <Object?>[
-            'all',
-            <Object?>[
-              'in',
-              <Object?>['get', 'class'],
-              <Object?>[
-                'literal',
-                <String>['motorway', 'trunk', 'primary', 'secondary', 'tertiary'],
-              ],
-            ],
-            <Object?>[
-              '!=',
-              <Object?>['get', 'brunnel'],
-              'tunnel',
-            ],
-            <Object?>[
-              '>=',
-              <Object?>[
-                'coalesce',
-                <Object?>['get', 'layer'],
-                0,
-              ],
-              0,
-            ],
-          ],
-          'layout': <String, Object?>{
-            'symbol-placement': 'line',
-            'text-field': _name,
-            'text-font': <String>['Noto Sans Regular'],
-            'text-letter-spacing': 0.04,
-            'text-size': <Object?>[
-              'interpolate',
-              <Object?>['linear'],
-              <Object?>['zoom'],
-              11,
-              9.5,
-              14,
-              11,
-            ],
-            'text-pitch-alignment': 'viewport',
-            'text-rotation-alignment': 'map',
-            'text-keep-upright': true,
-            'text-max-angle': 30,
-            'symbol-spacing': 450,
-            'text-padding': 5,
-          },
-          'paint': <String, Object?>{
-            'text-color': _hex(palette.label),
-            'text-halo-color': _rgba(palette.labelHalo),
-            'text-halo-width': 0.9,
-            'text-halo-blur': 1.1,
-            'text-opacity': <Object?>[
-              'interpolate',
-              <Object?>['linear'],
-              <Object?>['zoom'],
-              11,
-              0,
-              12,
-              0.75,
-              14.5,
-              0.75,
-              15,
-              0,
-            ],
-          },
-        },
-        // Street names along the streets, upright when tilted; only
-        // above-ground streets, so no name is half hidden inside a building.
-        <String, Object?>{
-          'id': streetNames,
-          'type': 'symbol',
-          'source': 'osm',
-          'source-layer': 'transportation_name',
-          'minzoom': 15,
-          'filter': <Object?>[
-            'all',
-            <Object?>[
-              'in',
-              <Object?>['get', 'class'],
-              <Object?>['literal', _roadClasses],
-            ],
-            <Object?>[
-              '!=',
-              <Object?>['get', 'brunnel'],
-              'tunnel',
-            ],
-            <Object?>[
-              '>=',
-              <Object?>[
-                'coalesce',
-                <Object?>['get', 'layer'],
-                0,
-              ],
-              0,
-            ],
-          ],
-          'layout': <String, Object?>{
-            'symbol-placement': 'line',
-            'text-field': <Object?>['get', 'name'],
-            'text-font': <String>['Noto Sans Regular'],
-            'text-letter-spacing': 0.03,
-            'text-size': <Object?>[
-              'interpolate',
-              <Object?>['linear'],
-              <Object?>['zoom'],
-              15,
-              10.5,
-              18,
-              13,
-            ],
-            'text-pitch-alignment': 'viewport',
-            'text-rotation-alignment': 'map',
-            'text-keep-upright': true,
-            'text-max-angle': 30,
-            'symbol-spacing': 420,
-            'text-padding': 6,
-          },
-          'paint': <String, Object?>{
-            'text-color': _hex(palette.label),
-            'text-halo-color': _rgba(palette.labelHalo),
-            'text-halo-width': 0.95,
-            'text-halo-blur': 1.15,
-            'text-opacity': <Object?>[
-              'interpolate',
-              <Object?>['linear'],
-              <Object?>['zoom'],
-              15,
-              0,
-              15.6,
-              0.92,
-            ],
           },
         },
         // Uppercase English country labels with wide spacing, soft halo.
@@ -934,6 +798,206 @@ abstract final class AuroraMapStyle {
         // building is covered by it instead of floating on top (terrain
         // occlusion handles the mountains).
         ..._buildingLayers(lighting, photo: photo),
+        // Road and street names and house numbers over the 3D buildings:
+        // a name behind a building stays readable (symbols collide with each
+        // other, so the city does not drown in text).
+        // Main road names from the region view; local streets take over
+        // at z15 (street-names). Line-placed and kept upright when the
+        // camera rotates or tilts.
+        <String, Object?>{
+          'id': roadNamesMid,
+          'type': 'symbol',
+          'source': 'osm',
+          'source-layer': 'transportation_name',
+          'minzoom': 11,
+          'maxzoom': 15,
+          'filter': <Object?>[
+            'all',
+            <Object?>[
+              'in',
+              <Object?>['get', 'class'],
+              <Object?>[
+                'literal',
+                <String>[
+                  'motorway',
+                  'trunk',
+                  'primary',
+                  'secondary',
+                  'tertiary',
+                ],
+              ],
+            ],
+            <Object?>[
+              '!=',
+              <Object?>['get', 'brunnel'],
+              'tunnel',
+            ],
+            <Object?>[
+              '>=',
+              <Object?>[
+                'coalesce',
+                <Object?>['get', 'layer'],
+                0,
+              ],
+              0,
+            ],
+          ],
+          'layout': <String, Object?>{
+            'symbol-placement': 'line',
+            'text-field': _name,
+            'text-font': <String>['Noto Sans Bold'],
+            'text-letter-spacing': 0.03,
+            'text-size': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              11,
+              10.5,
+              14,
+              12.5,
+            ],
+            'text-pitch-alignment': 'viewport',
+            'text-rotation-alignment': 'map',
+            'text-keep-upright': true,
+            'text-max-angle': 30,
+            'symbol-spacing': 450,
+            'text-padding': 5,
+          },
+          'paint': <String, Object?>{
+            'text-color': _hex(palette.label),
+            'text-halo-color': _rgba(palette.labelHalo),
+            'text-halo-width': 1.6,
+            'text-halo-blur': 0.4,
+            'text-opacity': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              11,
+              0,
+              11.8,
+              0.95,
+              14.5,
+              0.95,
+              15,
+              0,
+            ],
+          },
+        },
+        // Street names along the streets, upright when tilted; only
+        // above-ground streets. Drawn over the 3D buildings (like the road
+        // names above) so a name is never swallowed by a roof.
+        <String, Object?>{
+          'id': streetNames,
+          'type': 'symbol',
+          'source': 'osm',
+          'source-layer': 'transportation_name',
+          'minzoom': 15,
+          'filter': <Object?>[
+            'all',
+            <Object?>[
+              'in',
+              <Object?>['get', 'class'],
+              <Object?>['literal', _roadClasses],
+            ],
+            <Object?>[
+              '!=',
+              <Object?>['get', 'brunnel'],
+              'tunnel',
+            ],
+            <Object?>[
+              '>=',
+              <Object?>[
+                'coalesce',
+                <Object?>['get', 'layer'],
+                0,
+              ],
+              0,
+            ],
+          ],
+          'layout': <String, Object?>{
+            'symbol-placement': 'line',
+            'text-field': <Object?>['get', 'name'],
+            'text-font': <String>['Noto Sans Bold'],
+            'text-letter-spacing': 0.02,
+            'text-size': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              15,
+              11.5,
+              17,
+              13.5,
+              19,
+              15.5,
+            ],
+            'text-pitch-alignment': 'viewport',
+            'text-rotation-alignment': 'map',
+            'text-keep-upright': true,
+            'text-max-angle': 30,
+            'symbol-spacing': 420,
+            'text-padding': 6,
+          },
+          'paint': <String, Object?>{
+            'text-color': _hex(palette.label),
+            'text-halo-color': _rgba(palette.labelHalo),
+            'text-halo-width': 1.7,
+            'text-halo-blur': 0.4,
+            'text-opacity': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              15,
+              0,
+              15.5,
+              1,
+            ],
+          },
+        },
+        // House numbers from z16.5: small, upright and over the buildings,
+        // so an address can be found on the street (OpenMapTiles
+        // `housenumber` points).
+        <String, Object?>{
+          'id': houseNumbers,
+          'type': 'symbol',
+          'source': 'osm',
+          'source-layer': 'housenumber',
+          'minzoom': houseNumbersStart,
+          'layout': <String, Object?>{
+            'text-field': <Object?>['get', 'housenumber'],
+            'text-font': <String>['Noto Sans Regular'],
+            'text-size': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              houseNumbersStart,
+              10,
+              19,
+              13,
+            ],
+            'text-pitch-alignment': 'viewport',
+            'text-padding': 3,
+            'symbol-sort-key': <Object?>[
+              'to-number',
+              <Object?>['get', 'housenumber'],
+              0,
+            ],
+          },
+          'paint': <String, Object?>{
+            'text-color': _hex(palette.label),
+            'text-halo-color': _rgba(palette.labelHalo),
+            'text-halo-width': 1.5,
+            'text-halo-blur': 0.3,
+            'text-opacity': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              houseNumbersStart,
+              0,
+              houseNumbersStart + 0.4,
+              0.9,
+            ],
+          },
+        },
       ],
     };
   }
@@ -1529,7 +1593,11 @@ abstract final class AuroraMapStyle {
           : tone(0xFF333D4C, 0xFF3A3540, 0xFFD5DDE8),
       labelHalo: photo
           ? const Color(0xB3000000)
-          : Color.lerp(const Color(0xE6FFFFFF), const Color(0xC4121826), k.night)!,
+          : Color.lerp(
+              const Color(0xE6FFFFFF),
+              const Color(0xC4121826),
+              k.night,
+            )!,
     );
   }
 
@@ -1826,19 +1894,21 @@ abstract final class AuroraMapStyle {
   static bool cityLightsOn(SceneLighting lighting) =>
       nightness(lighting) > 0.01;
 
-  /// Brightest from space, fading on the way down, gone by z5 so the
-  /// country view never shows pixelated lights.
+  /// Brightest from space, fading gently on the way down, gone by z5.3 so
+  /// the country view never shows pixelated lights.
   static List<Object?> cityLightsOpacity(SceneLighting lighting) {
     final n = _r(nightness(lighting));
     return <Object?>[
       'interpolate',
       <Object?>['linear'],
       <Object?>['zoom'],
-      3,
+      2.5,
       _r(n * 0.9),
-      4,
-      _r(n * 0.5),
-      5,
+      3.5,
+      _r(n * 0.72),
+      4.5,
+      _r(n * 0.3),
+      5.3,
       0,
     ];
   }
