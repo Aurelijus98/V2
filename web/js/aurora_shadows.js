@@ -351,7 +351,10 @@
       }
     }
     if (n < 9) return; // tiles still on their way
-    var target = smoothstep(60, 250, hi - lo);
+    // Flat means exaggeration 0, which drops the ground to sea level: on a
+    // high plateau (the Kalahari at ~1000 m) that is a jump under the
+    // camera, so there the relief stays.
+    var target = Math.max(smoothstep(60, 250, hi - lo), smoothstep(150, 500, lo));
     if (Math.abs(target - this._reliefTarget) > 0.01) {
       this._reliefTarget = target;
       this._reliefEasing = true;

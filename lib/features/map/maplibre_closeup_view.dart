@@ -90,13 +90,34 @@ class MapLibreCloseupController {
               'shadows': AuroraMapStyle.overture,
               // Low-poly trees in OSM woods and parks (aurora_trees.js).
               'trees': 'osm',
+              // Street level: the drawn map where OSM knows the ground, the
+              // photo where it does not (aurora_maplibre.js).
+              'ground': <String, Object?>{
+                'satellite': AuroraMapStyle.satellite,
+                'low': AuroraMapStyle.satelliteLow,
+                'drawn': <String>[
+                  AuroraMapStyle.groundBase,
+                  AuroraMapStyle.ground,
+                  AuroraMapStyle.groundCover,
+                  AuroraMapStyle.groundLanduse,
+                ],
+                'probe': <String>[
+                  AuroraMapStyle.ground,
+                  AuroraMapStyle.groundCover,
+                  AuroraMapStyle.groundLanduse,
+                  AuroraMapStyle.groundWater,
+                ],
+                'start': AuroraMapStyle.streetGroundStart,
+                'full': AuroraMapStyle.streetGroundFull,
+              },
               // Tiles fetched ahead of the camera's motion (aurora_tiles.js).
               'watch': <Map<String, Object?>>[
-                // The photo is gone at street level: nothing to fetch there.
+                // Only while the photo layer shows (not at drawn street
+                // level).
                 <String, Object?>{
                   'id': AuroraMapStyle.satellite,
+                  'layer': AuroraMapStyle.satellite,
                   'limit': 3,
-                  'maxZoom': AuroraMapStyle.streetGroundFull + 0.1,
                 },
                 <String, Object?>{
                   'id': AuroraMapStyle.satelliteLow,
@@ -250,9 +271,13 @@ class MapLibreCloseupController {
     final cam = event.camera;
     final spaceZoom = AuroraMapStyle.toSpaceZoom(cam.zoom, cam.center.lat);
 
+    // Back to the globe below the handover zoom: at once for a gesture,
+    // and for any other move (buttons, keys, a fling) a little further
+    // down, so the map never ends up as a flat world it cannot leave.
+    final below = _handoverZoom - spaceZoom;
     if (!_flying &&
-        event.reason == CameraChangeReason.gesture &&
-        spaceZoom < _handoverZoom - 0.08) {
+        (below > 0.35 ||
+            (below > 0.08 && event.reason == CameraChangeReason.gesture))) {
       _settleAndExit();
       return;
     }
@@ -379,9 +404,16 @@ class MapLibreCloseupController {
     final controller = _controller;
     if (controller == null || !active.value || _settling || _disposed) return;
     final cam = controller.camera ?? controller.getCamera();
+    final target = (cam.zoom + delta).clamp(1.0, 19.0);
+    // The − button or key past the handover zoom: back to the globe.
+    if (AuroraMapStyle.toSpaceZoom(target, cam.center.lat) <
+        _handoverZoom - 0.08) {
+      unawaited(_settleAndExit());
+      return;
+    }
     unawaited(
       controller.animateCamera(
-        CameraUpdate.position(zoom: (cam.zoom + delta).clamp(1.0, 19.0)),
+        CameraUpdate.position(zoom: target),
         animation: const CameraAnimation.ease(
           duration: Duration(milliseconds: 340),
         ),
