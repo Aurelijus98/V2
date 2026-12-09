@@ -105,7 +105,7 @@ class EarthTextures {
 
   /// Cached once: probing WebGL2 capabilities creates and destroys a temporary
   /// GL context on Web, so it must never re-run on camera frames.
-  static late final bool ultraAllowed = supportsUltraTextures();
+  static final bool ultraAllowed = supportsUltraTextures();
 
   static Future<ui.Image> _decode(String asset) async {
     final data = await rootBundle.load(asset);
