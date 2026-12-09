@@ -123,3 +123,23 @@ over the native JSON API with no cookies. What a client has to do:
 - Google and passkey end-to-end are not covered by `smoke-test.sh` (needs a real Google account / a device).
 - `username` is not unique. Making it unique means making it a credential identifier (not done, not tested).
 - Kratos 26.2 has no setting to require the flow nonce for Google `id_token`s, so a token without a nonce is accepted.
+
+## Testing the app against this stack
+
+```sh
+# Optional fake Google (LOCAL ONLY) so the Google id_token flow can be tested without a phone:
+python3 google-mock/gen.py
+GOOGLE_CLIENT_ID=mock-web.apps.googleusercontent.com \
+GOOGLE_ANDROID_CLIENT_ID=mock-android.apps.googleusercontent.com \
+docker compose -f docker-compose.yml -f docker-compose.google-mock.yml up -d
+
+# From the repo root:
+KRATOS_IT_URL=http://localhost:4433 GOOGLE_MOCK=1 flutter test test/integration
+# Run the app against it:
+flutter run -d chrome --dart-define=KRATOS_URL=http://localhost:4433
+```
+
+The app reads `KRATOS_URL` and `GOOGLE_SERVER_CLIENT_ID` (web client ID) via `--dart-define`;
+CI passes the repo variables of the same names. With no `KRATOS_URL` (or the server down) the
+sign-in sheet shows "Sign-in is not available yet" and the app stays in guest mode.
+Passkeys are configured here but hidden in the app for now.

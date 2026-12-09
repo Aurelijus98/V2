@@ -7,6 +7,8 @@ import 'core/theme/app_theme.dart';
 import 'core/timezone_service.dart';
 import 'features/home/aurora_home_screen.dart';
 import 'features/home/aurora_strings.dart';
+import 'features/auth/ui/account_button.dart';
+import 'features/auth/ui/auth_sheet.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,7 +22,12 @@ Future<void> main() async {
 
   await bootstrapPlatform();
 
-  runApp(const ProviderScope(child: AuroraGlobeApp()));
+  runApp(
+    ProviderScope(
+      overrides: [authSheetOverride],
+      child: const AuroraGlobeApp(),
+    ),
+  );
 }
 
 class AuroraGlobeApp extends StatelessWidget {
@@ -39,7 +46,7 @@ class AuroraGlobeApp extends StatelessWidget {
         locale: const Locale('en'),
         supportedLocales: const [Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: const AuroraHomeScreen(),
+        home: const AuroraHomeScreen(sideRail: AccountButton()),
       ),
     );
   }
