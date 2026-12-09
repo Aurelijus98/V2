@@ -14,11 +14,10 @@
 // Street level (web only): terrain without the building bumps of the
 // surface model (aurora_terrain.js), real-time sun shadows on buildings and
 // slopes, and a camera that stays out of mountains and buildings
-// (aurora_shadows.js), low-poly trees in woods and parks (aurora_trees.js),
-// a living water surface with sun glints and surf (aurora_water.js), faint
-// depth contours (aurora_bathymetry.js) with monospace labels
-// (aurora_glyphs.js), and the photo in one colour at every zoom
-// (aurora_imagery.js); setSun() follows the app's sun.
+// (aurora_shadows.js), a living water surface with sun glints and surf
+// (aurora_water.js), faint depth contours (aurora_bathymetry.js) with
+// monospace labels (aurora_glyphs.js), and the photo in one colour at every
+// zoom (aurora_imagery.js); setSun() follows the app's sun.
 (function () {
   'use strict';
 
@@ -44,11 +43,11 @@
   })();
   /// Per tier: drawing-buffer density cap (phones report 2.6–3.5, which
   /// costs 2–3× the pixels for little visible gain), shadow map and its
-  /// reach, trees, photo requests in flight.
+  /// reach, photo requests in flight.
   var LIMITS = {
-    high: { pixelRatio: 2, shadowMap: 4096, shadowRadius: 1600, trees: 9000, treeNear: 360, images: 32, waterFps: 30 },
-    mid: { pixelRatio: 2, shadowMap: 2048, shadowRadius: 1000, trees: 3500, treeNear: 200, images: 20, waterFps: 24 },
-    low: { pixelRatio: 1.5, shadowMap: 1024, shadowRadius: 700, trees: 1200, treeNear: 120, images: 12, waterFps: 15 },
+    high: { pixelRatio: 2, shadowMap: 4096, shadowRadius: 1600, images: 32, waterFps: 30 },
+    mid: { pixelRatio: 2, shadowMap: 2048, shadowRadius: 1000, images: 20, waterFps: 24 },
+    low: { pixelRatio: 1.5, shadowMap: 1024, shadowRadius: 700, images: 12, waterFps: 15 },
   };
   var limits = LIMITS[tier];
 
@@ -175,9 +174,6 @@
         terrainExaggeration: config.terrainExaggeration || 1,
         streetExaggeration: 1,
         demSource: config.demSource || 'terrain',
-        trees: config.trees || null,
-        treeMax: limits.trees,
-        treeNear: limits.treeNear,
       });
       map.addLayer(layer);
       if (sun) layer.setSun(sun[0], sun[1], sun[2], sun[3]);
@@ -256,7 +252,6 @@
       optional(base + 'earcut/earcut.min.js', 'earcut'),
       optional('js/aurora_terrain.js' + BUILD, 'AuroraTerrain'),
       optional('js/aurora_shadows.js' + BUILD, 'AuroraShadows'),
-      optional('js/aurora_trees.js' + BUILD, 'AuroraTrees'),
       optional('js/aurora_imagery.js' + BUILD, 'AuroraImagery'),
       optional('js/aurora_water.js' + BUILD, 'AuroraWater'),
       optional('js/aurora_bathymetry.js' + BUILD, 'AuroraBathymetry'),

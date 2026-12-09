@@ -100,8 +100,6 @@ class MapLibreCloseupController {
               'terrainExaggeration': AuroraMapStyle.webTerrainExaggeration,
               // Sun shadows from the Overture buildings (aurora_shadows.js).
               'shadows': AuroraMapStyle.overture,
-              // Low-poly trees in OSM woods and parks (aurora_trees.js).
-              'trees': 'osm',
               // Tiles fetched ahead of the camera's motion (aurora_tiles.js).
               'watch': <Map<String, Object?>>[
                 <String, Object?>{
