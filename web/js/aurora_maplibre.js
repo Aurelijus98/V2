@@ -554,9 +554,9 @@
         if (a <= 0) { d[i + 3] = 0; continue; }
         var t = Math.min(1, Math.max(0, (r - 60) / 170));
         d[i] = 255;
-        d[i + 1] = 150 + 78 * t;
-        d[i + 2] = 60 + 112 * t;
-        d[i + 3] = 175 * Math.pow(Math.min(1, a), 1.6);
+        d[i + 1] = 170 + 56 * t;
+        d[i + 2] = 90 + 80 * t;
+        d[i + 3] = 125 * Math.pow(Math.min(1, a), 2.2);
       }
       return createImageBitmap(img, { premultiplyAlpha: 'none' });
     }).then(function (image) { return { data: image }; });

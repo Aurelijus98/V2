@@ -452,7 +452,9 @@ abstract final class AuroraMapStyle {
           'id': cityLights,
           'type': 'raster',
           'source': cityLights,
-          'maxzoom': 12.2,
+          // Lights are a view from orbit: gone before the region view
+          // turns into towns (and before the z8 pixels would show).
+          'maxzoom': 8.1,
           'layout': <String, Object?>{
             'visibility': _visibility(cityLightsOn(lighting)),
           },
@@ -1663,6 +1665,7 @@ abstract final class AuroraMapStyle {
   static bool cityLightsOn(SceneLighting lighting) =>
       nightness(lighting) > 0.01;
 
+  /// Brightest from space, fainter on the way down, gone by z8.
   static List<Object?> cityLightsOpacity(SceneLighting lighting) {
     final n = _r(nightness(lighting));
     return <Object?>[
@@ -1670,12 +1673,12 @@ abstract final class AuroraMapStyle {
       <Object?>['linear'],
       <Object?>['zoom'],
       3,
-      n,
-      7,
-      _r(n * 0.85),
-      10,
-      _r(n * 0.4),
-      12,
+      _r(n * 0.9),
+      5,
+      _r(n * 0.5),
+      6.5,
+      _r(n * 0.18),
+      8,
       0,
     ];
   }
@@ -1689,11 +1692,11 @@ abstract final class AuroraMapStyle {
       9,
       0,
       11,
-      _r(n * 0.72),
+      _r(n * 0.42),
       13.5,
-      _r(n * 0.52),
+      _r(n * 0.3),
       15,
-      _r(n * 0.24),
+      _r(n * 0.14),
     ];
   }
 
