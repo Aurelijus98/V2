@@ -158,6 +158,7 @@ abstract final class AuroraMapStyle {
     bool retina = false,
     bool enableWeb3dFeatures = false,
     String demTileUrl = demTiles,
+    String satelliteTileUrl = satelliteTiles,
   }) => <String, Object?>{
     'version': 8,
     'glyphs': 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
@@ -181,13 +182,13 @@ abstract final class AuroraMapStyle {
         },
       satellite: <String, Object?>{
         'type': 'raster',
-        'tiles': <String>[satelliteTiles],
+        'tiles': <String>[satelliteTileUrl],
         'tileSize': imageryTileSize(retina: retina),
         'maxzoom': 19,
       },
       satelliteLow: <String, Object?>{
         'type': 'raster',
-        'tiles': <String>[satelliteTiles],
+        'tiles': <String>[satelliteTileUrl],
         'tileSize': 256,
         'maxzoom': satelliteLowMaxZoom,
       },

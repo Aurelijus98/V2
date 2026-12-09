@@ -66,6 +66,9 @@ class MapLibreCloseupController {
 
   /// Web: terrain tiles without building bumps (aurora_terrain.js).
   String _demTileUrl = AuroraMapStyle.demTiles;
+
+  /// Web: the photo in one colour at every zoom (aurora_imagery.js).
+  String _satelliteTileUrl = AuroraMapStyle.satelliteTiles;
   bool _styleReady = false;
   bool _flying = false;
   bool _settling = false;
@@ -139,8 +142,9 @@ class MapLibreCloseupController {
                 },
               ],
             })
-            .then((dem) {
-              if (dem != null) _demTileUrl = dem;
+            .then((urls) {
+              _demTileUrl = urls['dem'] ?? _demTileUrl;
+              _satelliteTileUrl = urls['satellite'] ?? _satelliteTileUrl;
             })
             .whenComplete(() {
               _engineLoaded = true;
@@ -236,6 +240,7 @@ class MapLibreCloseupController {
       retina: !kIsWeb,
       enableWeb3dFeatures: kIsWeb,
       demTileUrl: _demTileUrl,
+      satelliteTileUrl: _satelliteTileUrl,
     );
     _facadeLight = AuroraMapStyle.facadeLight(lighting);
     _styleJson.value = jsonEncode(doc);

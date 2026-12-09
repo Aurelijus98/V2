@@ -1,6 +1,8 @@
 /// MapLibre Native loads on its own: nothing to wait for, and the style
-/// keeps its own terrain tiles (null).
-Future<String?> loadBundledMapLibre(Map<String, Object?> config) async => null;
+/// keeps its own tile URLs (none replaced).
+Future<Map<String, String>> loadBundledMapLibre(
+  Map<String, Object?> config,
+) async => const <String, String>{};
 
 /// Sun for the web's shadow layer: MapLibre Native has none.
 void setShadowSun(

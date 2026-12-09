@@ -277,6 +277,7 @@
       optional('js/aurora_terrain.js' + BUILD, 'AuroraTerrain'),
       optional('js/aurora_shadows.js' + BUILD, 'AuroraShadows'),
       optional('js/aurora_trees.js' + BUILD, 'AuroraTrees'),
+      optional('js/aurora_imagery.js' + BUILD, 'AuroraImagery'),
     ]).then(function (loaded) {
       var module = loaded[0];
       try {
@@ -291,7 +292,15 @@
         AuroraTerrain.install(dem);
         dem = AuroraTerrain.url(dem);
       }
-      return { dem: dem };
+      // One colour for the photo at every zoom (aurora_imagery.js).
+      var satellite = config.satellite || null;
+      if (satellite && globalThis.AuroraImagery) {
+        try {
+          AuroraImagery.install(satellite);
+          satellite = AuroraImagery.url(satellite);
+        } catch (e) { satellite = config.satellite; }
+      }
+      return { dem: dem, satellite: satellite };
     }).catch(function (e) {
       console.warn('[Aurora] bundled MapLibre GL JS not loaded', e);
       loading = null;
@@ -334,6 +343,7 @@
     if (!globalThis.AuroraTiles || !d) return;
     var lng = d.lng, lat = d.lat;
     if (config.satellite) {
+      if (globalThis.AuroraImagery) AuroraImagery.warm(lng, lat);
       for (var z = 5; z <= 13; z++) {
         around(config.satellite, lng, lat, z + 1, z >= 10 && desktop ? 2 : 1);
       }
