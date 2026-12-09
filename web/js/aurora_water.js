@@ -444,8 +444,10 @@
     if (!map || !gl) return;
     var zoom = map.getZoom();
     if (zoom < START - 0.4) { this._drop(); this._built = Date.now(); return; }
+    var meshWorker = globalThis.AuroraMeshWorker;
+    var useWorker = !!(meshWorker && meshWorker.available && meshWorker.available());
     var triangulate = globalThis.earcut && (globalThis.earcut.default || globalThis.earcut);
-    if (typeof triangulate !== 'function') return;
+    if (!useWorker && typeof triangulate !== 'function') return;
 
     var center = map.getCenter();
     var origin = maplibregl.MercatorCoordinate.fromLngLat(center, 0);
@@ -500,18 +502,25 @@
     var seen = new Set();
     var fi = 0;
     var workMs = 0;
+    var elevBox = null;
+    var elevN = 48;
+    var elevGrid = null;
+    var elevRow = 0;
+    var needsInlandElev = false;
+    var fMeta = useWorker ? new Float64Array(1024 * 7) : null;
+    var fMetaN = 0;
+    var rLens = useWorker ? new Int32Array(2048) : null;
+    var rLensN = 0;
+    var wPts = useWorker ? new Int32Array(32768) : null;
+    var wPtsN = 0;
 
-    function finish() {
+    function uploadMesh(data, surfVerts, totalVerts) {
       if (job.cancelled || self.failed || !self.gl) return;
       self._job = null;
       self._builtOrigin = [ox, oy];
       self._builtZoom = zoom;
       self._drop();
-      var total = surf.length + fill.length;
-      if (!total) return;
-      var data = new Float32Array(total);
-      data.set(surf, 0);
-      data.set(fill, surf.length);
+      if (!totalVerts || !data || !data.length) return;
       var vao = gl.createVertexArray();
       var buffer = gl.createBuffer();
       gl.bindVertexArray(vao);
@@ -525,10 +534,19 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       var wx = ((ox / scale) % 4096 + 4096) % 4096, wy = ((oy / scale) % 4096 + 4096) % 4096;
       self.mesh = {
-        vao: vao, buffer: buffer, surf: surf.length / 5, count: total / 5,
+        vao: vao, buffer: buffer, surf: surfVerts, count: totalVerts,
         origin: [ox, oy], scale: scale, wrap: [wx, wy], hasTerrain: hasTerrain,
       };
       map.triggerRepaint();
+    }
+
+    function finish() {
+      var total = surf.length + fill.length;
+      if (!total) { uploadMesh(null, 0, 0); return; }
+      var data = new Float32Array(total);
+      data.set(surf, 0);
+      data.set(fill, surf.length);
+      uploadMesh(data, surf.length / 5, total / 5);
     }
 
     function step() {
@@ -567,6 +585,7 @@
               }
             }
           } catch (e) { /* fallback to REACH */ }
+          elevBox = [bx0, bx1, by0, by1];
           keys = new Set();
           var near = [];
           for (var fd = 0; fd < features.length; fd++) {
@@ -584,8 +603,95 @@
           }
           near.sort(function (a, b) { return a[0] - b[0]; });
           features = near.map(function (p) { return p[1]; });
+          if (useWorker && hasTerrain) {
+            for (var ic = 0; ic < features.length; ic++) {
+              var pr = features[ic].properties;
+              if (!pr || pr.class !== 'ocean') { needsInlandElev = true; break; }
+            }
+            if (needsInlandElev) elevGrid = new Float32Array((elevN + 1) * (elevN + 1));
+          }
           stage = 2;
           if (performance.now() - sliceStart > 4) { setTimeout(step, 0); return; }
+        }
+        // Off-thread Web Worker path: pack raw rings & dispatch with zero-copy transfer.
+        if (useWorker) {
+          if (needsInlandElev && elevGrid && elevRow <= elevN) {
+            var dxE = (elevBox[1] - elevBox[0]) / elevN;
+            var dyE = (elevBox[3] - elevBox[2]) / elevN;
+            while (elevRow <= elevN) {
+              var myE = elevBox[2] + elevRow * dyE;
+              var latE = Math.atan(Math.sinh(Math.PI * (1 - 2 * myE))) * 180 / Math.PI;
+              for (var ei = 0; ei <= elevN; ei++) {
+                var lngE = (elevBox[0] + ei * dxE) * 360 - 180;
+                var hE = terrain.getElevationForLngLatZoom(new LngLat(lngE, latE), zoom);
+                elevGrid[elevRow * (elevN + 1) + ei] = (hE === 0 || !isFinite(hE)) ? NaN : hE;
+              }
+              elevRow++;
+              if (performance.now() - sliceStart > 4) { setTimeout(step, 0); return; }
+            }
+          }
+          var packBudget = 4;
+          while (fi < features.length) {
+            if (performance.now() - sliceStart > packBudget) { setTimeout(step, 0); return; }
+            var wf = features[fi++], wvt = wf._vectorTileFeature;
+            if (!wvt || wvt.type !== 3) continue;
+            var wprops = wf.properties || {};
+            var wcls = wprops.class;
+            if (wcls === 'swimming_pool' || wprops.brunnel === 'tunnel' || +wprops.intermittent === 1) continue;
+            var wtz = wf._z, wtx = wf._x, wty = wf._y;
+            var wrings = wvt.loadGeometry();
+            if (!wrings.length || !wrings[0].length) continue;
+            var wE = wvt.extent || 4096;
+            var wTileKey = wtz + '/' + wtx + '/' + wty;
+            if (!coveredCache.has(wTileKey)) coveredCache.set(wTileKey, covered(wtz, wtx, wty));
+            var wFoam = coveredCache.get(wTileKey) ? 0 : wcls === 'ocean' ? 1 : wcls === 'lake' ? 0.5 : 0;
+            if (fMetaN + 7 > fMeta.length) {
+              var nfm = new Float64Array(fMeta.length * 2);
+              nfm.set(fMeta);
+              fMeta = nfm;
+            }
+            fMeta[fMetaN++] = wtz;
+            fMeta[fMetaN++] = wtx;
+            fMeta[fMetaN++] = wty;
+            fMeta[fMetaN++] = wE;
+            fMeta[fMetaN++] = wFoam;
+            fMeta[fMetaN++] = wcls === 'ocean' ? 1 : 0;
+            fMeta[fMetaN++] = wrings.length;
+            for (var wri = 0; wri < wrings.length; wri++) {
+              var wr = wrings[wri];
+              if (rLensN + 1 > rLens.length) {
+                var nrl = new Int32Array(rLens.length * 2);
+                nrl.set(rLens);
+                rLens = nrl;
+              }
+              rLens[rLensN++] = wr.length;
+              if (wPtsN + wr.length * 2 > wPts.length) {
+                var nwp = new Int32Array(Math.max(wPts.length * 2, wPtsN + wr.length * 2));
+                nwp.set(wPts);
+                wPts = nwp;
+              }
+              for (var wpi = 0; wpi < wr.length; wpi++) {
+                wPts[wPtsN++] = wr[wpi].x;
+                wPts[wPtsN++] = wr[wpi].y;
+              }
+            }
+          }
+          var fmOut = fMeta.slice(0, fMetaN);
+          var rlOut = rLens.slice(0, rLensN);
+          var wpOut = wPts.slice(0, wPtsN);
+          var wTransfers = [fmOut.buffer, rlOut.buffer, wpOut.buffer];
+          if (elevGrid) wTransfers.push(elevGrid.buffer);
+          meshWorker.run('water', {
+            ox: ox, oy: oy, scale: scale, band: band,
+            lift: hasTerrain ? LIFT : 0.02, hasTerrain: hasTerrain,
+            elev: elevGrid, elevN: elevN, elevBox: elevBox,
+            featMeta: fmOut, ringLens: rlOut, pts: wpOut,
+          }, wTransfers).then(function (res) {
+            uploadMesh(res.vertices, res.surf, res.count);
+          }, function () {
+            if (self._job === job) self._job = null;
+          });
+          return;
         }
         var sliceBudget = 4;
         while (fi < features.length) {

@@ -14,7 +14,7 @@
 (function () {
   'use strict';
 
-  var MAX_TILES = 96;
+  var MAX_TILES = 144;
   var ready = new Map(); // 'pmtiles://…/z/x/y' → Promise<data | null>
   var pmtiles = null; // the pmtiles:// tile function wrap() was given
 
@@ -150,18 +150,23 @@
     return Math.min(src.maxzoom, Math.max(src.minzoom, z));
   }
 
-  /// URLs of [src] covering rect [r] at tile zoom [z], nearest to (px, py)
-  /// first; [skip] is a tile range already on screen.
-  function tiles(src, r, z, px, py, cap, skip) {
+  /// URLs of [src] covering rect [r] at tile zoom [z], prioritized toward the
+  /// predicted focus (px, py) and (when moving) along heading unit vector
+  /// (ux, uy); [skip] is a tile range already on screen.
+  function tiles(src, r, z, px, py, cap, skip, ux, uy) {
     var n = Math.pow(2, z);
     var x0 = Math.floor(r.x0 * n), x1 = Math.floor(r.x1 * n);
     var y0 = Math.max(0, Math.floor(r.y0 * n)), y1 = Math.min(n - 1, Math.floor(r.y1 * n));
+    var hasDir = ux !== undefined && uy !== undefined && (ux !== 0 || uy !== 0);
     var out = [];
     for (var y = y0; y <= y1; y++) {
       for (var x = x0; x <= x1; x++) {
         if (skip && skip.z === z && x >= skip.x0 && x <= skip.x1 && y >= skip.y0 && y <= skip.y1) continue;
         var dx = (x + 0.5) / n - px, dy = (y + 0.5) / n - py;
-        out.push({ x: ((x % n) + n) % n, y: y, d: dx * dx + dy * dy });
+        var d2 = dx * dx + dy * dy;
+        // Slightly favour tiles directly aligned with the camera's travel heading.
+        var score = hasDir ? d2 * (1.0 - 0.35 * ((dx * ux + dy * uy) / (Math.sqrt(d2) + 1e-9))) : d2;
+        out.push({ x: ((x % n) + n) % n, y: y, d: score });
       }
     }
     out.sort(function (a, b) { return a.d - b.d; });
@@ -240,19 +245,18 @@
       };
     }
 
-    function plan(idle) {
+    function sampleMotion() {
       var zoom = map.getZoom();
-      if (zoom < 3.5) { last = null; return; }
+      if (zoom < 3.5) { last = null; vx = vy = vz = 0; return; }
       var c = map.getCenter();
       var cx = mercX(c.lng), cy = mercY(c.lat);
       var now = performance.now();
-      if (idle) {
-        vx = vy = vz = 0;
-      } else if (last) {
+      if (last) {
         var dt = (now - last.t) / 1000;
-        if (dt > 0.6) { vx = vy = vz = 0; }
-        else if (dt > 0.01) {
-          var a = 0.5, ddx = cx - last.x;
+        if (dt > 0.55) {
+          vx = vy = vz = 0;
+        } else if (dt > 0.008) {
+          var a = 0.55, ddx = cx - last.x;
           ddx -= Math.round(ddx);
           vx += a * (ddx / dt - vx);
           vy += a * ((cy - last.y) / dt - vy);
@@ -260,30 +264,59 @@
         }
       }
       last = { x: cx, y: cy, z: zoom, t: now };
+    }
+
+    function shiftedRect(view, cx, cy, dx, dy, scaleFactor) {
+      var px = cx + dx, py = cy + dy;
+      return {
+        x0: px + (view.x0 - cx) * scaleFactor,
+        x1: px + (view.x1 - cx) * scaleFactor,
+        y0: py + (view.y0 - cy) * scaleFactor,
+        y1: py + (view.y1 - cy) * scaleFactor,
+      };
+    }
+
+    function plan(idle) {
+      var zoom = map.getZoom();
+      if (zoom < 3.5) { last = null; return; }
+      var c = map.getCenter();
+      var cx = mercX(c.lng), cy = mercY(c.lat);
+      if (idle) {
+        vx = vy = vz = 0;
+        last = { x: cx, y: cy, z: zoom, t: performance.now() };
+      }
 
       var view = viewRect(map, canvasSize);
       if (!view) return;
-      var moving = Math.abs(vz) > 0.05 || Math.hypot(vx, vy) * 512 * Math.pow(2, zoom) > 40;
+      var worldPx = 512 * Math.pow(2, zoom);
+      var panSpeedPx = Math.hypot(vx, vy) * worldPx;
+      var moving = Math.abs(vz) > 0.04 || panSpeedPx > 28;
       if (!idle && !moving) return;
 
       var focus = focusMercator(cx, cy);
       var fx = focus[0], fy = focus[1];
+      var speed = Math.hypot(vx, vy);
+      var ux = speed > 1e-9 ? vx / speed : 0;
+      var uy = speed > 1e-9 ? vy / speed : 0;
 
-      // Pre-warm colour calibration cells right under cursor/centre before z9.
+      // Pre-warm colour calibration cells right ahead of cursor/flight path.
       if (globalThis.AuroraImagery && zoom >= 4.0 && zoom <= 11.5) {
-        var flng = ((fx * 360 - 180) + 540) % 360 - 180;
-        var flat = Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180 / Math.PI;
+        var warmX = fx + vx * 0.45, warmY = Math.max(0.01, Math.min(0.99, fy + vy * 0.45));
+        var flng = ((warmX * 360 - 180) + 540) % 360 - 180;
+        var flat = Math.atan(Math.sinh(Math.PI * (1 - 2 * warmY))) * 180 / Math.PI;
         AuroraImagery.warm(flng, flat);
       }
 
-      var lead = 0.6;
-      var pz = Math.min(map.getMaxZoom(), zoom + Math.max(-1.2, Math.min(1.5, vz * lead)));
-      var px = cx + vx * lead, py = cy + vy * lead;
-      var s = Math.pow(2, zoom - pz);
-      var ahead = {
-        x0: px + (view.x0 - cx) * s, x1: px + (view.x1 - cx) * s,
-        y0: py + (view.y0 - cy) * s, y1: py + (view.y1 - cy) * s,
-      };
+      // Dual-horizon predictive lookahead: near band (0.45 s) enters viewport
+      // next, far band (1.05 s) keeps continuous flights pre-cached ahead.
+      var nearLead = 0.45;
+      var farLead = 1.05;
+      var pzNear = Math.min(map.getMaxZoom(), Math.max(3.5, zoom + Math.max(-1.0, Math.min(1.4, vz * nearLead))));
+      var pzFar = Math.min(map.getMaxZoom(), Math.max(3.5, zoom + Math.max(-1.5, Math.min(2.0, vz * farLead))));
+      var nearRect = shiftedRect(view, cx, cy, vx * nearLead, vy * nearLead, Math.pow(2, zoom - pzNear));
+      var farRect = shiftedRect(view, cx, cy, vx * farLead, vy * farLead, Math.pow(2, zoom - pzFar));
+      var nearPx = cx + vx * nearLead, nearPy = cy + vy * nearLead;
+      var farPx = cx + vx * farLead, farPy = cy + vy * farLead;
 
       specs.forEach(function (spec, i) {
         if (spec.minZoom && zoom < spec.minZoom) return;
@@ -310,34 +343,57 @@
           if (!isBuildings && zIn2 > zIn1) {
             urls = urls.concat(focusTiles(src, fx, fy, zIn2, 0.75, 4));
           }
-          // 2. Immediate 15% pan fringe at current zoom (not a giant ring).
+          // 2. Immediate 20% pan fringe at current zoom (instant first drag).
           var w = (view.x1 - view.x0), h = (view.y1 - view.y0);
-          var ring = { x0: view.x0 - w * 0.15, x1: view.x1 + w * 0.15, y0: view.y0 - h * 0.15, y1: view.y1 + h * 0.15 };
-          urls = urls.concat(tiles(src, ring, z, cx, cy, Math.min(cap, 6), onScreen));
+          var ring = { x0: view.x0 - w * 0.2, x1: view.x1 + w * 0.2, y0: view.y0 - h * 0.2, y1: view.y1 + h * 0.2 };
+          urls = urls.concat(tiles(src, ring, z, cx, cy, Math.min(cap, 8), onScreen));
           // 3. Tight zoom-OUT parent chunk (z-1) so backing out is instant.
           var zOut = tileZoom(src, zoom - 1);
           if (zOut < z) {
             urls = urls.concat(focusTiles(src, cx, cy, zOut, 1.0, 4));
           }
-        } else if (vz > 0.8) {
-          // Fast zoom IN: surgically warm ONLY the 4 tight chunks under cursor/centre ahead.
-          var targetZ = isBuildings ? Math.min(src.maxzoom, Math.max(13, tileZoom(src, zoom + 1.5))) : tileZoom(src, zoom + 1.3);
-          urls = focusTiles(src, fx, fy, targetZ, 0.8, 4);
-        } else if (vz < -0.8) {
-          // Fast zoom OUT: surgically warm ONLY the immediate coarser parent chunk.
-          var parentZ = tileZoom(src, zoom - 1.3);
-          if (parentZ < z) urls = focusTiles(src, cx, cy, parentZ, 1.0, 4);
         } else {
-          // Steady pan or gentle zoom: stream ONLY the tight frustum ahead.
-          urls = tiles(src, ahead, tileZoom(src, pz), px, py, Math.min(cap, 8), onScreen);
+          // Active zoom-in: pre-warm the next 1–2 detail layers right under
+          // the cursor/target BEFORE reaching them.
+          if (vz > 0.22) {
+            var aimX = fx + vx * 0.35, aimY = fy + vy * 0.35;
+            var targetZ1 = isBuildings
+              ? Math.min(src.maxzoom, Math.max(13, tileZoom(src, zoom + 1.2)))
+              : tileZoom(src, zoom + 1.15);
+            urls = urls.concat(focusTiles(src, aimX, aimY, targetZ1, 0.85, Math.min(cap, 6)));
+            if (!isBuildings && vz > 0.7) {
+              var targetZ2 = tileZoom(src, zoom + 2.0);
+              if (targetZ2 > targetZ1) urls = urls.concat(focusTiles(src, aimX, aimY, targetZ2, 0.65, 4));
+            }
+          } else if (vz < -0.22) {
+            // Active zoom-out: pre-warm parent levels before tiles drop down.
+            var parentZ1 = tileZoom(src, zoom - 1.15);
+            if (parentZ1 < z) urls = urls.concat(focusTiles(src, cx, cy, parentZ1, 1.1, 4));
+            if (vz < -0.8) {
+              var parentZ2 = tileZoom(src, zoom - 2.1);
+              if (parentZ2 < parentZ1) urls = urls.concat(focusTiles(src, cx, cy, parentZ2, 1.0, 3));
+            }
+          }
+          // Directional travel cone (flying/panning N/S/E/W): near lead first,
+          // then far lead along velocity vector so leading edges never go blank.
+          if (panSpeedPx > 28) {
+            var zNear = tileZoom(src, pzNear);
+            urls = urls.concat(tiles(src, nearRect, zNear, nearPx, nearPy, Math.min(cap, 8), onScreen, ux, uy));
+            if (panSpeedPx > 140) {
+              var zFar = tileZoom(src, pzFar);
+              var nearRange = range(nearRect, zFar);
+              urls = urls.concat(tiles(src, farRect, zFar, farPx, farPy, Math.min(cap, 6), nearRange, ux, uy));
+            }
+          }
         }
         fetchers[i].plan(urls);
       });
     }
 
     map.on('move', function () {
+      sampleMotion();
       if (timer) return;
-      timer = setTimeout(function () { timer = 0; plan(false); }, 140);
+      timer = setTimeout(function () { timer = 0; plan(false); }, 75);
     });
     map.on('idle', function () { plan(true); });
   }

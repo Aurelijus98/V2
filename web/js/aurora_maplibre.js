@@ -27,6 +27,7 @@
   var desktop = !/Mobi/.test(navigator.userAgent);
   var SHADOWS = 'aurora-shadows';
   var WATER = 'aurora-water';
+  var INSTANCES = 'aurora-instances';
   var sun = null; // [azimuth, elevation, strength, tint]
   var paused = false;
 
@@ -122,6 +123,7 @@
       keepShadows(map);
     }
     if (globalThis.AuroraWater) keepWater(map);
+    if (globalThis.AuroraInstances) keepInstances(map);
     if (globalThis.AuroraBathymetry) {
       try {
         AuroraBathymetry.attach(map, {
@@ -236,11 +238,32 @@
         streetExaggeration: 1,
         demSource: config.demSource || 'terrain',
       });
-      map.addLayer(layer);
+      map.addLayer(layer, map.getLayer(INSTANCES) ? INSTANCES : undefined);
       if (sun) layer.setSun(sun[0], sun[1], sun[2], sun[3]);
     } catch (e) {
       console.warn('[Aurora] shadows off', e);
     }
+  }
+
+  /// GPU-instanced 3D objects (markers, campsites, opt-in trees) drawn on top
+  /// of shadows in one instanced WebGL2 draw call per archetype.
+  function keepInstances(map) {
+    var timer = null;
+    function check() {
+      timer = null;
+      if (map.getLayer(INSTANCES)) return;
+      if (!styleReady(map)) { timer = setTimeout(check, 250); return; }
+      try {
+        var layer = AuroraInstances.create({ id: INSTANCES, source: 'osm' });
+        map.addLayer(layer);
+        if (typeof map.setLayerZoomRange === 'function') map.setLayerZoomRange(INSTANCES, 13.5, 24);
+        if (sun) layer.setSun(sun[0], sun[1]);
+      } catch (e) {
+        console.warn('[Aurora] instances off', e);
+      }
+    }
+    function soon() { if (!timer) timer = setTimeout(check, 60); }
+    ['load', 'style.load', 'styledata', 'idle'].forEach(function (e) { map.on(e, soon); });
   }
 
   /// Sun direction (degrees), shadow strength 0…1 and the colour a fully
@@ -258,8 +281,62 @@
         var w = water && water.implementation;
         if (w && w.setSun) w.setSun(azimuth, elevation);
       } catch (e) { /* no water on this map */ }
+      try {
+        var inst = map.getLayer(INSTANCES);
+        var ins = inst && inst.implementation;
+        if (ins && ins.setSun) ins.setSun(azimuth, elevation);
+      } catch (e) { /* no instances on this map */ }
     });
   }
+
+  // Dedicated off-thread Web Worker for all 3D geometry parsing/triangulation
+  // (building shadows, water polygons, and instanced 3D object buffers).
+  var meshWorker = null;
+  var meshSeq = 0;
+  var meshPending = new Map();
+  function getMeshWorker() {
+    if (meshWorker !== null) return meshWorker;
+    if (typeof Worker === 'undefined') return (meshWorker = false);
+    try {
+      meshWorker = new Worker(abs('js/aurora_mesh_worker.js' + BUILD));
+      meshWorker.onmessage = function (e) {
+        var d = e.data;
+        if (!d) return;
+        var cb = meshPending.get(d.jobId);
+        if (!cb) return;
+        meshPending.delete(d.jobId);
+        if (d.error) cb.reject(new Error(d.error));
+        else cb.resolve(d);
+      };
+      meshWorker.onerror = function (err) {
+        meshPending.forEach(function (cb) { cb.reject(err); });
+        meshPending.clear();
+        meshWorker = false;
+      };
+    } catch (e) {
+      meshWorker = false;
+    }
+    return meshWorker;
+  }
+  globalThis.AuroraMeshWorker = {
+    available: function () { return !!getMeshWorker(); },
+    run: function (type, payload, transfers) {
+      var w = getMeshWorker();
+      if (!w) return Promise.reject(new Error('mesh worker unavailable'));
+      var id = ++meshSeq;
+      payload.type = type;
+      payload.jobId = id;
+      return new Promise(function (resolve, reject) {
+        meshPending.set(id, { resolve: resolve, reject: reject });
+        try {
+          w.postMessage(payload, transfers || []);
+        } catch (err) {
+          meshPending.delete(id);
+          reject(err);
+        }
+      });
+    },
+  };
 
   /// A copy of the module namespace (which is frozen), so the pmtiles
   /// protocol the package registers can be wrapped; every map is noted on
@@ -315,6 +392,7 @@
       optional('js/aurora_shadows.js' + BUILD, 'AuroraShadows'),
       optional('js/aurora_imagery.js' + BUILD, 'AuroraImagery'),
       optional('js/aurora_water.js' + BUILD, 'AuroraWater'),
+      optional('js/aurora_instances.js' + BUILD, 'AuroraInstances'),
       optional('js/aurora_bathymetry.js' + BUILD, 'AuroraBathymetry'),
       optional('js/aurora_glyphs.js' + BUILD, 'AuroraGlyphs'),
       optional('js/aurora_gps.js' + BUILD, 'AuroraGps'),

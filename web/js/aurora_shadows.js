@@ -505,6 +505,11 @@
           rw._tilesChanged = true;
           rw._schedule();
         }
+        var ri = map.getLayer && map.getLayer('aurora-instances');
+        if (ri && ri.implementation && ri.implementation.mesh && !ri.implementation.mesh.hasTerrain) {
+          ri.implementation._tilesChanged = true;
+          ri.implementation._schedule();
+        }
       }
       return;
     }
@@ -535,6 +540,11 @@
       if (sw && sw.mesh && sw.mesh.hasTerrain) {
         sw._tilesChanged = true;
         sw._schedule();
+      }
+      var si = map.getLayer && map.getLayer('aurora-instances');
+      if (si && si.implementation && si.implementation.mesh && si.implementation.mesh.hasTerrain) {
+        si.implementation._tilesChanged = true;
+        si.implementation._schedule();
       }
       return;
     }
@@ -777,8 +787,10 @@
     this._rebuildTimer = null;
     this._again = false;
     if (!this._wanted() || !this.gl) return;
+    var meshWorker = globalThis.AuroraMeshWorker;
+    var useWorker = !!(meshWorker && meshWorker.available && meshWorker.available());
     var triangulate = globalThis.earcut && (globalThis.earcut.default || globalThis.earcut);
-    if (typeof triangulate !== 'function') return;
+    if (!useWorker && typeof triangulate !== 'function') return;
     if (this._job) this._job.cancelled = true;
     this._lastRebuild = Date.now();
     this._tilesChanged = false;
@@ -787,7 +799,6 @@
     var scale = origin.meterInMercatorCoordinateUnits();
     var ox = origin.x, oy = origin.y;
     var R = this.radius;
-    var reach = R + 400;
     var withMesh = this._meshWanted();
     var viewBox = this._viewBox(ox, oy, scale, R);
     var terrain = map.terrain;
@@ -801,14 +812,13 @@
     // Roof heights on an 8 m grid: the camera keeps out of buildings.
     var CELL = 8;
     var gn = Math.ceil(2 * R / CELL);
-    var grid = new Float32Array(gn * gn).fill(-Infinity);
+    var grid = useWorker ? null : new Float32Array(gn * gn).fill(-Infinity);
 
-    // Terrain grid (as MapLibre renders it), sampled first: buildings
-    // read their ground height from it.
+    // Terrain grid (as MapLibre renders it), sampled first when hilly.
     var G = GRID;
     var step = 2 * R / G;
-    var elev = new Float32Array((G + 1) * (G + 1));
-    var minZ = Infinity, maxZ = -Infinity;
+    var elev = flatTerrain ? null : new Float32Array((G + 1) * (G + 1));
+    var minZ = flatTerrain ? 0 : Infinity, maxZ = flatTerrain ? 0 : -Infinity;
     function lngOf(x) { return (ox + x * scale) * 360 - 180; }
     function latOf(y) {
       return Math.atan(Math.sinh(Math.PI * (1 - 2 * (oy + y * scale)))) * 180 / Math.PI;
@@ -824,6 +834,7 @@
       return e;
     }
     function groundAt(x, y) {
+      if (flatTerrain || !elev) return 0;
       var gx = Math.max(0, Math.min(G - 1e-3, (x + R) / step));
       var gy = Math.max(0, Math.min(G - 1e-3, (y + R) / step));
       var ix = Math.floor(gx), iy = Math.floor(gy);
@@ -837,9 +848,9 @@
     var layers = [['building', false], ['building_part', true]];
     var layerIdx = 0;
 
-    var data = new Float32Array(1 << 20);
+    var data = useWorker ? null : new Float32Array(1 << 20);
     var used = 0;
-    var seen = new Set();
+    var seen = useWorker ? null : new Set();
     function push(x, y, z, nx, ny, nz) {
       if (used + 6 > data.length) {
         var bigger = new Float32Array(data.length * 2);
@@ -1038,6 +1049,89 @@
       }
     }
 
+    // Off-thread worker packing buffers: compact flat TypedArrays transferred
+    // with zero copy so earcut triangulation, wall normals, collision stamping
+    // and terrain meshing never touch the main camera thread.
+    var cullLng0 = lngOf(cullX0), cullLng1 = lngOf(cullX1);
+    var cullLat1 = latOf(cullY0), cullLat0 = latOf(cullY1);
+    var pMeta = useWorker ? new Float64Array(4096) : null;
+    var pMetaN = 0;
+    var rLens = useWorker ? new Int32Array(4096) : null;
+    var rLensN = 0;
+    var pCoords = useWorker ? new Float64Array(32768) : null;
+    var pCoordsN = 0;
+
+    function hashId(id) {
+      if (typeof id === 'number' && isFinite(id)) return id;
+      var s = String(id || '');
+      var h = 2166136261;
+      for (var i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return h >>> 0;
+    }
+
+    function packFeature(feature, isPart) {
+      var geom = feature.geometry;
+      if (!geom) return;
+      var polys = geom.type === 'Polygon' ? [geom.coordinates]
+        : geom.type === 'MultiPolygon' ? geom.coordinates : null;
+      if (!polys || !polys[0] || !polys[0][0] || !polys[0][0][0]) return;
+      var first = polys[0][0][0];
+      if (first[0] < cullLng0 || first[0] > cullLng1 || first[1] < cullLat0 || first[1] > cullLat1) return;
+      var props = feature.properties || {};
+      if (!isPart && props.has_parts === true) return;
+      if (props.is_underground === true) return;
+      var height = heightOf(props);
+      var base = baseOf(props);
+      if (base >= 2.5 && height - base < 10) return;
+      if (!isPart) base = 0;
+      if (height <= base + 0.5) return;
+      var idH = hashId(feature.id);
+      for (var pi = 0; pi < polys.length; pi++) {
+        var rings = polys[pi];
+        if (!rings || !rings[0] || rings[0].length < 4) continue;
+        var validRings = 0;
+        var rStart = rLensN;
+        var cStart = pCoordsN;
+        for (var r = 0; r < rings.length; r++) {
+          var ring = rings[r];
+          var vCount = ring.length - 1;
+          if (vCount < 3) {
+            if (r === 0) { validRings = 0; rLensN = rStart; pCoordsN = cStart; break; }
+            continue;
+          }
+          if (rLensN + 1 > rLens.length) {
+            var nb = new Int32Array(rLens.length * 2);
+            nb.set(rLens);
+            rLens = nb;
+          }
+          rLens[rLensN++] = vCount;
+          if (pCoordsN + vCount * 2 > pCoords.length) {
+            var nc = new Float64Array(Math.max(pCoords.length * 2, pCoordsN + vCount * 2));
+            nc.set(pCoords);
+            pCoords = nc;
+          }
+          for (var vi = 0; vi < vCount; vi++) {
+            pCoords[pCoordsN++] = ring[vi][0];
+            pCoords[pCoordsN++] = ring[vi][1];
+          }
+          validRings++;
+        }
+        if (!validRings) continue;
+        if (pMetaN + 4 > pMeta.length) {
+          var nm = new Float64Array(pMeta.length * 2);
+          nm.set(pMeta);
+          pMeta = nm;
+        }
+        pMeta[pMetaN++] = base;
+        pMeta[pMetaN++] = height;
+        pMeta[pMetaN++] = validRings;
+        pMeta[pMetaN++] = idH;
+      }
+    }
+
     var self = this;
     var job = { cancelled: false };
     this._job = job;
@@ -1055,7 +1149,7 @@
       }
       try {
         var start = performance.now();
-        var budget = map.isMoving && map.isMoving() ? 4 : 6;
+        var budget = map.isMoving && map.isMoving() ? 3 : 5;
         // 0. Query building layers one per slice so querySourceFeatures never
         // blocks a gesture frame.
         while (layerIdx < layers.length) {
@@ -1087,7 +1181,47 @@
           row++;
           if (performance.now() - start > budget) { scheduleNext(); return; }
         }
-        // 2. Buildings.
+        // 2. Pack and dispatch to Web Worker (0 ms main-thread earcut/triangulation).
+        if (useWorker) {
+          while (next < list.length) {
+            packFeature(list[next], list[next + 1]);
+            next += 2;
+            if ((next & 63) === 0 && performance.now() - start > budget) {
+              scheduleNext();
+              return;
+            }
+          }
+          var metaOut = pMeta.slice(0, pMetaN);
+          var lensOut = rLens.slice(0, rLensN);
+          var coordsOut = pCoords.slice(0, pCoordsN);
+          var transfers = [metaOut.buffer, lensOut.buffer, coordsOut.buffer];
+          if (elev) transfers.push(elev.buffer);
+          meshWorker.run('shadows', {
+            ox: ox, oy: oy, scale: scale, R: R, G: G, step: step,
+            CELL: CELL, gn: gn, viewBox: viewBox, withMesh: withMesh,
+            flatTerrain: flatTerrain, useSkirt: useSkirt, groundLift: groundLift,
+            elev: elev, polyMeta: metaOut, ringLens: lensOut, coords: coordsOut,
+          }, transfers).then(function (res) {
+            if (job.cancelled || self.failed || !self.gl) {
+              if (self._job === job) self._job = null;
+              return;
+            }
+            self._job = null;
+            if (self._again) { self._again = false; self._scheduleRebuild(); }
+            self.grid = { data: res.grid, n: gn, cell: CELL, R: R, ox: ox, oy: oy, scale: scale };
+            if (!withMesh || !res.vertices) return;
+            self._upload({
+              vertices: res.vertices, buildings: res.buildings,
+              origin: [ox, oy], scale: scale,
+              minZ: res.minZ, maxZ: res.maxZ,
+              flatTerrain: flatTerrain, hasSkirts: useSkirt, hadTerrain: !!terrain,
+            });
+          }, function () {
+            if (self._job === job) self._job = null;
+          });
+          return;
+        }
+        // Fallback path when Web Workers are unavailable.
         while (next < list.length) {
           addFeature(list[next], list[next + 1]);
           next += 2;
