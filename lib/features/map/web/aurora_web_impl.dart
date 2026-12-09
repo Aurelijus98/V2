@@ -25,9 +25,10 @@ bool get _available => globalContext.has('AuroraMapLibre');
 
 /// Loads the bundled MapLibre GL JS and PMTiles before the first map, so the
 /// maplibre package uses them (and their tiles can be fetched ahead).
-/// Returns the tile URLs the style should use instead of the plain ones:
-/// 'dem' (terrain without building bumps) and 'satellite' (one colour at
-/// every zoom); empty when the scripts could not be loaded.
+/// Returns the URLs the style should use instead of the plain ones: 'dem'
+/// (terrain without building bumps), 'satellite' (one colour at every
+/// zoom) and 'glyphs' (with a monospace font); empty when the scripts could
+/// not be loaded.
 Future<Map<String, String>> loadBundledMapLibre(
   Map<String, Object?> config,
 ) async {
@@ -35,7 +36,7 @@ Future<Map<String, String>> loadBundledMapLibre(
   try {
     final result = await _load(config.jsify()).toDart;
     final urls = <String, String>{};
-    for (final key in const <String>['dem', 'satellite']) {
+    for (final key in const <String>['dem', 'satellite', 'glyphs']) {
       final value = result?[key];
       if (value != null && value.isA<JSString>()) {
         urls[key] = (value as JSString).toDart;

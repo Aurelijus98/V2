@@ -69,6 +69,9 @@ class MapLibreCloseupController {
 
   /// Web: the photo in one colour at every zoom (aurora_imagery.js).
   String _satelliteTileUrl = AuroraMapStyle.satelliteTiles;
+
+  /// Web: glyphs with a monospace font for depth labels (aurora_glyphs.js).
+  String _glyphsUrl = AuroraMapStyle.glyphs;
   bool _styleReady = false;
   bool _flying = false;
   bool _settling = false;
@@ -87,6 +90,9 @@ class MapLibreCloseupController {
       unawaited(
         loadBundledMapLibre(<String, Object?>{
               'satellite': AuroraMapStyle.satelliteTiles,
+              'glyphs': AuroraMapStyle.glyphs,
+              // Water surface and depth lines go under the roads and trails.
+              'linesBelow': AuroraMapStyle.trailCasing,
               'dem': AuroraMapStyle.demTiles,
               'demSource': AuroraMapStyle.demSource,
               'terrainExaggeration': AuroraMapStyle.webTerrainExaggeration,
@@ -94,30 +100,8 @@ class MapLibreCloseupController {
               'shadows': AuroraMapStyle.overture,
               // Low-poly trees in OSM woods and parks (aurora_trees.js).
               'trees': 'osm',
-              // Street level: the drawn map where OSM knows the ground, the
-              // photo where it does not (aurora_maplibre.js).
-              'ground': <String, Object?>{
-                'satellite': AuroraMapStyle.satellite,
-                'low': AuroraMapStyle.satelliteLow,
-                'drawn': <String>[
-                  AuroraMapStyle.groundBase,
-                  AuroraMapStyle.ground,
-                  AuroraMapStyle.groundCover,
-                  AuroraMapStyle.groundLanduse,
-                ],
-                'probe': <String>[
-                  AuroraMapStyle.ground,
-                  AuroraMapStyle.groundCover,
-                  AuroraMapStyle.groundLanduse,
-                  AuroraMapStyle.groundWater,
-                ],
-                'start': AuroraMapStyle.streetGroundStart,
-                'full': AuroraMapStyle.streetGroundFull,
-              },
               // Tiles fetched ahead of the camera's motion (aurora_tiles.js).
               'watch': <Map<String, Object?>>[
-                // Only while the photo layer shows (not at drawn street
-                // level).
                 <String, Object?>{
                   'id': AuroraMapStyle.satellite,
                   'layer': AuroraMapStyle.satellite,
@@ -145,6 +129,7 @@ class MapLibreCloseupController {
             .then((urls) {
               _demTileUrl = urls['dem'] ?? _demTileUrl;
               _satelliteTileUrl = urls['satellite'] ?? _satelliteTileUrl;
+              _glyphsUrl = urls['glyphs'] ?? _glyphsUrl;
             })
             .whenComplete(() {
               _engineLoaded = true;
@@ -241,6 +226,7 @@ class MapLibreCloseupController {
       enableWeb3dFeatures: kIsWeb,
       demTileUrl: _demTileUrl,
       satelliteTileUrl: _satelliteTileUrl,
+      glyphsUrl: _glyphsUrl,
     );
     _facadeLight = AuroraMapStyle.facadeLight(lighting);
     _styleJson.value = jsonEncode(doc);
@@ -502,14 +488,9 @@ class MapLibreCloseupController {
       if (hillshade is HillshadeStyleLayer) {
         hillshade
           ..illuminationDirection = RawValue<List<num>>(lighting.azimuth % 360)
-          ..exaggeration = Literal<num>(
+          ..exaggeration = Expression<num>.raw(
             AuroraMapStyle.hillshadeExaggeration(lighting),
           );
-      }
-
-      void setFillColor(String id, Color color) {
-        final layer = style.layers[id];
-        if (layer is FillStyleLayer) layer.color = Literal<Color>(color);
       }
 
       void setLineColor(String id, Color color) {
@@ -517,47 +498,15 @@ class MapLibreCloseupController {
         if (layer is LineStyleLayer) layer.color = Literal<Color>(color);
       }
 
-      final base = style.layers[AuroraMapStyle.groundBase];
-      if (base is BackgroundStyleLayer) {
-        base.color = Literal<Color>(palette.land);
-      }
-      final relief = style.layers[AuroraMapStyle.groundHillshade];
-      if (relief is HillshadeStyleLayer) {
-        relief
-          ..illuminationDirection = RawValue<List<num>>(lighting.azimuth % 360)
-          ..exaggeration = Expression<num>.raw(
-            AuroraMapStyle.groundHillshadeExaggeration(lighting),
-          );
-      }
       final names = style.layers[AuroraMapStyle.streetNames];
       if (names is SymbolStyleLayer) {
         names
           ..textColor = Literal<Color>(palette.label)
           ..textHaloColor = Literal<Color>(palette.labelHalo);
       }
-      final cover = style.layers[AuroraMapStyle.groundCover];
-      if (cover is FillStyleLayer) {
-        cover.color = Expression<Color>.raw(
-          AuroraMapStyle.coverColorExpression(palette),
-        );
-      }
-      setLineColor(AuroraMapStyle.groundPaths, palette.path);
-      setFillColor(AuroraMapStyle.ground, palette.ground);
-      setFillColor(AuroraMapStyle.groundWater, palette.water);
-      setLineColor(AuroraMapStyle.groundRail, palette.rail);
-      setLineColor(AuroraMapStyle.groundRoadCasing, palette.roadCasing);
-      setLineColor(AuroraMapStyle.groundRoads, palette.roads);
-
-      final landuse = style.layers[AuroraMapStyle.groundLanduse];
-      if (landuse is FillStyleLayer) {
-        landuse.color = Expression<Color>.raw(<Object?>[
-          'match',
-          <Object?>['get', 'class'],
-          'railway',
-          _hex(palette.railway),
-          _hex(palette.park),
-        ]);
-      }
+      setLineColor(AuroraMapStyle.trails, palette.trail);
+      setLineColor(AuroraMapStyle.railLines, palette.rail);
+      setLineColor(AuroraMapStyle.roads, palette.roads);
 
       final lightsLayer = style.layers[AuroraMapStyle.cityLights];
       if (lightsLayer is RasterStyleLayer) {
@@ -604,12 +553,6 @@ class MapLibreCloseupController {
         GeoJsonData.json(NightOverlay.geoJsonMap(subsolar)),
       ),
     );
-  }
-
-  static String _hex(Color c) {
-    String h(double v) =>
-        (v * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
-    return '#${h(c.r)}${h(c.g)}${h(c.b)}';
   }
 
   static double _wrap(double longitude) => (longitude + 540) % 360 - 180;

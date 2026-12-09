@@ -14,8 +14,11 @@
 // Street level (web only): terrain without the building bumps of the
 // surface model (aurora_terrain.js), real-time sun shadows on buildings and
 // slopes, and a camera that stays out of mountains and buildings
-// (aurora_shadows.js), and low-poly trees in woods and parks
-// (aurora_trees.js); setSun() follows the app's sun.
+// (aurora_shadows.js), low-poly trees in woods and parks (aurora_trees.js),
+// a living water surface with sun glints and surf (aurora_water.js), faint
+// depth contours (aurora_bathymetry.js) with monospace labels
+// (aurora_glyphs.js), and the photo in one colour at every zoom
+// (aurora_imagery.js); setSun() follows the app's sun.
 (function () {
   'use strict';
 
@@ -24,6 +27,7 @@
   var loading = null;
   var desktop = !/Mobi/.test(navigator.userAgent);
   var SHADOWS = 'aurora-shadows';
+  var WATER = 'aurora-water';
   var sun = null; // [azimuth, elevation, strength, tint]
   var paused = false;
 
@@ -42,9 +46,9 @@
   /// costs 2–3× the pixels for little visible gain), shadow map and its
   /// reach, trees, photo requests in flight.
   var LIMITS = {
-    high: { pixelRatio: 2, shadowMap: 4096, shadowRadius: 1600, trees: 9000, treeNear: 360, images: 32 },
-    mid: { pixelRatio: 2, shadowMap: 2048, shadowRadius: 1000, trees: 3500, treeNear: 200, images: 20 },
-    low: { pixelRatio: 1.5, shadowMap: 1024, shadowRadius: 700, trees: 1200, treeNear: 120, images: 12 },
+    high: { pixelRatio: 2, shadowMap: 4096, shadowRadius: 1600, trees: 9000, treeNear: 360, images: 32, waterFps: 60 },
+    mid: { pixelRatio: 2, shadowMap: 2048, shadowRadius: 1000, trees: 3500, treeNear: 200, images: 20, waterFps: 30 },
+    low: { pixelRatio: 1.5, shadowMap: 1024, shadowRadius: 700, trees: 1200, treeNear: 120, images: 12, waterFps: 20 },
   };
   var limits = LIMITS[tier];
 
@@ -85,86 +89,15 @@
       } catch (e) { /* MapLibre keeps its own terrain check */ }
       keepShadows(map);
     }
-    if (config.ground) {
-      try { groundChoice(map, config.ground); } catch (e) { /* drawn map everywhere */ }
+    if (globalThis.AuroraWater) keepWater(map);
+    if (globalThis.AuroraBathymetry) {
+      try {
+        AuroraBathymetry.attach(map, {
+          before: function () { return config.linesBelow; },
+          font: globalThis.AuroraGlyphs && AuroraGlyphs.installed ? [AuroraGlyphs.font] : ['Noto Sans Regular'],
+        });
+      } catch (e) { /* no depth lines */ }
     }
-  }
-
-  /// Street level: the drawn map where OpenStreetMap knows the ground, the
-  /// photo where it does not (deserts, savanna, unmapped land, which were a
-  /// blank sheet). Decided for the whole view at once, never patch by patch,
-  /// from what the drawn layers cover on screen, and eased over ~1 s.
-  /// g: {satellite, low, drawn: [ids], probe: [ids], start, full}.
-  function groundChoice(map, g) {
-    var k = 1, target = 1, shown = -1, at = 0, last = 0;
-    function step(a, b, x) {
-      var t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-      return t * t * (3 - 2 * t);
-    }
-    function measure(force) {
-      var now = Date.now();
-      if (!force && now - last < 500) return;
-      if (!styleReady(map) || map.getZoom() < g.start - 0.3) return;
-      // Only on loaded tiles: a tile on its way covers nothing yet.
-      if (!map.isSourceLoaded('osm')) return;
-      var layers = g.probe.filter(function (id) { return map.getLayer(id); });
-      if (!layers.length) return;
-      last = now;
-      var canvas = map.getCanvas();
-      var w = canvas.clientWidth, h = canvas.clientHeight;
-      var hit = 0, n = 0;
-      for (var i = 0; i < 6; i++) {
-        for (var j = 0; j < 4; j++) {
-          // The lower part of the screen: the sky at the top has nothing.
-          var x = w * (i + 0.5) / 6, y = h * (0.35 + 0.65 * (j + 0.5) / 4);
-          n++;
-          if (map.queryRenderedFeatures([x, y], { layers: layers }).length) hit++;
-        }
-      }
-      var t = step(0.3, 0.6, hit / n);
-      if (Math.abs(t - target) > 0.02) {
-        target = t;
-        map.triggerRepaint();
-      }
-    }
-    function opacity(id, value) {
-      var layer = map.getLayer(id);
-      if (!layer) return;
-      var prop = layer.type === 'raster' ? 'raster-opacity'
-        : layer.type === 'background' ? 'background-opacity'
-        : layer.type === 'fill' ? 'fill-opacity' : null;
-      if (prop) map.setPaintProperty(id, prop, value);
-    }
-    function apply(v) {
-      shown = v;
-      var s = g.start, f = g.full;
-      opacity(g.satellite, ['interpolate', ['linear'], ['zoom'], 4, 0, 5.8, 1, s, 1, f, 1 - v]);
-      opacity(g.low, ['interpolate', ['linear'], ['zoom'], s, 1, f, 1 - v]);
-      g.drawn.forEach(function (id) {
-        opacity(id, ['interpolate', ['linear'], ['zoom'], s, 0, f, v]);
-      });
-      // Photo tiles at street level only where the photo shows.
-      var sat = map.getLayer(g.satellite);
-      if (sat) map.setLayerZoomRange(g.satellite, sat.minzoom || 0, v > 0.98 ? f + 0.1 : 24);
-    }
-    map.on('render', function () {
-      if (Math.abs(target - k) < 0.004) {
-        at = 0;
-        if (k !== target) { k = target; apply(k); }
-        return;
-      }
-      var now = performance.now();
-      var dt = Math.min(0.5, (now - (at || now)) / 1000);
-      at = now;
-      k += (target - k) * (1 - Math.exp(-dt / 0.35));
-      // A handful of style updates per change, not one per frame.
-      if (Math.abs(k - shown) > 0.06) apply(k);
-      map.triggerRepaint();
-    });
-    map.on('move', function () { measure(false); });
-    map.on('idle', function () { measure(true); });
-    // A style update from Flutter puts the JSON values back.
-    map.on('style.load', function () { shown = -1; if (k !== 1) apply(k); });
   }
 
   /// A style update from Flutter drops layers the style JSON does not list:
@@ -176,6 +109,27 @@
       if (map.getLayer(SHADOWS)) return;
       if (styleReady(map)) addShadows(map);
       else timer = setTimeout(check, 250);
+    }
+    function soon() { if (!timer) timer = setTimeout(check, 30); }
+    ['load', 'style.load', 'styledata', 'idle'].forEach(function (e) { map.on(e, soon); });
+  }
+
+  /// The water surface (aurora_water.js), under the roads and trails, put
+  /// back after a style update like the shadows.
+  function keepWater(map) {
+    var timer = null;
+    function check() {
+      timer = null;
+      if (map.getLayer(WATER)) return;
+      if (!styleReady(map)) { timer = setTimeout(check, 250); return; }
+      try {
+        var layer = AuroraWater.create({ id: WATER, source: 'osm', fps: limits.waterFps });
+        var below = config.linesBelow && map.getLayer(config.linesBelow) ? config.linesBelow : undefined;
+        map.addLayer(layer, below);
+        if (sun) layer.setSun(sun[0], sun[1]);
+      } catch (e) {
+        console.warn('[Aurora] water off', e);
+      }
     }
     function soon() { if (!timer) timer = setTimeout(check, 30); }
     ['load', 'style.load', 'styledata', 'idle'].forEach(function (e) { map.on(e, soon); });
@@ -221,6 +175,11 @@
         var impl = layer && layer.implementation;
         if (impl && impl.setSun) impl.setSun(azimuth, elevation, strength, tint);
       } catch (e) { /* no shadows on this map */ }
+      try {
+        var water = map.getLayer(WATER);
+        var w = water && water.implementation;
+        if (w && w.setSun) w.setSun(azimuth, elevation);
+      } catch (e) { /* no water on this map */ }
     });
   }
 
@@ -278,6 +237,9 @@
       optional('js/aurora_shadows.js' + BUILD, 'AuroraShadows'),
       optional('js/aurora_trees.js' + BUILD, 'AuroraTrees'),
       optional('js/aurora_imagery.js' + BUILD, 'AuroraImagery'),
+      optional('js/aurora_water.js' + BUILD, 'AuroraWater'),
+      optional('js/aurora_bathymetry.js' + BUILD, 'AuroraBathymetry'),
+      optional('js/aurora_glyphs.js' + BUILD, 'AuroraGlyphs'),
     ]).then(function (loaded) {
       var module = loaded[0];
       try {
@@ -300,7 +262,15 @@
           satellite = AuroraImagery.url(satellite);
         } catch (e) { satellite = config.satellite; }
       }
-      return { dem: dem, satellite: satellite };
+      // Monospace labels (aurora_glyphs.js).
+      var glyphs = config.glyphs || null;
+      if (glyphs && globalThis.AuroraGlyphs) {
+        try {
+          AuroraGlyphs.install();
+          glyphs = AuroraGlyphs.url(glyphs);
+        } catch (e) { glyphs = config.glyphs; }
+      }
+      return { dem: dem, satellite: satellite, glyphs: glyphs };
     }).catch(function (e) {
       console.warn('[Aurora] bundled MapLibre GL JS not loaded', e);
       loading = null;

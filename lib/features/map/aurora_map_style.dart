@@ -12,9 +12,11 @@ import 'lighting/scene_lighting.dart';
 /// Built 100 % from free, keyless sources:
 ///  * NASA Blue Marble NG + Esri World Imagery + NASA VIIRS Black Marble.
 ///  * Mapterhorn DEM (terrarium): real-time hillshade on Native + 3D terrain on Web.
-///  * OpenFreeMap (OpenStreetMap vector tiles): urban ground, parks, water,
-///    railways, roads, glowing night streets, soft country borders (`0.15–0.35`),
-///    and Lithuanian uppercase country labels with soft halo.
+///  * OpenFreeMap (OpenStreetMap vector tiles): roads and hiking trails with
+///    a dark halo over the photo (readable outdoors with GPS), railways,
+///    glowing night streets, soft country borders (`0.15–0.35`), and
+///    Lithuanian uppercase country labels with soft halo. No shop or business
+///    points: the map stays uncluttered.
 ///  * Overture Maps 3D buildings & building parts via `pmtiles://`.
 abstract final class AuroraMapStyle {
   // Source & layer IDs
@@ -44,18 +46,16 @@ abstract final class AuroraMapStyle {
     'building-parts',
   ];
 
-  /// Drawn ground layers (OpenFreeMap / OpenMapTiles schema), bottom up.
-  static const String groundBase = 'ground-base';
-  static const String groundCover = 'ground-cover';
-  static const String groundHillshade = 'ground-hillshade';
+  /// Lines over the photo (OpenFreeMap / OpenMapTiles schema), bottom up.
+  /// Each has a dark halo under it, so it reads over forest, fields and
+  /// snow alike. Water has no fill: the photo's own water, shallows and
+  /// reefs show (the water layer adds its surface on the web).
+  static const String trailCasing = 'trail-casing';
+  static const String trails = 'trails';
+  static const String railLines = 'rail-lines';
+  static const String roadCasing = 'road-casing';
+  static const String roads = 'roads';
   static const String streetNames = 'street-names';
-  static const String groundPaths = 'ground-paths';
-  static const String ground = 'ground';
-  static const String groundLanduse = 'ground-landuse';
-  static const String groundWater = 'ground-water';
-  static const String groundRail = 'ground-rail';
-  static const String groundRoadCasing = 'ground-road-casing';
-  static const String groundRoads = 'ground-roads';
 
   static const String fallbackOvertureRelease = '2026-11-18.0';
   static const String overtureCatalog =
@@ -67,6 +67,9 @@ abstract final class AuroraMapStyle {
   static const String satelliteTiles =
       'https://server.arcgisonline.com/ArcGIS/rest/services/'
       'World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false';
+
+  static const String glyphs =
+      'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
 
   static const String demTiles =
       'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
@@ -85,62 +88,13 @@ abstract final class AuroraMapStyle {
     'service',
   ];
 
-  static const List<String> _urbanClasses = <String>[
-    'residential',
-    'commercial',
-    'industrial',
-    'retail',
-    'garages',
-    'bus_station',
-    'school',
-    'kindergarten',
-    'college',
-    'university',
-    'library',
-    'hospital',
-    'military',
-    'suburb',
-    'quarter',
-    'neighbourhood',
-  ];
+  /// The photo stays at every zoom, as sharp as Esri has it (to z19). Roads
+  /// come in over it from here, footpaths and tracks a little closer.
+  static const double roadsStart = 11.5;
+  static const double trailsStart = 13.0;
 
-  static const List<Object?> _groundFade = <Object?>[
-    'interpolate',
-    <Object?>['linear'],
-    <Object?>['zoom'],
-    12.5,
-    0,
-    14,
-    1,
-  ];
-
-  /// Street level is one clean drawn map, like Apple Maps: between these
-  /// zooms the photo fades out over the WHOLE view at once (never town by
-  /// town, which left grey patches on the photo) and the drawn land, woods,
-  /// fields, water, roads and street names take over. The photo has its own
-  /// roofs, shadows and trees, which never match the 3D buildings.
-  static const double streetGroundStart = 12.8;
-  static const double streetGroundFull = 14.3;
-
-  static const List<Object?> _streetFade = <Object?>[
-    'interpolate',
-    <Object?>['linear'],
-    <Object?>['zoom'],
-    streetGroundStart,
-    0,
-    streetGroundFull,
-    1,
-  ];
-
-  static const List<Object?> _photoOut = <Object?>[
-    'interpolate',
-    <Object?>['linear'],
-    <Object?>['zoom'],
-    streetGroundStart,
-    1,
-    streetGroundFull,
-    0,
-  ];
+  /// The dark halo under roads and trails (opacity carries its strength).
+  static const String lineHalo = '#0a0e16';
 
   static int imageryTileSize({required bool retina}) => retina ? 128 : 256;
 
@@ -159,9 +113,10 @@ abstract final class AuroraMapStyle {
     bool enableWeb3dFeatures = false,
     String demTileUrl = demTiles,
     String satelliteTileUrl = satelliteTiles,
+    String glyphsUrl = glyphs,
   }) => <String, Object?>{
     'version': 8,
-    'glyphs': 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+    'glyphs': glyphsUrl,
     'sources': <String, Object?>{
       blueMarble: <String, Object?>{
         'type': 'raster',
@@ -253,12 +208,10 @@ abstract final class AuroraMapStyle {
         'type': 'raster',
         'source': satelliteLow,
         'minzoom': satelliteLowMaxZoom + 1.0,
-        // Kept loaded at street level too (a handful of z9 tiles, invisible
-        // there): zooming back out, the sharp photo always comes in over
-        // the same picture, never in squares over the drawn map.
+        // Kept loaded at street level too (a handful of z9 tiles): zooming
+        // back out, the sharp photo always comes in over the same picture.
         'paint': <String, Object?>{
           ...satellitePaintJson(lighting),
-          'raster-opacity': _photoOut,
           'raster-fade-duration': 0,
         },
       },
@@ -267,7 +220,6 @@ abstract final class AuroraMapStyle {
         'type': 'raster',
         'source': satellite,
         'minzoom': 4,
-        'maxzoom': streetGroundFull + 0.1,
         'paint': <String, Object?>{
           ...satellitePaintJson(lighting),
           'raster-opacity': <Object?>[
@@ -278,27 +230,25 @@ abstract final class AuroraMapStyle {
             0,
             5.8,
             1,
-            streetGroundStart,
-            1,
-            streetGroundFull,
-            0,
           ],
           'raster-fade-duration': 350,
         },
       },
-      // Real-time mountain & slope relief shading driven by sun azimuth.
+      // Real-time mountain & slope relief shading driven by sun azimuth,
+      // from orbit to the region; closer in the 3D terrain and its cast
+      // shadows show the relief and the photo stays clean (no pale sheen).
       <String, Object?>{
         'id': terrainHillshade,
         'type': 'hillshade',
         'source': demSource,
         'minzoom': 5,
-        'maxzoom': streetGroundFull + 0.1,
+        'maxzoom': 12.6,
         'paint': <String, Object?>{
           'hillshade-illumination-anchor': 'map',
           'hillshade-illumination-direction': _r(lighting.azimuth) % 360,
           'hillshade-exaggeration': hillshadeExaggeration(lighting),
           'hillshade-shadow-color': '#09101d',
-          'hillshade-highlight-color': '#fff4df',
+          'hillshade-highlight-color': 'rgba(255, 244, 223, 0.45)',
           'hillshade-accent-color': '#182436',
         },
       },
@@ -367,7 +317,7 @@ abstract final class AuroraMapStyle {
             'raster-fade-duration': 0,
           },
         },
-      ..._groundLayers(lighting),
+      ..._lineLayers(lighting),
       <String, Object?>{
         'id': nightBandsLayer,
         'type': 'fill',
@@ -716,244 +666,150 @@ abstract final class AuroraMapStyle {
     ];
   }
 
+  /// Thin road lines (px), [extra] wider for the halo under them.
   static List<Object?> _roadWidth(double extra) => <Object?>[
     'interpolate',
-    <Object?>['exponential', 1.6],
+    <Object?>['exponential', 1.5],
     <Object?>['zoom'],
-    12,
+    roadsStart,
     <Object?>[
       'match',
       <Object?>['get', 'class'],
       <String>['motorway', 'trunk'],
-      1.8 + extra * 0.3,
+      1.1 + extra,
       <String>['primary', 'secondary'],
-      1.3 + extra * 0.3,
+      0.9 + extra,
       'tertiary',
-      1.0 + extra * 0.3,
-      0.5 + extra * 0.3,
+      0.7 + extra,
+      0.45 + extra,
     ],
     18,
     <Object?>[
       'match',
       <Object?>['get', 'class'],
       <String>['motorway', 'trunk'],
-      30 + extra * 2,
+      9 + extra * 1.6,
       <String>['primary', 'secondary'],
-      24 + extra * 2,
+      7 + extra * 1.6,
       'tertiary',
-      18 + extra * 2,
+      5.5 + extra * 1.6,
       'service',
-      7 + extra * 2,
-      11 + extra * 2,
+      2.6 + extra * 1.6,
+      4 + extra * 1.6,
     ],
   ];
 
-  static List<Object?> _groundLayers(SceneLighting lighting) {
-    final palette = groundPalette(lighting);
-    Map<String, Object?> layer(
-      String id,
-      String type, {
-      String? sourceLayer,
-      Object? filter,
-      Map<String, Object?> layout = const <String, Object?>{},
-      Map<String, Object?> extra = const <String, Object?>{},
-      List<Object?> fade = _groundFade,
-    }) => <String, Object?>{
-      'id': id,
-      'type': type,
-      if (sourceLayer != null) ...<String, Object?>{
-        'source': 'osm',
-        'source-layer': sourceLayer,
-      },
-      'minzoom': 12.5,
-      'filter': ?filter,
-      'layout': layout,
-      'paint': <String, Object?>{
-        if (id == groundLanduse)
-          'fill-color': <Object?>[
-            'match',
-            <Object?>['get', 'class'],
-            'railway',
-            _hex(palette.railway),
-            _hex(palette.park),
-          ]
-        else
-          '$type-color': _hex(palette.colorFor(id)),
-        ...extra,
-        '$type-opacity': fade,
-      },
-    };
+  /// Footpaths and tracks (px), [extra] wider for the halo.
+  static List<Object?> _trailWidth(double extra) => <Object?>[
+    'interpolate',
+    <Object?>['linear'],
+    <Object?>['zoom'],
+    trailsStart,
+    0.8 + extra * 0.8,
+    16,
+    1.5 + extra,
+    18,
+    2.4 + extra * 1.3,
+  ];
 
-    final roads = <Object?>[
-      'all',
-      <Object?>[
-        'in',
-        <Object?>['get', 'class'],
-        <Object?>['literal', _roadClasses],
-      ],
-      <Object?>[
-        '!=',
-        <Object?>['get', 'brunnel'],
-        'tunnel',
-      ],
-    ];
+  static List<Object?> _fadeIn(double start, double to) => <Object?>[
+    'interpolate',
+    <Object?>['linear'],
+    <Object?>['zoom'],
+    start,
+    0,
+    start + 1,
+    to,
+  ];
+
+  static List<Object?> _classes(List<String> classes) => <Object?>[
+    'all',
+    <Object?>[
+      'in',
+      <Object?>['get', 'class'],
+      <Object?>['literal', classes],
+    ],
+    <Object?>[
+      '!=',
+      <Object?>['get', 'brunnel'],
+      'tunnel',
+    ],
+  ];
+
+  /// Roads, rail and trails over the photo, for finding the way with GPS:
+  /// thin and clean, each on a soft dark halo. Trails (OSM path and track:
+  /// footways, hiking paths, forest tracks) are dashed in warm amber, which
+  /// stands out from green forest, fields and rock.
+  static List<Object?> _lineLayers(SceneLighting lighting) {
+    final palette = groundPalette(lighting);
     const round = <String, Object?>{'line-cap': 'round', 'line-join': 'round'};
+    final trailClasses = _classes(const <String>['path', 'track']);
+    final roadClasses = _classes(_roadClasses);
+    Map<String, Object?> line(
+      String id,
+      double start,
+      Object? filter,
+      Map<String, Object?> layout,
+      Map<String, Object?> paint,
+    ) => <String, Object?>{
+      'id': id,
+      'type': 'line',
+      'source': 'osm',
+      'source-layer': 'transportation',
+      'minzoom': start,
+      'filter': filter,
+      'layout': layout,
+      'paint': paint,
+    };
     return <Object?>[
-      // Land where OSM draws nothing in particular (and while tiles load).
-      <String, Object?>{
-        'id': groundBase,
-        'type': 'background',
-        'minzoom': 12.5,
-        'paint': <String, Object?>{
-          'background-color': _hex(palette.land),
-          'background-opacity': _streetFade,
-        },
-      },
-      // Town ground first: parks, woods and grass inside towns go on top.
-      layer(
-        ground,
-        'fill',
-        sourceLayer: 'landuse',
-        filter: <Object?>[
-          'in',
-          <Object?>['get', 'class'],
-          <Object?>['literal', _urbanClasses],
-        ],
-        fade: _streetFade,
-      ),
-      <String, Object?>{
-        'id': groundCover,
-        'type': 'fill',
-        'source': 'osm',
-        'source-layer': 'landcover',
-        'minzoom': 12.5,
-        'paint': <String, Object?>{
-          'fill-color': coverColorExpression(palette),
-          'fill-opacity': _streetFade,
-          'fill-antialias': false,
-        },
-      },
-      layer(
-        groundLanduse,
-        'fill',
-        sourceLayer: 'landuse',
-        filter: <Object?>[
-          'in',
-          <Object?>['get', 'class'],
-          <Object?>[
-            'literal',
-            <String>[
-              'park',
-              'pitch',
-              'stadium',
-              'playground',
-              'cemetery',
-              'railway',
-            ],
-          ],
-        ],
-        fade: _streetFade,
-      ),
-      layer(groundWater, 'fill', sourceLayer: 'water', fade: _streetFade),
-      // Relief on the drawn land: hills and valleys stay readable.
-      <String, Object?>{
-        'id': groundHillshade,
-        'type': 'hillshade',
-        'source': demSource,
-        'minzoom': 12.5,
-        'paint': <String, Object?>{
-          'hillshade-illumination-anchor': 'map',
-          'hillshade-illumination-direction': _r(lighting.azimuth) % 360,
-          'hillshade-exaggeration': groundHillshadeExaggeration(lighting),
-          'hillshade-shadow-color': '#4f5a70',
-          'hillshade-highlight-color': '#fffbf0',
-          'hillshade-accent-color': '#6f7686',
-        },
-      },
-      layer(
-        groundPaths,
-        'line',
-        sourceLayer: 'transportation',
-        filter: <Object?>[
-          'all',
-          <Object?>[
-            'in',
-            <Object?>['get', 'class'],
-            <Object?>[
-              'literal',
-              <String>['path', 'track'],
-            ],
-          ],
-          <Object?>[
-            '!=',
-            <Object?>['get', 'brunnel'],
-            'tunnel',
-          ],
-        ],
-        layout: round,
-        fade: _streetFade,
-        extra: <String, Object?>{
-          'line-width': <Object?>[
-            'interpolate',
-            <Object?>['exponential', 2],
-            <Object?>['zoom'],
-            15,
-            0.8,
-            18,
-            4,
-            20,
-            12,
-          ],
+      line(trailCasing, trailsStart, trailClasses, round, <String, Object?>{
+        'line-color': lineHalo,
+        'line-width': _trailWidth(2.4),
+        'line-blur': 1.2,
+        'line-opacity': _fadeIn(trailsStart, 0.5),
+      }),
+      line(
+        trails,
+        trailsStart,
+        trailClasses,
+        const <String, Object?>{'line-cap': 'butt', 'line-join': 'round'},
+        <String, Object?>{
+          'line-color': _hex(palette.trail),
+          'line-width': _trailWidth(0),
+          'line-dasharray': const <double>[2.4, 1.6],
+          'line-opacity': _fadeIn(trailsStart, 0.95),
         },
       ),
-      layer(
-        groundRail,
-        'line',
-        sourceLayer: 'transportation',
-        filter: <Object?>[
-          'all',
-          <Object?>[
-            'in',
-            <Object?>['get', 'class'],
-            <Object?>[
-              'literal',
-              <String>['rail', 'transit'],
-            ],
-          ],
-          <Object?>[
-            '!=',
-            <Object?>['get', 'brunnel'],
-            'tunnel',
-          ],
-        ],
-        extra: <String, Object?>{
+      line(
+        railLines,
+        roadsStart + 1,
+        _classes(const <String>['rail', 'transit']),
+        round,
+        <String, Object?>{
+          'line-color': _hex(palette.rail),
           'line-width': <Object?>[
             'interpolate',
             <Object?>['linear'],
             <Object?>['zoom'],
-            13,
+            roadsStart + 1,
             0.6,
             18,
-            3,
+            2.4,
           ],
+          'line-opacity': _fadeIn(roadsStart + 1, 0.8),
         },
       ),
-      layer(
-        groundRoadCasing,
-        'line',
-        sourceLayer: 'transportation',
-        filter: roads,
-        layout: round,
-        extra: <String, Object?>{'line-width': _roadWidth(1)},
-      ),
-      layer(
-        groundRoads,
-        'line',
-        sourceLayer: 'transportation',
-        filter: roads,
-        layout: round,
-        extra: <String, Object?>{'line-width': _roadWidth(0)},
-      ),
+      line(roadCasing, roadsStart, roadClasses, round, <String, Object?>{
+        'line-color': lineHalo,
+        'line-width': _roadWidth(1.6),
+        'line-blur': 0.8,
+        'line-opacity': _fadeIn(roadsStart, 0.55),
+      }),
+      line(roads, roadsStart, roadClasses, round, <String, Object?>{
+        'line-color': _hex(palette.roads),
+        'line-width': _roadWidth(0),
+        'line-opacity': _fadeIn(roadsStart, 0.9),
+      }),
     ];
   }
 
@@ -988,7 +844,7 @@ abstract final class AuroraMapStyle {
     return (raw * 25).roundToDouble() / 25;
   }
 
-  /// Typed ground, water & road palette synchronized with [nightness].
+  /// Line and label colours over the photo, synchronized with [nightness].
   static GroundPalette groundPalette(SceneLighting lighting) {
     final n = nightness(lighting);
     final g = _golden(lighting);
@@ -997,49 +853,16 @@ abstract final class AuroraMapStyle {
       return Color.lerp(warm, Color(night), n)!;
     }
 
-    // Day: clean natural colours (mint parks, green woods, pale fields,
-    // light blue water); night: calm slate blue, never black.
+    // Day: soft white roads, amber trails, light labels on a dark halo;
+    // night: dimmed (the glowing night streets take over), never black.
     return GroundPalette(
-      land: tone(0xFFF0EDE7, 0xFFEDCDAE, 0xFF20263A),
-      ground: tone(0xFFE9E5DE, 0xFFE6C6A8, 0xFF242A3E),
-      park: tone(0xFFC3E3C2, 0xFFC9BF92, 0xFF213439),
-      wood: tone(0xFFA9CF9C, 0xFFAFA77A, 0xFF1C3032),
-      farmland: tone(0xFFEAE8D6, 0xFFE8D0A8, 0xFF252A38),
-      wetland: tone(0xFFCBE2D2, 0xFFCDC2A4, 0xFF1F2F36),
-      sand: tone(0xFFF2E8C9, 0xFFF0D2A8, 0xFF2B2C36),
-      ice: tone(0xFFF5F8FB, 0xFFF6E2D2, 0xFF2C3446),
-      rock: tone(0xFFDFDBD4, 0xFFDDC5B0, 0xFF282D3A),
-      path: tone(0xFFFBF8F2, 0xFFF6E0C8, 0xFF39425A),
-      railway: tone(0xFFE2DDD4, 0xFFDBC4AD, 0xFF252B3C),
-      water: tone(0xFF9DCDEB, 0xFF9FB4D6, 0xFF15283F),
-      rail: tone(0xFFBAB4A9, 0xFFB09E8E, 0xFF3B4560),
-      roadCasing: tone(0xFFD8D2C7, 0xFFD4BBA4, 0xFF181D2A),
-      roads: tone(0xFFFFFFFF, 0xFFFFE5CA, 0xFF3A445C),
-      label: tone(0xFF4A505C, 0xFF5A4A40, 0xFFC4CBD9),
-      labelHalo: tone(0xFFFFFFFF, 0xFFFFF2E4, 0xFF161B28),
+      trail: tone(0xFFFFC46B, 0xFFFFD39A, 0xFF8E7A58),
+      rail: tone(0xFFD6D2CA, 0xFFE0CDB8, 0xFF59637C),
+      roads: tone(0xFFF7F3EA, 0xFFFFE5CA, 0xFF5A6480),
+      label: tone(0xFFF7F4EE, 0xFFFFF0DE, 0xFFC4CBD9),
+      labelHalo: tone(0xFF141924, 0xFF2A1E18, 0xFF0B0F18),
     );
   }
-
-  /// OpenMapTiles `landcover` classes → [palette] colours.
-  static List<Object?> coverColorExpression(GroundPalette palette) => <Object?>[
-    'match',
-    <Object?>['get', 'class'],
-    'wood',
-    _hex(palette.wood),
-    'grass',
-    _hex(palette.park),
-    'farmland',
-    _hex(palette.farmland),
-    'wetland',
-    _hex(palette.wetland),
-    'sand',
-    _hex(palette.sand),
-    'ice',
-    _hex(palette.ice),
-    'rock',
-    _hex(palette.rock),
-    _hex(palette.ground),
-  ];
 
   /// Satellite imagery exposure values matching the synchronized twilight curve.
   static ({
@@ -1052,9 +875,11 @@ abstract final class AuroraMapStyle {
     final n = nightness(lighting);
     final g = _golden(lighting);
     return (
-      brightnessMax: _r(_lerp(1.0 - 0.18 * g, 0.22, n)),
-      saturation: _r(_lerp(0.10 + 0.10 * g, -0.42, n)),
-      contrast: _r(_lerp(0.06, 0.14, n)),
+      // A touch under full brightness by day, so the photo sits in the
+      // dark interface without looking muddy.
+      brightnessMax: _r(_lerp(0.9 - 0.12 * g, 0.22, n)),
+      saturation: _r(_lerp(0.06 + 0.10 * g, -0.42, n)),
+      contrast: _r(_lerp(0.08, 0.14, n)),
       hueRotate: _r(-6.0 * g),
     );
   }
@@ -1069,24 +894,18 @@ abstract final class AuroraMapStyle {
     };
   }
 
-  /// Hillshade strength follows daylight smoothly.
-  static double hillshadeExaggeration(SceneLighting lighting) =>
-      _r(_lerp(0.36, 0.10, nightness(lighting)));
-
-  /// Relief shading on the drawn street-level land: in with the land,
-  /// softer very close in.
-  static List<Object?> groundHillshadeExaggeration(SceneLighting lighting) {
-    final e = _r(_lerp(0.42, 0.16, nightness(lighting)));
+  /// Hillshade strength follows daylight smoothly and fades out before the
+  /// close-up, where the 3D terrain and its shadows carry the relief.
+  static List<Object?> hillshadeExaggeration(SceneLighting lighting) {
+    final e = _r(_lerp(0.36, 0.10, nightness(lighting)));
     return <Object?>[
       'interpolate',
       <Object?>['linear'],
       <Object?>['zoom'],
-      streetGroundStart,
-      0,
-      streetGroundFull,
+      9.5,
       e,
-      17,
-      _r(e * 0.6),
+      12.5,
+      0,
     ];
   }
 
@@ -1185,7 +1004,7 @@ abstract final class AuroraMapStyle {
   /// Web-only atmosphere & sky colours.
   static Map<String, Object?> skyJson(SceneLighting lighting) {
     final (skyColor, horizon, fog) = switch (lighting.phase) {
-      SolarPhase.day => ('#7fb0ff', '#d4e5ff', '#d8e6f5'),
+      SolarPhase.day => ('#7fb0ff', '#cfe0f7', '#b4c9e2'),
       SolarPhase.golden => ('#5a74b8', '#ffb27a', '#f2c9a4'),
       SolarPhase.night => ('#050812', '#10182e', '#090e1c'),
     };
@@ -1193,9 +1012,10 @@ abstract final class AuroraMapStyle {
       'sky-color': skyColor,
       'horizon-color': horizon,
       'fog-color': fog,
+      // Only a thin haze at the far horizon: the photo stays clear.
       'sky-horizon-blend': 0.6,
-      'horizon-fog-blend': 0.7,
-      'fog-ground-blend': 0.75,
+      'horizon-fog-blend': 0.5,
+      'fog-ground-blend': 0.9,
       'atmosphere-blend': <Object?>[
         'interpolate',
         <Object?>['linear'],
@@ -1248,53 +1068,19 @@ abstract final class AuroraMapStyle {
   }
 }
 
-/// Typed colour palette for the drawn urban ground layers.
+/// Typed colour palette for the lines and labels over the photo.
 class GroundPalette {
   const GroundPalette({
-    required this.land,
-    required this.ground,
-    required this.park,
-    required this.wood,
-    required this.farmland,
-    required this.wetland,
-    required this.sand,
-    required this.ice,
-    required this.rock,
-    required this.path,
-    required this.railway,
-    required this.water,
+    required this.trail,
     required this.rail,
-    required this.roadCasing,
     required this.roads,
     required this.label,
     required this.labelHalo,
   });
 
-  final Color land;
-  final Color ground;
-  final Color park;
-  final Color wood;
-  final Color farmland;
-  final Color wetland;
-  final Color sand;
-  final Color ice;
-  final Color rock;
-  final Color path;
-  final Color railway;
-  final Color water;
+  final Color trail;
   final Color rail;
-  final Color roadCasing;
   final Color roads;
   final Color label;
   final Color labelHalo;
-
-  Color colorFor(String layerId) => switch (layerId) {
-    AuroraMapStyle.ground => ground,
-    AuroraMapStyle.groundWater => water,
-    AuroraMapStyle.groundRail => rail,
-    AuroraMapStyle.groundRoadCasing => roadCasing,
-    AuroraMapStyle.groundRoads => roads,
-    AuroraMapStyle.groundPaths => path,
-    _ => ground,
-  };
 }
