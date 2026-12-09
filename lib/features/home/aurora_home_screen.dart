@@ -256,6 +256,18 @@ class _ZoomButtons extends ConsumerWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          IconButton(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              ref.read(timelineControllerProvider.notifier).returnToGlobe();
+            },
+            tooltip: AuroraStrings.backToGlobe,
+            icon: const Icon(Icons.public_rounded, size: 20),
+            color: AppColors.textPrimary,
+            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            padding: EdgeInsets.zero,
+          ),
+          Container(width: 22, height: 0.8, color: AppColors.glassBorder),
           button(Icons.add_rounded, AuroraStrings.zoomIn, 1),
           Container(width: 22, height: 0.8, color: AppColors.glassBorder),
           button(Icons.remove_rounded, AuroraStrings.zoomOut, -1),

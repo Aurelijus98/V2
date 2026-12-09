@@ -8,6 +8,11 @@
 // hand-picked colours. Background: Milky Way in galactic coordinates,
 // rotated with sidereal time. HDR → ACES filmic → sRGB, dithered.
 //
+// The Moon: its true direction, phase and (near side) face from the
+// ELP-2000/82 ephemeris, drawn closer than it is (MOON_SHOW Earth radii) so
+// it can be seen around the globe. Its true position casts the eclipses:
+// the Moon's umbra and penumbra on the Earth, the Earth's on the Moon.
+//
 // Textures are mip atlases (see tool/earth_textures.py): level 0 is the top
 // W×W/2, level k ≥ 1 sits at x = W(1 − 2^(1−k)), y = W/2. Levels are chosen
 // analytically from the pixel footprint, so nothing shimmers and the ±180°
@@ -33,12 +38,20 @@ uniform float uStarsW;    // stars level-0 width
 uniform float uExposure;
 uniform float uStarGain;
 uniform float uReliefGain;
+uniform vec3 uMoon;       // unit vector to the Moon, Earth-fixed
+uniform float uMoonDist;  // Earth centre → Moon centre, Earth radii (true)
+uniform vec3 uMoonNorth;  // the Moon's north, perpendicular to uMoon
+uniform vec3 uSunE;       // unit vector to the Sun, exact (eclipses)
+uniform float uSunDist;   // Earth centre → Sun, Earth radii
+uniform float uSunRad;    // angular radius of the Sun, radians
+uniform float uMoonOn;    // 1 once the Moon's map has loaded
 uniform sampler2D uColor;  // sRGB albedo
 uniform sampler2D uClouds; // cloud cover (greyscale)
 uniform sampler2D uLights; // 0 water, else 40 + 215·lights^(1/2.2) (half res.)
 uniform sampler2D uRelief; // 0 water, else 1 + h/30 m (half resolution)
 uniform sampler2D uStars;  // galactic panorama
 uniform sampler2D uBorders; // distance to land borders: 32 per texel (180°/2048)
+uniform sampler2D uMoonMap; // LRO colour map of the Moon (NASA SVS)
 
 out vec4 fragColor;
 
@@ -61,6 +74,10 @@ const float AERIAL = 0.42;
 const float G_MIE = 0.76;
 const float SUN_E = 22.0;   // solar irradiance, scene units
 const int STEPS = 14;
+const float MOON_R = 0.272710;  // true radius, Earth radii
+const float MOON_SHOW = 16.0;   // drawn this far out (beyond the farthest eye)
+const float MOON_SHOW_R = 0.42; // and this big
+const float ECLIPSE_COS = 0.99956; // Sun–Moon within 1.7°: an eclipse is possible
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -117,6 +134,44 @@ vec3 starsAt(vec2 uv, float lod) {
   float k = floor(l);
   return mix(texture(uStars, atlasUV(uv, k, uStarsW)).rgb,
              texture(uStars, atlasUV(uv, k + 1.0, uStarsW)).rgb, l - k);
+}
+
+// ── eclipses ───────────────────────────────────────────────────────────────
+
+// Fraction of a disc of radius a covered by one of radius b, centres c apart.
+float discOverlap(float a, float b, float c) {
+  if (c >= a + b) return 0.0;
+  if (c <= abs(a - b)) return b >= a ? 1.0 : (b * b) / (a * a);
+  float a2 = a * a;
+  float b2 = b * b;
+  float c2 = c * c;
+  float lens = a2 * acos(clamp((c2 + a2 - b2) / (2.0 * c * a), -1.0, 1.0)) +
+               b2 * acos(clamp((c2 + b2 - a2) / (2.0 * c * b), -1.0, 1.0)) -
+               0.5 * sqrt(max((-c + a + b) * (c + a - b) * (c - a + b) * (c + a + b), 0.0));
+  return clamp(lens / (PI * a2), 0.0, 1.0);
+}
+
+// Angle between unit vectors, exact also for tiny angles (no acos).
+float angleBetween(vec3 u, vec3 v) { return atan(length(cross(u, v)), dot(u, v)); }
+
+// Sunlight the Moon leaves at Earth-fixed point p (Earth radii): 1 outside
+// its shadow, 0 in the umbra. Angles in solar radii keep float precision.
+float moonShadow(vec3 p) {
+  vec3 v = uMoon * uMoonDist - p;
+  float d = length(v);
+  float rm = asin(MOON_R / d);
+  float c = angleBetween(v / d, uSunE);
+  return 1.0 - discOverlap(1.0, rm / uSunRad, c / uSunRad);
+}
+
+// Sunlight the Earth (and its atmosphere, +2 %) leaves at a point p on the
+// Moon (Earth radii, Earth-fixed): the lunar eclipse.
+float earthShadow(vec3 p) {
+  float d = length(p);
+  vec3 toSun = normalize(uSunE * uSunDist - p);
+  float re = asin(min(1.02 / d, 1.0));
+  float c = angleBetween(-p / d, toSun);
+  return 1.0 - discOverlap(1.0, re / uSunRad, c / uSunRad);
 }
 
 // ── atmosphere ──────────────────────────────────────────────────────────────
@@ -220,11 +275,49 @@ void main() {
                           0.0004 * pow(max(mu, 0.0), 60.0)) * vec3(1.0, 0.96, 0.9);
 
   vec3 color = space + sunGlow;
+
+  // The Moon, behind everything but the stars and the Sun.
+  if (uMoonOn > 0.5) {
+    vec3 mc = uMoon * MOON_SHOW;
+    vec3 oc = eye - mc;
+    float mb = dot(oc, rd);
+    float mq = max(dot(oc, oc) - mb * mb, 0.0); // squared miss distance
+    float pxM = -mb * apx;                       // Earth radii per device px
+    if (mb < 0.0 && sqrt(mq) < MOON_SHOW_R + 2.0 * pxM) {
+      float rim = clamp((MOON_SHOW_R - sqrt(mq)) / pxM + 0.5, 0.0, 1.0);
+      float tm = -mb - sqrt(max(MOON_SHOW_R * MOON_SHOW_R - mq, 0.0));
+      vec3 nrm = normalize(eye + rd * tm - mc);
+      // Near side to the Earth, north to the ecliptic pole.
+      vec3 xm = -uMoon;
+      vec3 ym = cross(uMoonNorth, xm);
+      float mlat = asin(clamp(dot(nrm, uMoonNorth), -1.0, 1.0));
+      vec2 muv = vec2(atan(dot(nrm, ym), dot(nrm, xm)) / TAU + 0.5, 0.5 - mlat / PI);
+      vec3 malb = srgbToLinear(texture(uMoonMap, muv).rgb) * 0.5;
+      float mu0 = dot(nrm, uSunE);
+      float muV = max(dot(nrm, -rd), 0.0);
+      // Lommel–Seeliger with a little Lambert: the Moon's flat bright limb.
+      float lit = mu0 > 0.0 ? mix(mu0, 2.0 * mu0 / (mu0 + muV + 1e-3), 0.7) : 0.0;
+      // Lunar eclipse: the Earth's penumbra and its red umbra.
+      float sunLeft = 1.0;
+      vec3 umbraGlow = vec3(0.0);
+      if (dot(uMoon, uSunE) < -0.985) {
+        sunLeft = earthShadow(uMoon * uMoonDist + nrm * MOON_R);
+        umbraGlow = (1.0 - sunLeft) * smoothstep(0.0, 0.3, mu0) *
+                    vec3(0.9, 0.3, 0.1) * 0.035;
+      }
+      // Earthshine: the dark side lit by the day side of the Earth.
+      float earthFull = 0.5 * (1.0 + dot(uSunE, uMoon));
+      vec3 earthshine = vec3(0.55, 0.65, 1.0) * 0.006 * earthFull;
+      vec3 moonCol = malb / PI * SUN_E * (lit * sunLeft + umbraGlow + earthshine);
+      color = mix(color, moonCol, rim);
+    }
+  }
   float coverage = 0.0;
   vec3 surface = vec3(0.0);
   vec3 trans = vec3(1.0);
   vec3 scatter = vec3(0.0);
   float aerial = 1.0;
+  float eclView = 1.0; // daylight left by an eclipse where the ray meets the ground
 
   if (hAtmo > 0.0) {
     float tA0 = max(-b - sqrt(hAtmo), 0.0);
@@ -273,8 +366,14 @@ void main() {
       }
 
       float cs = dot(w, uSun);
-      vec3 tSun = sunTransmit(1.0, cs);
-      vec3 tCloudTop = sunTransmit(1.0016, cs); // ~10 km: lit a little longer
+      // Solar eclipse: the Moon's shadow on the ground and the clouds.
+      float ecl = dot(uMoon, uSunE) > ECLIPSE_COS ? moonShadow(w) : 1.0;
+      // Squared: the filmic curve hides a half-covered Sun, while from space
+      // (DSCOVR) the inner penumbra reads as a clear dark smudge.
+      ecl *= ecl;
+      eclView = 0.12 + 0.88 * ecl;
+      vec3 tSun = sunTransmit(1.0, cs) * ecl;
+      vec3 tCloudTop = sunTransmit(1.0016, cs) * ecl; // ~10 km: lit a little longer
 
       // Cloud shadows: the cloud deck sits ~9 km up along the sun ray.
       float sunUp = max(cs, 0.12);
@@ -282,7 +381,7 @@ void main() {
       float shadow = smoothstep(0.06, 0.95, cloudsAt(uv + vec2(shift.x / (TAU * cosLat), -shift.y / PI), lod));
 
       // Sky light (blue fill) fading through twilight.
-      vec3 ambient = SUN_E * vec3(0.010, 0.017, 0.032) * smoothstep(-0.12, 0.35, cs);
+      vec3 ambient = SUN_E * vec3(0.010, 0.017, 0.032) * smoothstep(-0.12, 0.35, cs) * eclView;
       vec3 direct = SUN_E * tSun * (1.0 - 0.78 * shadow);
 
       // Land / ocean.
@@ -302,6 +401,7 @@ void main() {
 
       // City lights: on through civil twilight, dimmed and diffused by cloud.
       float night = smoothstep(0.02, -0.10, cs);
+      night = max(night, smoothstep(0.75, 0.995, 1.0 - ecl)); // street lights in totality
       vec3 lampColor = mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.82, 0.6), clamp(lights * 3.0, 0.0, 1.0));
       vec3 emission = 3.4 * lights * lampColor * night;
       ground += emission * (1.0 - 0.85 * cloud);
@@ -318,7 +418,7 @@ void main() {
       coverage = clamp(edge + 0.5, 0.0, 1.0);
       aerial = mix(AERIAL, 1.0, pow(1.0 - cosV, 4.0));
     }
-    scatter = inScatter(eye, rd, tA0, tA1, uSun, trans);
+    scatter = inScatter(eye, rd, tA0, tA1, uSun, trans) * eclView;
     trans = mix(vec3(1.0), trans, aerial);
     scatter *= aerial;
   }

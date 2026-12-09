@@ -30,6 +30,11 @@ class FakeScene implements MapScenePort {
 
   @override
   void zoomBy(double delta) => zooms.add(delta);
+
+  int globeReturns = 0;
+
+  @override
+  Future<void> returnToGlobe() async => globeReturns++;
 }
 
 void main() {

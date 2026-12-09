@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/async/latest_only_runner.dart';
 import '../../core/geo/geo_point.dart';
+import '../../core/moon_calculator.dart';
 import '../../core/sun_calculator.dart';
 import '../../core/theme/app_theme.dart';
 import '../timeline/timeline_controller.dart';
@@ -38,6 +39,7 @@ class AuroraMapScene extends ChangeNotifier implements MapScenePort {
   })?
   flightHandler;
   void Function(double delta)? zoomHandler;
+  Future<void> Function()? globeHandler;
 
   SceneLighting? get lighting => _lighting;
   SubsolarPoint? get subsolar => _subsolar;
@@ -68,6 +70,9 @@ class AuroraMapScene extends ChangeNotifier implements MapScenePort {
 
   @override
   void zoomBy(double delta) => zoomHandler?.call(delta);
+
+  @override
+  Future<void> returnToGlobe() => globeHandler?.call() ?? Future<void>.value();
 }
 
 /// Unified 60–120 FPS map stack for Android, iOS, Desktop, and Web:
@@ -137,6 +142,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   ui.FragmentShader? _shader;
   EarthTextures? _textures;
   ui.Image? _borders;
+  ui.Image? _moon;
   List<CountryLabel> _labels = const <CountryLabel>[];
   final Map<(String, int), TextPainter> _labelCache =
       <(String, int), TextPainter>{};
@@ -175,7 +181,8 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
     _scene
       ..flightHandler = _flyTo
-      ..zoomHandler = (delta) => _zoomBy(delta);
+      ..zoomHandler = _zoomBy
+      ..globeHandler = _returnToGlobe;
 
     _closeup = MapLibreCloseupController(
       camera: _camera,
@@ -211,6 +218,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _shader?.dispose();
     _textures?.dispose();
     _borders?.dispose();
+    _moon?.dispose();
     for (final text in _labelCache.values) {
       text.dispose();
     }
@@ -231,6 +239,12 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       final old = _borders;
       setState(() => _borders = borders);
       old?.dispose();
+      final moon = await EarthTextures.loadMoon();
+      if (!mounted) {
+        moon.dispose();
+        return;
+      }
+      setState(() => _moon = moon);
     } catch (_) {
       // Optional labels/borders fallback gracefully.
     }
@@ -639,6 +653,8 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
         key == LogicalKeyboardKey.numpadSubtract ||
         key == LogicalKeyboardKey.pageDown) {
       _zoomBy(-0.5);
+    } else if (key == LogicalKeyboardKey.home) {
+      unawaited(_returnToGlobe());
     } else if (key == LogicalKeyboardKey.arrowLeft) {
       pan(const Offset(220, 0));
     } else if (key == LogicalKeyboardKey.arrowRight) {
@@ -703,6 +719,23 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       if (mounted) _updateCloseupMount();
     }
     await _closeup.flyTo(target, zoom: zoom, pitch: pitch, bearing: bearing);
+  }
+
+  /// The globe button (or Home): level the street view, hand back to the
+  /// globe and fly out until the whole Earth is in view.
+  Future<void> _returnToGlobe() async {
+    if (_closeup.active.value) {
+      await _closeup.exitToGlobe();
+      if (!mounted || _closeup.active.value) return;
+    }
+    _stopMotion();
+    _zoomTarget = null;
+    _zoomAnchor = null;
+    final cam = _camera.value;
+    if (cam.zoom <= TimelineController.initialZoom + 0.01) return;
+    await _animateTo(
+      GlobeCamera(center: cam.center, zoom: TimelineController.initialZoom),
+    );
   }
 
   Future<bool> _animateTo(GlobeCamera target, {bool arc = true}) async {
@@ -774,6 +807,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
                         shader: shader,
                         textures: textures,
                         borders: _borders!,
+                        moon: _moon,
                         camera: _camera,
                         scene: _scene,
                         instant: _instant,
@@ -828,6 +862,7 @@ class _EarthPainter extends CustomPainter {
     required this.shader,
     required this.textures,
     required this.borders,
+    required this.moon,
     required this.camera,
     required this.scene,
     required this.instant,
@@ -847,6 +882,7 @@ class _EarthPainter extends CustomPainter {
   final ui.FragmentShader shader;
   final EarthTextures textures;
   final ui.Image borders;
+  final ui.Image? moon;
   final ValueListenable<GlobeCamera> camera;
   final AuroraMapScene scene;
   final ValueListenable<DateTime> instant;
@@ -857,6 +893,18 @@ class _EarthPainter extends CustomPainter {
   static const double exposure = 0.7;
   static const double starGain = 0.35;
   static const double reliefGain = 6.0;
+
+  static DateTime? _skyAt;
+  static MoonSky? _skyValue;
+
+  /// The ephemeris once per instant (the camera repaints far more often).
+  static MoonSky _sky(DateTime instant) {
+    if (_skyAt != instant || _skyValue == null) {
+      _skyAt = instant;
+      _skyValue = MoonCalculator.at(instant);
+    }
+    return _skyValue!;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -894,6 +942,15 @@ class _EarthPainter extends CustomPainter {
     f(exposure);
     f(starGain);
     f(reliefGain);
+    // The Moon and the exact Sun (eclipses), for the shown instant.
+    final sky = _sky(instant.value);
+    v3(sky.moon);
+    f(sky.moonDistance);
+    v3(sky.moonNorth);
+    v3(sky.sun);
+    f(sky.sunDistance);
+    f(sky.sunRadius);
+    f(moon == null ? 0 : 1);
     const q = FilterQuality.low;
     shader
       ..setImageSampler(0, textures.color, filterQuality: q)
@@ -901,7 +958,12 @@ class _EarthPainter extends CustomPainter {
       ..setImageSampler(2, textures.lights, filterQuality: q)
       ..setImageSampler(3, textures.relief, filterQuality: q)
       ..setImageSampler(4, textures.stars, filterQuality: q)
-      ..setImageSampler(5, borders, filterQuality: q);
+      ..setImageSampler(5, borders, filterQuality: q)
+      ..setImageSampler(
+        6,
+        moon ?? borders,
+        filterQuality: FilterQuality.medium,
+      );
 
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
@@ -911,6 +973,7 @@ class _EarthPainter extends CustomPainter {
       old.shader != shader ||
       old.textures != textures ||
       old.borders != borders ||
+      old.moon != moon ||
       old.covered != covered ||
       old.devicePixelRatio != devicePixelRatio ||
       old.padding != padding;

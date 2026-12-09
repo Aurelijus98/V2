@@ -24,4 +24,7 @@ abstract interface class MapScenePort {
 
   /// Eased zoom by [delta] levels (on-screen `+ / −` buttons or keyboard).
   void zoomBy(double delta);
+
+  /// Flies back out to the whole globe, from street level too.
+  Future<void> returnToGlobe();
 }

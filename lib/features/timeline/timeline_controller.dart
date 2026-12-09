@@ -206,6 +206,9 @@ class TimelineController extends Notifier<TimelineState> {
   /// Eased zoom in (positive) or out by [delta] levels.
   void zoomBy(double delta) => _scene?.zoomBy(delta);
 
+  /// Globe button: back out to the whole Earth.
+  void returnToGlobe() => _scene?.returnToGlobe();
+
   /// The map finished configuring its style and can receive scene updates.
   void attachScene(MapScenePort scene) {
     _scene = scene;

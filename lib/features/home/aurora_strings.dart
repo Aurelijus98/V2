@@ -33,13 +33,15 @@ abstract final class AuroraStrings {
   static const String showInterface = 'Rodyti valdiklius';
   static const String zoomIn = 'Priartinti';
   static const String zoomOut = 'Atitolinti';
+  static const String backToGlobe = 'Grįžti į gaublį';
 
   // Attribution dialog
   static const String attributionTitle = 'Žemėlapio duomenys ir šaltiniai';
   static const String attributionTooltip = 'Šaltiniai ir licencijos';
   static const String close = 'Uždaryti';
   static const String spaceAttribution =
-      'NASA Blue/Black Marble · Mapterhorn · Solar System Scope (CC BY 4.0)';
+      'NASA Blue/Black Marble · NASA LRO (Mėnulis) · Mapterhorn · '
+      'Solar System Scope (CC BY 4.0)';
   static const String mapAttribution =
       'MapLibre Native · Esri World Imagery · © OpenStreetMap · OpenFreeMap · '
       'Overture Maps · Mapterhorn · NASA';

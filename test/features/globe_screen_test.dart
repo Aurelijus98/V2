@@ -28,6 +28,9 @@ class _NoopScene implements MapScenePort {
 
   @override
   void zoomBy(double delta) {}
+
+  @override
+  Future<void> returnToGlobe() async {}
 }
 
 void main() {

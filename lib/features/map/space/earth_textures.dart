@@ -60,6 +60,9 @@ class EarthTextures {
 
   static Future<ui.Image> loadBorders() => _decode('assets/earth/borders.webp');
 
+  /// The Moon's colour map (NASA SVS CGI Moon Kit, LRO; public domain).
+  static Future<ui.Image> loadMoon() => _decode('assets/earth/moon.webp');
+
   static ui.Image noBorders() {
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder)

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -288,26 +289,32 @@ class MapLibreCloseupController {
     );
   }
 
-  Future<void> _settleAndExit() async {
+  /// The globe button: from any zoom, level the view, rise to the handover
+  /// height and give the camera back to the globe.
+  Future<void> exitToGlobe() => _settleAndExit(fromStreet: true);
+
+  Future<void> _settleAndExit({bool fromStreet = false}) async {
     final controller = _controller;
     if (controller == null || _settling || _disposed) return;
     _settling = true;
     final current = controller.camera ?? controller.getCamera();
     final level = current.pitch < 0.8 && current.bearing.abs() < 0.8;
-    if (!level) {
+    final handover = AuroraMapStyle.toMapLibreZoom(
+      _handoverZoom - 0.25,
+      current.center.lat,
+    );
+    final rise = math.max(0.0, current.zoom - handover);
+    if (!level || (fromStreet && rise > 0.05)) {
+      // Longer the higher it has to climb: ~1.5 s from the street.
+      final ms = fromStreet ? (420 + 130 * rise).clamp(520, 1600).round() : 520;
       await controller.animateCamera(
         CameraUpdate.position(
           pitch: 0,
           bearing: 0,
-          zoom: AuroraMapStyle.toMapLibreZoom(
-            _handoverZoom - 0.25,
-            current.center.lat,
-          ),
+          zoom: handover,
           padding: _insets.value,
         ),
-        animation: const CameraAnimation.ease(
-          duration: Duration(milliseconds: 520),
-        ),
+        animation: CameraAnimation.ease(duration: Duration(milliseconds: ms)),
       );
     }
     if (_disposed) return;
