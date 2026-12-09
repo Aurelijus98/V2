@@ -67,15 +67,36 @@ void main() {
         ),
       );
 
-      // Run well past 2.6 s while globe is still loading: stays held at 0.86.
-      await tester.pump(const Duration(milliseconds: 3000));
+      // Run across multiple ambient pulse cycles while globe is still loading:
+      // entrance stays held at 0.86 while the pulsing optical bar stays alive.
+      await tester.pump(const Duration(milliseconds: 2400));
+      await tester.pump(const Duration(milliseconds: 1200));
+      await tester.pump(const Duration(milliseconds: 1200));
       expect(completed, isFalse);
 
-      // Globe becomes ready: runs exit fade (0.86 -> 1.0 ≈ 364 ms) and finishes.
+      // Globe becomes ready: runs exit surge & fade (0.86 -> 1.0 ≈ 364 ms).
       readyNotifier.value = true;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(completed, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'renders fatal boot error state cleanly without exceptions',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: VeroMapsMinimalSplash(
+            ready: false,
+            error: 'WebGL context unavailable',
+          ),
+        ),
+      );
+
+      await tester.pump(const Duration(milliseconds: 1800));
+      expect(find.text('WebGL context unavailable'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
