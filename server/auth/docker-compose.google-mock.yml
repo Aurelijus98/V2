@@ -1,0 +1,25 @@
+# LOCAL TESTS ONLY: a fake www.googleapis.com so the Google id_token flow can be
+# tested end-to-end without a real Google account. Never use in production.
+#   python3 google-mock/gen.py
+#   GOOGLE_CLIENT_ID=mock-web.apps.googleusercontent.com \
+#   GOOGLE_ANDROID_CLIENT_ID=mock-android.apps.googleusercontent.com \
+#   docker compose -f docker-compose.yml -f docker-compose.google-mock.yml up -d
+services:
+  google-mock:
+    image: python:3.13-alpine
+    user: root
+    command: ["python3", "/serve.py"]
+    volumes:
+      - ./google-mock/out:/mock:ro
+      - ./google-mock/serve.py:/serve.py:ro
+    networks:
+      default:
+        aliases: [www.googleapis.com]
+  kratos:
+    environment:
+      SSL_CERT_FILE: /mock/bundle.pem
+    volumes:
+      - ./google-mock/out:/mock:ro
+    depends_on:
+      google-mock:
+        condition: service_started
