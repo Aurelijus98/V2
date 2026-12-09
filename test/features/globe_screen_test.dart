@@ -106,17 +106,9 @@ void main() {
       expect(insets!.value.top, insets!.value.bottom);
       expect(tester.takeException(), isNull);
 
-      // One imagery button: Satellite by default, tap flips to the 3D Map,
-      // tap again returns to the photo.
-      expect(find.text('Satellite'), findsOneWidget);
-      expect(find.text('3D Map'), findsNothing);
-      await tester.tap(find.text('Satellite'));
-      await tester.pump();
-      expect(find.text('3D Map'), findsOneWidget);
+      // Mode picker removed: 3D Map (vector) is always active, zero toggle pills.
       expect(find.text('Satellite'), findsNothing);
-      await tester.tap(find.text('3D Map'));
-      await tester.pump();
-      expect(find.text('Satellite'), findsOneWidget);
+      expect(find.text('3D Map'), findsNothing);
 
       // Compact `i` attribution opens dialog cleanly.
       await tester.tap(find.byTooltip('Sources & licenses'));

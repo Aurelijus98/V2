@@ -166,8 +166,8 @@
       });
     } catch (e) { /* default inertia */ }
     try {
-      map.scrollZoom.setWheelZoomRate(1 / 450);
-      map.scrollZoom.setZoomRate(1 / 120);
+      map.scrollZoom.setWheelZoomRate(1 / 280);
+      map.scrollZoom.setZoomRate(1 / 100);
       // Eliminate MapLibre's 40 ms `singleWheelWait` hitch on discrete Windows
       // mouse wheels (integer deltaY=100/120 fails MapLibre's 4.000244 check).
       var sz = map.scrollZoom;

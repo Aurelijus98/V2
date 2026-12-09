@@ -583,10 +583,10 @@ void main() {
       // handover to the street map, never over cities.
       float gridZoom = 1.0 - smoothstep(650.0, 1350.0, uRadius);
       // City lights stay the star of the night side: the grid is only a
-      // whisper there (peak ≈ 0.12), clearly readable by day (peak ≈ 0.22).
+      // whisper there, cleanly readable by day.
       float gridDim = 1.0 - 0.65 * clamp(lights * 2.5, 0.0, 1.0) * night;
       surface += vec3(0.16, 0.85, 0.64) * gridA * gridZoom * gridDim *
-                 mix(0.19, 0.10, night);
+                 mix(0.14, 0.06, night);
 
       float edge = (1.0 - miss) * uRadius / uPxScale; // device px inside limb
       coverage = clamp(edge + 0.5, 0.0, 1.0);

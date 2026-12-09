@@ -54,6 +54,7 @@ void main() {
         enableWeb3dFeatures: true,
         imagery: imagery,
       );
+      expect(doc['projection'], <String, Object?>{'type': 'globe'});
       _validateExpressions(doc, imagery.name);
     }
   });

@@ -138,9 +138,9 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     with TickerProviderStateMixin {
   static const Duration _idleBeforeSpin = Duration(seconds: 6);
   static const double _spinRate = 2.4;
-  static const double _zoomEase = 0.16;
+  static const double _zoomEase = 0.11;
   static const double _ultraZoom = 2.2;
-  static const double _closeupMountZoom = AuroraMapView.maxSpaceZoom - 1.3;
+  static const double _closeupMountZoom = AuroraMapView.maxSpaceZoom - 1.8;
   static const double _overzoom = 1.0;
 
   late final TimelineController _timeline;
@@ -209,7 +209,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   Duration? _pastLimitSince;
 
   /// Longest wait past the limit for the map's tiles.
-  static const Duration _handoverPatience = Duration(milliseconds: 700);
+  static const Duration _handoverPatience = Duration(milliseconds: 220);
 
   late final MapLibreCloseupController _closeup;
   bool _closeupMounted = false;
@@ -481,8 +481,8 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _updateCloseupMount();
 
     if (_closeup.active.value) return;
-    if (camera.zoom < AuroraMapView.maxSpaceZoom - 0.8) return;
-    _preloadTimer ??= Timer(const Duration(milliseconds: 260), () {
+    if (camera.zoom < AuroraMapView.maxSpaceZoom - 1.2) return;
+    _preloadTimer ??= Timer(const Duration(milliseconds: 120), () {
       _preloadTimer = null;
       if (!_closeup.active.value) _closeup.preload(_camera.value);
     });
@@ -718,11 +718,11 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     final current = _camera.value.zoom;
     final from = _zoomTarget ?? current;
     final raw = (from + delta).clamp(GlobeCamera.minZoom, _zoomLimit);
-    // Keep zoom target within ±1.0 level of the live camera so fast mouse-wheel
-    // bursts glide smoothly instead of jumping multiple levels to the end.
+    // Wide ±2.2 level headroom so fast wheel dives glide effortlessly into
+    // Earth while staying anchored smoothly to the live camera.
     _zoomTarget = raw.clamp(
-      math.max(GlobeCamera.minZoom, current - 1.0),
-      math.min(_zoomLimit, current + 1.0),
+      math.max(GlobeCamera.minZoom, current - 2.2),
+      math.min(_zoomLimit, current + 2.2),
     );
     _zoomAnchor = anchor;
     if (_zoomTarget! > _closeupMountZoom) _closeup.prepare();
@@ -827,21 +827,21 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     if (_closeup.active.value) return;
     switch (event) {
       case PointerScrollEvent(:final scrollDelta, :final localPosition):
-        // Match MapLibre's wheel rate (~0.22–0.25 levels/notch) and gently
-        // absorb leftover wheel momentum right after zooming out from MapLibre
-        // so the globe never leaps multiple levels to minZoom.
-        var delta = (-scrollDelta.dy / 480).clamp(-0.28, 0.28);
+        // Responsive, Google-Earth-style wheel speed matched to MapLibre's
+        // wheelZoomRate (1/280) so scrolling inward from orbit stays effortless
+        // and continuous across the globe→MapLibre handover.
+        var delta = (-scrollDelta.dy / 260).clamp(-0.55, 0.55);
         final outAt = _handoverOutAt;
         if (outAt != null &&
             DateTime.now().difference(outAt) <
-                const Duration(milliseconds: 220)) {
-          delta *= 0.45;
+                const Duration(milliseconds: 180)) {
+          delta *= 0.55;
         }
         _zoomBy(delta, anchor: localPosition);
       case PointerScaleEvent(:final scale, :final localPosition):
         if (scale > 0) {
           _zoomBy(
-            (math.log(scale) / math.ln2).clamp(-0.35, 0.35),
+            (math.log(scale) / math.ln2).clamp(-0.45, 0.45),
             anchor: localPosition,
           );
         }

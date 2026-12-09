@@ -8,8 +8,6 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/glass_controls.dart';
 import '../../core/ui/measure_size.dart';
-import '../map/gps/my_location_button.dart';
-import '../map/map_imagery.dart';
 import '../map/space_globe_view.dart';
 import '../map/widgets/attribution_button.dart';
 import '../moon/moon_panel.dart';
@@ -116,7 +114,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             child: const IgnorePointer(child: _BottomLegibilityScrim()),
           ),
 
-          // Floating place search (voice input) + My Location button.
+          // Unified floating place search (voice input + My Location inside).
           Positioned(
             top: system.top + 8,
             left: system.left + _margin,
@@ -132,24 +130,15 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final width = math.max(
-                    120.0,
-                    math.min(420.0, constraints.maxWidth - 52),
+                    180.0,
+                    math.min(440.0, constraints.maxWidth),
                   );
                   return Align(
                     alignment: Alignment.topLeft,
                     child: _intercept(
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: width,
-                            child: const RepaintBoundary(
-                              child: AuroraSearchBar(),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          const MyLocationButton(),
-                        ],
+                      SizedBox(
+                        width: width,
+                        child: const RepaintBoundary(child: AuroraSearchBar()),
                       ),
                     ),
                   );
@@ -171,26 +160,17 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
               child: _intercept(rail),
             ),
 
-          // Compact right-edge controls: single 3D Map ⇄ Satellite toggle,
-          // globe, zoom (+/-) and attribution (`i`).
+          // Compact right-edge controls: globe, zoom (+/-) and attribution (`i`).
           Positioned(
             right: system.right + _margin,
             bottom: bottomControlsClearance + _gap,
             child: _intercept(
               const Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  _ImageryToggle(),
+                  _ZoomButtons(),
                   SizedBox(height: 10),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _ZoomButtons(),
-                      SizedBox(height: 10),
-                      AttributionButton(),
-                    ],
-                  ),
+                  AttributionButton(),
                 ],
               ),
             ),
@@ -247,27 +227,6 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 /// Bottom-right map controls: the globe button, a glass `+ / −` pill (click
 /// for one eased step, hold to zoom smoothly) and the `i` button. Phones and
 /// narrow windows (< 768 px) zoom with their fingers, so the pill is hidden.
-/// One imagery button: shows the active layer — the satellite photo
-/// (always the default) — and flips to the stylized "3D Map" on tap.
-class _ImageryToggle extends ConsumerWidget {
-  const _ImageryToggle();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final vector = ref.watch(mapImageryProvider) == MapImagery.vector;
-    return GlassToggleButton(
-      icon: vector
-          ? Icons.view_in_ar_rounded
-          : Icons.satellite_alt_rounded,
-      label: vector ? AuroraStrings.map3d : AuroraStrings.mapSatellite,
-      tooltip: vector
-          ? AuroraStrings.switchToSatellite
-          : AuroraStrings.switchTo3dMap,
-      onTap: () => ref.read(mapImageryProvider.notifier).toggle(),
-    );
-  }
-}
-
 class _ZoomButtons extends ConsumerWidget {
   const _ZoomButtons();
 

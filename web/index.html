@@ -33,6 +33,21 @@
   <script src="js/aurora_tiles.js?v=__AURORA_BUILD__" defer></script>
   <script src="js/aurora_maplibre.js?v=__AURORA_BUILD__" defer></script>
   <script>
+    // Cache-bust bundled fragment shaders per deploy so GitHub Pages never
+    // serves a stale cached earth.frag alongside a newer WASM binary.
+    (function () {
+      var ver = '__AURORA_BUILD__';
+      if (!ver || ver.indexOf('__') === 0 || !window.fetch) return;
+      var origFetch = window.fetch.bind(window);
+      window.fetch = function (input, init) {
+        if (typeof input === 'string' &&
+            input.indexOf('assets/shaders/') !== -1 &&
+            input.indexOf('?') === -1) {
+          input = input + '?v=' + ver;
+        }
+        return origFetch(input, init);
+      };
+    })();
     // Request discrete/high-performance GPU for every WebGL context.
     (function () {
       function patch(proto) {

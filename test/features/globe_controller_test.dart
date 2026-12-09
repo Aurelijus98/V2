@@ -222,8 +222,7 @@ void main() {
     },
   );
 
-  test('the satellite photo is the default; the vector map is one tap away; '
-      '3D buildings rise over both', () {
+  test('the stylized 3D Map (vector) is the default with 3D buildings visible', () {
     SceneLighting at(double elevation) => SceneLighting.fromSun(
       SunPosition(
         azimuth: 180,
@@ -240,7 +239,7 @@ void main() {
     }
 
     const sun = SubsolarPoint(latitude: 0, longitude: 0);
-    final photo = AuroraMapStyle.document(
+    final vector = AuroraMapStyle.document(
       at(20),
       sun,
       groundTiles: 'tiles/ground/{z}/{x}/{y}.webp',
@@ -250,13 +249,13 @@ void main() {
       AuroraMapStyle.satelliteLow,
       AuroraMapStyle.satellite,
     ]) {
-      expect(visibility(photo, id), 'visible', reason: id);
+      expect(visibility(vector, id), 'none', reason: id);
     }
     for (final id in AuroraMapStyle.vectorOnlyLayers) {
-      expect(visibility(photo, id), 'none', reason: id);
+      expect(visibility(vector, id), 'visible', reason: id);
     }
     // City lights (NASA tiles) only after sunset.
-    expect(visibility(photo, AuroraMapStyle.cityLights), 'none');
+    expect(visibility(vector, AuroraMapStyle.cityLights), 'none');
     expect(
       visibility(
         AuroraMapStyle.document(at(-12), sun),
@@ -264,21 +263,8 @@ void main() {
       ),
       'visible',
     );
-
-    final vector = AuroraMapStyle.document(
-      at(20),
-      sun,
-      imagery: MapImagery.vector,
-      groundTiles: 'tiles/ground/{z}/{x}/{y}.webp',
-    );
-    expect(visibility(vector, AuroraMapStyle.satellite), 'none');
-    for (final id in AuroraMapStyle.vectorOnlyLayers) {
-      expect(visibility(vector, id), 'visible', reason: id);
-    }
-    // No visibility gate on buildings: they rise over photo and vector
-    // alike, drawn above the labels so a name behind one is covered.
+    // 3D buildings are always enabled on 3D Map.
     for (final id in AuroraMapStyle.buildingLayers) {
-      expect(visibility(photo, id), isNull, reason: id);
       expect(visibility(vector, id), isNull, reason: id);
     }
   });

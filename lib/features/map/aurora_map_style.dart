@@ -175,7 +175,7 @@ abstract final class AuroraMapStyle {
     String? cloudTiles,
     bool retina = false,
     bool enableWeb3dFeatures = false,
-    MapImagery imagery = MapImagery.satellite,
+    MapImagery imagery = MapImagery.vector,
     String demTileUrl = demTiles,
     String satelliteTileUrl = satelliteTiles,
     String glyphsUrl = glyphs,
@@ -254,6 +254,7 @@ abstract final class AuroraMapStyle {
         },
       },
       if (enableWeb3dFeatures) ...<String, Object?>{
+        'projection': <String, Object?>{'type': 'globe'},
         'terrain': <String, Object?>{
           'source': demSource,
           'exaggeration': webTerrainExaggeration,

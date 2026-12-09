@@ -11,6 +11,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 import '../../../core/async/latest_only_runner.dart';
 import '../../../core/theme/app_theme.dart';
 import '../home/aurora_strings.dart';
+import '../map/gps/my_location_button.dart';
 import '../timeline/timeline_controller.dart';
 import 'photon_search.dart';
 
@@ -418,6 +419,13 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
                                 : null,
                             onTap: _toggleVoice,
                           ),
+                          Container(
+                            width: 1,
+                            height: 18,
+                            margin: const EdgeInsets.symmetric(horizontal: 4),
+                            color: const Color(0x22FFFFFF),
+                          ),
+                          const MyLocationButton(embedded: true),
                         ],
                       ),
                     ),

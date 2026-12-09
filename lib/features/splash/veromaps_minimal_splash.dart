@@ -568,8 +568,8 @@ class _StardustMote {
   final double alpha;
 }
 
-/// Pure single-pass GPU optical plasma loading bar with continuous, silky
-/// center-outward heartbeat waves (zero `MaskFilter.blur`, zero box edges).
+/// Ultra-clean, razor-thin pulsing emerald loading line (1.5 px flat profile,
+/// zero center bulge, zero offscreen blur passes).
 class _OpticalEnergyBarPainter extends CustomPainter {
   const _OpticalEnergyBarPainter({
     required this.reveal,
@@ -590,7 +590,7 @@ class _OpticalEnergyBarPainter extends CustomPainter {
     final cx = size.width * 0.5;
     final cy = size.height * 0.5;
     final maxHalf = size.width * 0.46;
-    final halfSpan = maxHalf * (0.10 + 0.90 * reveal);
+    final halfSpan = maxHalf * (0.12 + 0.88 * reveal);
 
     // Accent shifts cleanly to soft coral if a fatal boot error occurred.
     final primaryGlow =
@@ -599,245 +599,90 @@ class _OpticalEnergyBarPainter extends CustomPainter {
         hasError ? const Color(0xFFE0484D) : const Color(0xFF14B866);
     final hotMint =
         hasError ? const Color(0xFFFFD6D8) : const Color(0xFFA7F3D0);
-    final trackColor =
-        hasError ? const Color(0xFF6B1D20) : const Color(0xFF145E38);
 
+    // Smooth, organic breathing rhythm (zero harsh jumps).
     final breath = 0.5 + 0.5 * math.sin(pulse * math.pi * 2 - math.pi / 2);
     final surge = math.sin(exitSurge * math.pi).clamp(0.0, 1.0);
     final intensity =
-        (reveal * (0.78 + 0.22 * breath + 0.38 * surge)).clamp(0.0, 1.3);
+        (reveal * (0.68 + 0.32 * breath + 0.28 * surge)).clamp(0.0, 1.2);
 
-    // --- 1. WIDE ELLIPTICAL VOLUMETRIC FLOOR AURA ---
-    final auraRx = halfSpan * (0.90 + 0.14 * breath + 0.14 * surge);
-    if (auraRx > 1.0) {
-      canvas
-        ..save()
-        ..translate(cx, cy)
-        ..scale(1.0, 0.17);
-      final auraPaint = Paint()
-        ..shader = RadialGradient(
-          colors: [
-            primaryGlow.withValues(alpha: (0.38 * intensity).clamp(0.0, 0.58)),
-            midGlow.withValues(alpha: (0.16 * intensity).clamp(0.0, 0.34)),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.46, 1.0],
-        ).createShader(Rect.fromCircle(center: Offset.zero, radius: auraRx));
-      canvas.drawCircle(Offset.zero, auraRx, auraPaint);
-      canvas.restore();
-    }
-
-    // --- 2. HAIRLINE OPTICAL TRACK + MICRO END-TICKS ---
-    final trackRect = Rect.fromLTRB(cx - maxHalf, cy - 1, cx + maxHalf, cy + 1);
-    final trackPaint = Paint()
-      ..shader = LinearGradient(
-        colors: [
-          Colors.transparent,
-          trackColor.withValues(alpha: (0.42 * reveal).clamp(0.0, 1.0)),
-          midGlow.withValues(alpha: (0.50 * reveal).clamp(0.0, 1.0)),
-          trackColor.withValues(alpha: (0.42 * reveal).clamp(0.0, 1.0)),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.18, 0.5, 0.82, 1.0],
-      ).createShader(trackRect)
-      ..strokeWidth = 0.85
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-      Offset(cx - maxHalf, cy),
-      Offset(cx + maxHalf, cy),
-      trackPaint,
-    );
-
-    final tickPaint = Paint()
-      ..color = trackColor.withValues(alpha: (0.45 * reveal).clamp(0.0, 1.0))
-      ..strokeWidth = 0.85
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-      Offset(cx - maxHalf, cy - 2.4),
-      Offset(cx - maxHalf, cy + 2.4),
-      tickPaint,
-    );
-    canvas.drawLine(
-      Offset(cx + maxHalf, cy - 2.4),
-      Offset(cx + maxHalf, cy + 2.4),
-      tickPaint,
-    );
-
-    // --- 3. TAPERED NEEDLE-TIPPED PLASMA FILAMENT + TIGHT SHEATH ---
+    // 1. Sleek, flat emerald sheen hugged tight to the line (no vertical puff).
     if (halfSpan > 1.0) {
       canvas
         ..save()
         ..translate(cx, cy)
         ..scale(1.0, 0.055);
-      final sheathPaint = Paint()
+      final auraPaint = Paint()
         ..shader = RadialGradient(
           colors: [
-            primaryGlow.withValues(alpha: (0.62 * intensity).clamp(0.0, 0.85)),
-            midGlow.withValues(alpha: (0.28 * intensity).clamp(0.0, 0.50)),
+            primaryGlow.withValues(alpha: (0.34 * intensity).clamp(0.0, 0.50)),
+            midGlow.withValues(alpha: (0.14 * intensity).clamp(0.0, 0.25)),
             Colors.transparent,
           ],
-          stops: const [0.0, 0.45, 1.0],
+          stops: const [0.0, 0.48, 1.0],
         ).createShader(Rect.fromCircle(center: Offset.zero, radius: halfSpan));
-      canvas.drawCircle(Offset.zero, halfSpan, sheathPaint);
+      canvas.drawCircle(Offset.zero, halfSpan, auraPaint);
       canvas.restore();
     }
 
-    final coreHalfH = 1.15 + 0.42 * breath + 0.48 * surge;
-    final filament = Path()
-      ..moveTo(cx - halfSpan, cy)
-      ..quadraticBezierTo(cx, cy - coreHalfH, cx + halfSpan, cy)
-      ..quadraticBezierTo(cx, cy + coreHalfH, cx - halfSpan, cy)
-      ..close();
-
-    final beamRect = Rect.fromLTRB(
-      cx - halfSpan,
-      cy - coreHalfH * 2,
-      cx + halfSpan,
-      cy + coreHalfH * 2,
+    // 2. Clean, uniform 1.5 px razor-thin line fading smoothly at both ends.
+    final lineRect = Rect.fromCenter(
+      center: Offset(cx, cy),
+      width: halfSpan * 2,
+      height: 1.5,
     );
-
-    final corePaint = Paint()
+    final linePaint = Paint()
       ..shader = LinearGradient(
         colors: [
           Colors.transparent,
-          midGlow.withValues(alpha: (0.28 * intensity).clamp(0.0, 1.0)),
-          primaryGlow.withValues(alpha: (0.62 * intensity).clamp(0.0, 1.0)),
-          hotMint.withValues(alpha: (0.76 * intensity).clamp(0.0, 1.0)),
-          Colors.white.withValues(alpha: (0.84 * intensity).clamp(0.0, 1.0)),
-          hotMint.withValues(alpha: (0.76 * intensity).clamp(0.0, 1.0)),
-          primaryGlow.withValues(alpha: (0.62 * intensity).clamp(0.0, 1.0)),
-          midGlow.withValues(alpha: (0.28 * intensity).clamp(0.0, 1.0)),
+          midGlow.withValues(alpha: (0.34 * intensity).clamp(0.0, 1.0)),
+          primaryGlow.withValues(alpha: (0.76 * intensity).clamp(0.0, 1.0)),
+          hotMint.withValues(alpha: (0.90 * intensity).clamp(0.0, 1.0)),
+          primaryGlow.withValues(alpha: (0.76 * intensity).clamp(0.0, 1.0)),
+          midGlow.withValues(alpha: (0.34 * intensity).clamp(0.0, 1.0)),
           Colors.transparent,
         ],
-        stops: const [0.0, 0.14, 0.34, 0.45, 0.50, 0.55, 0.66, 0.86, 1.0],
-      ).createShader(beamRect);
-    canvas.drawPath(filament, corePaint);
+        stops: const [0.0, 0.16, 0.36, 0.5, 0.64, 0.84, 1.0],
+      ).createShader(lineRect);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(lineRect, const Radius.circular(0.8)),
+      linePaint,
+    );
 
-    // --- 4. TWIN STAGGERED CENTER-OUTWARD ENERGY PULSES ---
+    // 3. Subtle, flat twin shimmer wave gliding cleanly along the 1.5 px line.
     if (!hasError && reveal > 0.15) {
-      for (int i = 0; i < 2; i++) {
-        final raw = (pulse + i * 0.5) % 1.0;
-        final eased = 1.0 - math.pow(1.0 - raw, 2.3).toDouble();
-        final fadeIn = (raw / 0.12).clamp(0.0, 1.0);
-        final fadeOut = math.pow(1.0 - raw, 1.25).toDouble();
-        final env = (fadeIn * fadeOut * reveal).clamp(0.0, 1.0);
-        if (env <= 0.01) continue;
-
-        final dist = eased * halfSpan * 0.94;
-        final packetHalfW = 19.0 + eased * 25.0;
-
+      final eased = 1.0 - math.pow(1.0 - pulse, 2.2).toDouble();
+      final fadeIn = (pulse / 0.14).clamp(0.0, 1.0);
+      final fadeOut = math.pow(1.0 - pulse, 1.3).toDouble();
+      final env = (fadeIn * fadeOut * reveal).clamp(0.0, 1.0);
+      if (env > 0.01) {
+        final dist = eased * halfSpan * 0.88;
+        final waveW = 28.0 + eased * 24.0;
         for (final sign in const <double>[-1.0, 1.0]) {
           final px = cx + sign * dist;
-
-          // Elliptical GPU plasma halo wake (zero blur passes).
-          final haloR = packetHalfW * 1.15;
-          canvas
-            ..save()
-            ..translate(px, cy)
-            ..scale(1.0, 0.24);
-          final wakePaint = Paint()
-            ..shader = RadialGradient(
-              colors: [
-                primaryGlow.withValues(alpha: (0.80 * env).clamp(0.0, 1.0)),
-                midGlow.withValues(alpha: (0.34 * env).clamp(0.0, 1.0)),
-                Colors.transparent,
-              ],
-              stops: const [0.0, 0.42, 1.0],
-            ).createShader(Rect.fromCircle(center: Offset.zero, radius: haloR));
-          canvas.drawCircle(Offset.zero, haloR, wakePaint);
-          canvas.restore();
-
-          // Crisp white-mint photon ridge inside the pulse wave.
           final ridgeRect = Rect.fromCenter(
             center: Offset(px, cy),
-            width: packetHalfW * 1.45,
-            height: 2.1,
+            width: waveW,
+            height: 1.6,
           );
           final ridgePaint = Paint()
             ..shader = LinearGradient(
               colors: [
                 Colors.transparent,
-                hotMint.withValues(alpha: (0.88 * env).clamp(0.0, 1.0)),
-                Colors.white.withValues(alpha: (0.98 * env).clamp(0.0, 1.0)),
-                hotMint.withValues(alpha: (0.88 * env).clamp(0.0, 1.0)),
+                hotMint.withValues(alpha: (0.72 * env).clamp(0.0, 1.0)),
+                Colors.white.withValues(alpha: (0.92 * env).clamp(0.0, 1.0)),
+                hotMint.withValues(alpha: (0.72 * env).clamp(0.0, 1.0)),
                 Colors.transparent,
               ],
               stops: const [0.0, 0.28, 0.5, 0.72, 1.0],
             ).createShader(ridgeRect);
           canvas.drawRRect(
-            RRect.fromRectAndRadius(ridgeRect, const Radius.circular(1.2)),
+            RRect.fromRectAndRadius(ridgeRect, const Radius.circular(0.8)),
             ridgePaint,
           );
         }
       }
     }
-
-    // --- 5. CENTRAL OPTICAL HEARTBEAT NODE (ANAMORPHIC FLARE CORE) ---
-    final beat = 0.5 + 0.5 * math.cos((pulse * 2.0 - 0.08) * math.pi * 2);
-    final flareEnergy =
-        ((0.46 + 0.54 * beat + 0.45 * surge) * reveal).clamp(0.0, 1.25);
-
-    // Optical emerald focal bloom (single-pass RadialGradient).
-    final bloomR = 14.0 + 7.0 * beat + 7.0 * surge;
-    final centerBloom = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          Colors.white.withValues(alpha: (0.85 * flareEnergy).clamp(0.0, 1.0)),
-          hotMint.withValues(alpha: (0.62 * flareEnergy).clamp(0.0, 1.0)),
-          primaryGlow.withValues(alpha: (0.34 * flareEnergy).clamp(0.0, 1.0)),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.22, 0.52, 1.0],
-      ).createShader(Rect.fromCircle(center: Offset(cx, cy), radius: bloomR));
-    canvas.drawCircle(Offset(cx, cy), bloomR, centerBloom);
-
-    // Razor-sharp horizontal hot-white anamorphic streak at center.
-    final streakHalfW = 20.0 + 22.0 * beat + 28.0 * surge;
-    final streakRect = Rect.fromCenter(
-      center: Offset(cx, cy),
-      width: streakHalfW * 2,
-      height: 2.0 + 0.65 * beat,
-    );
-    final streakPaint = Paint()
-      ..shader = LinearGradient(
-        colors: [
-          Colors.transparent,
-          hotMint.withValues(alpha: (0.76 * flareEnergy).clamp(0.0, 1.0)),
-          Colors.white.withValues(alpha: (0.98 * flareEnergy).clamp(0.0, 1.0)),
-          hotMint.withValues(alpha: (0.76 * flareEnergy).clamp(0.0, 1.0)),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.25, 0.5, 0.75, 1.0],
-      ).createShader(streakRect);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(streakRect, const Radius.circular(2)),
-      streakPaint,
-    );
-
-    // Whisper-subtle vertical star-glint hairline through exact optical center.
-    final vGlintHalf = 4.5 + 3.4 * beat + 2.0 * surge;
-    final vGlintRect = Rect.fromLTRB(
-      cx - 0.6,
-      cy - vGlintHalf,
-      cx + 0.6,
-      cy + vGlintHalf,
-    );
-    final vGlintPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          Colors.transparent,
-          Colors.white.withValues(alpha: (0.36 * flareEnergy).clamp(0.0, 0.55)),
-          Colors.transparent,
-        ],
-      ).createShader(vGlintRect)
-      ..strokeWidth = 0.9;
-    canvas.drawLine(
-      Offset(cx, cy - vGlintHalf),
-      Offset(cx, cy + vGlintHalf),
-      vGlintPaint,
-    );
   }
 
   @override

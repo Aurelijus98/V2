@@ -32,7 +32,7 @@ class MapLibreCloseupController {
 
   void _onPaused() => setMapPaused(paused.value);
 
-  static const Duration fadeDuration = Duration(milliseconds: 300);
+  static const Duration fadeDuration = Duration(milliseconds: 320);
 
   /// Steeper on the web, towards the horizon (the terrain and sky are
   /// there); MapLibre Native keeps a lighter view.
@@ -77,9 +77,8 @@ class MapLibreCloseupController {
 
   bool _prepared = false;
 
-  /// The ground the map draws: the satellite photo by default, the
-  /// stylized vector map one tap away.
-  MapImagery _imagery = MapImagery.satellite;
+  /// The ground the map draws: always the stylized 3D vector map.
+  MapImagery _imagery = MapImagery.vector;
   MapImagery? _appliedImagery;
   ({double night, double golden})? _appliedGround;
   String? _appliedSky;
@@ -302,18 +301,23 @@ class MapLibreCloseupController {
 
   // ---------------------------------------------------------------- camera
 
+  double? _prevSpaceZoom;
+
   void handleCameraMove(MapEventCameraMove event) {
     if (_disposed || !active.value || _settling) return;
     final cam = event.camera;
     final spaceZoom = AuroraMapStyle.toSpaceZoom(cam.zoom, cam.center.lat);
+    final prev = _prevSpaceZoom;
+    _prevSpaceZoom = spaceZoom;
+    final zoomingOut = prev == null || spaceZoom <= prev + 0.005;
 
-    // Back to the globe below the handover zoom: at once for a gesture,
-    // and for any other move (buttons, keys, a fling) a little further
-    // down, so the map never ends up as a flat world it cannot leave.
+    // Back to the space globe only when actively zooming OUT below the handover
+    // zoom, preventing accidental exits when zooming in right after handover.
     final below = _handoverZoom - spaceZoom;
     if (!_flying &&
+        zoomingOut &&
         (below > 0.35 ||
-            (below > 0.08 && event.reason == CameraChangeReason.gesture))) {
+            (below > 0.12 && event.reason == CameraChangeReason.gesture))) {
       _settleAndExit();
       return;
     }
@@ -383,6 +387,7 @@ class MapLibreCloseupController {
   void enter(GlobeCamera camera) {
     final controller = _controller;
     if (controller == null || !available || active.value) return;
+    _prevSpaceZoom = camera.zoom;
     unawaited(controller.stopCamera());
     preload(camera);
     _setActive(true);
@@ -503,7 +508,7 @@ class MapLibreCloseupController {
           pitch: _tiltFor(cam.pitch, cam.zoom, target),
         ),
         animation: const CameraAnimation.ease(
-          duration: Duration(milliseconds: 380),
+          duration: Duration(milliseconds: 320),
           curve: Cubic(0.22, 1, 0.36, 1),
         ),
       ),
