@@ -31,8 +31,19 @@ jobs:
       # JavaScript with CanvasKit. web/index.html has no <base>, so it works
       # from /<repo>/ as-is.
       - run: flutter build web --wasm --release --no-web-resources-cdn
-      # Version our own scripts by commit so no browser keeps an old copy.
-      - run: sed -i "s/__AURORA_BUILD__/${GITHUB_SHA::8}/g" build/web/index.html build/web/js/aurora_maplibre.js
+      # Version our scripts and the coupled Dart Wasm/JS runtime by commit so a
+      # browser never mixes main.dart.mjs and main.dart.wasm across two deploys
+      # (GitHub Pages serves static files with Cache-Control: max-age=600).
+      - run: |
+          VER="${GITHUB_SHA::8}"
+          sed -i "s/__AURORA_BUILD__/${VER}/g" build/web/index.html build/web/js/aurora_maplibre.js
+          sed -i \
+            -e "s|\"mainWasmPath\":\"main\.dart\.wasm\"|\"mainWasmPath\":\"main.dart.wasm?v=${VER}\"|g" \
+            -e "s|\"jsSupportRuntimePath\":\"main\.dart\.mjs\"|\"jsSupportRuntimePath\":\"main.dart.mjs?v=${VER}\"|g" \
+            -e "s|\"mainJsPath\":\"main\.dart\.js\"|\"mainJsPath\":\"main.dart.js?v=${VER}\"|g" \
+            build/web/flutter_bootstrap.js
+          grep -q "main.dart.wasm?v=${VER}" build/web/flutter_bootstrap.js
+          grep -q "main.dart.mjs?v=${VER}" build/web/flutter_bootstrap.js
       - if: github.ref == 'refs/heads/main'
         uses: actions/configure-pages@v5
       - if: github.ref == 'refs/heads/main'
