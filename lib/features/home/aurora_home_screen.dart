@@ -117,12 +117,29 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
         fit: StackFit.expand,
         children: [
           Positioned.fill(child: _map),
-          Positioned.fill(
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 112,
             child: IgnorePointer(
               child: AnimatedOpacity(
                 opacity: _hidden ? 0 : 1,
                 duration: const Duration(milliseconds: 240),
-                child: const _LegibilityScrims(),
+                child: const _TopLegibilityScrim(),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: 156,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _hidden ? 0 : 1,
+                duration: const Duration(milliseconds: 240),
+                child: const _BottomLegibilityScrim(),
               ),
             ),
           ),
@@ -216,30 +233,25 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             bottomClearance: bottomControlsClearance + _gap + 182,
           ),
 
-          // Restore-UI pill when controls are hidden.
-          Positioned(
-            top: system.top + 10,
-            right: system.right + _margin,
-            child: IgnorePointer(
-              ignoring: !_hidden,
-              child: AnimatedOpacity(
-                opacity: _hidden ? 1 : 0,
-                duration: const Duration(milliseconds: 240),
-                child: _intercept(
-                  SurfacePill(
-                    semanticLabel: AuroraStrings.showInterface,
-                    padding: const EdgeInsets.all(9),
-                    onTap: () => _setHidden(false),
-                    child: const Icon(
-                      Icons.visibility_outlined,
-                      size: 20,
-                      color: AppColors.textSecondary,
-                    ),
+          // Restore-UI pill when controls are hidden (avoid mounting an idle
+          // HTML PointerInterceptor PlatformView while controls are visible).
+          if (_hidden)
+            Positioned(
+              top: system.top + 10,
+              right: system.right + _margin,
+              child: _intercept(
+                SurfacePill(
+                  semanticLabel: AuroraStrings.showInterface,
+                  padding: const EdgeInsets.all(9),
+                  onTap: () => _setHidden(false),
+                  child: const Icon(
+                    Icons.visibility_outlined,
+                    size: 20,
+                    color: AppColors.textSecondary,
                   ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -307,6 +319,7 @@ class _MoonPanelSlot extends ConsumerWidget {
     final hidden = compact
         ? const Offset(0, 1.08)
         : Offset(right ? 1.12 : -1.12, 0);
+    final child = MoonPanel(compact: compact);
     final panel = IgnorePointer(
       ignoring: !open,
       child: AnimatedSlide(
@@ -317,7 +330,9 @@ class _MoonPanelSlot extends ConsumerWidget {
           opacity: open ? 1 : 0,
           duration: Duration(milliseconds: open ? 260 : 340),
           curve: Curves.easeOut,
-          child: intercept(MoonPanel(compact: compact)),
+          // Only mount the PointerInterceptor HTML PlatformView while open so
+          // Flutter Web does not slice extra overlay canvases above MapLibre.
+          child: open ? intercept(child) : child,
         ),
       ),
     );
@@ -348,8 +363,8 @@ class _MoonPanelSlot extends ConsumerWidget {
   }
 }
 
-class _LegibilityScrims extends StatelessWidget {
-  const _LegibilityScrims();
+class _TopLegibilityScrim extends StatelessWidget {
+  const _TopLegibilityScrim();
 
   @override
   Widget build(BuildContext context) {
@@ -358,13 +373,24 @@ class _LegibilityScrims extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          stops: [0.0, 0.14, 0.78, 1.0],
-          colors: [
-            Color(0x52000000),
-            Color(0x00000000),
-            Color(0x00000000),
-            Color(0x66000000),
-          ],
+          colors: [Color(0x52000000), Color(0x00000000)],
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomLegibilityScrim extends StatelessWidget {
+  const _BottomLegibilityScrim();
+
+  @override
+  Widget build(BuildContext context) {
+    return const DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.topCenter,
+          colors: [Color(0x66000000), Color(0x00000000)],
         ),
       ),
     );

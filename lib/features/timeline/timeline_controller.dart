@@ -79,7 +79,13 @@ class TimelineController extends Notifier<TimelineState> {
   /// Camera centre moved (called by the map view, throttled).
   void updateFocus(GeoPoint focus) {
     final current = state;
-    if (current.focus == focus) return;
+    // Ignore intra-city pan/zoom movements (< ~2.2 km): neither timezone nor
+    // sun angle (quantised to 0.1° ≈ 11 km) changes, avoiding wasted Riverpod
+    // notifications and Flutter Web overlay repaints while moving among buildings.
+    if (current.focus == focus ||
+        current.focus.angularDistanceTo(focus) < 0.02) {
+      return;
+    }
     _emit(
       _compose(
         focus: focus,
