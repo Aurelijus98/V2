@@ -129,9 +129,11 @@ class MapLibreCloseupController {
                 <String, Object?>{'id': 'osm', 'limit': 2, 'cap': 16},
                 <String, Object?>{
                   'id': AuroraMapStyle.overture,
-                  'minZoom': 13,
+                  // Start pre-reading 3D building chunks at z11 around where
+                  // you look so buildings are already in RAM on arrival at z13+.
+                  'minZoom': 11,
                   'limit': 2,
-                  'cap': 9,
+                  'cap': 6,
                 },
               ],
             })

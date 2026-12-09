@@ -81,6 +81,9 @@
     } catch (e) { /* full density */ }
     if (globalThis.AuroraTiles && config.watch) {
       AuroraTiles.watch(map, { sources: config.watch, desktop: desktop });
+      if (AuroraTiles.warmInitial) {
+        map.once('load', function () { AuroraTiles.warmInitial(map, config); });
+      }
     }
     smoothGestures(map);
     // Keep up to 24 recycled 3D-terrain RTT textures alive across brief wheel

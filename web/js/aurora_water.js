@@ -467,6 +467,24 @@
           if (performance.now() - sliceStart > 4) { setTimeout(step, 0); return; }
         }
         if (stage === 1) {
+          // Minecraft-style frustum culling: only triangulate water tiles that
+          // actually intersect the visible viewport (+20% margin, capped at REACH).
+          var bx0 = ox - REACH * scale, bx1 = ox + REACH * scale;
+          var by0 = oy - REACH * scale, by1 = oy + REACH * scale;
+          try {
+            var b = map.getBounds();
+            if (b) {
+              var nw = maplibregl.MercatorCoordinate.fromLngLat(b.getNorthWest(), 0);
+              var se = maplibregl.MercatorCoordinate.fromLngLat(b.getSouthEast(), 0);
+              var vx0 = Math.min(nw.x, se.x), vx1 = Math.max(nw.x, se.x);
+              var vy0 = Math.min(nw.y, se.y), vy1 = Math.max(nw.y, se.y);
+              if (isFinite(vx0) && isFinite(vy0) && (vx1 - vx0) < 0.25) {
+                var pw = (vx1 - vx0) * 0.2, ph = (vy1 - vy0) * 0.2;
+                bx0 = Math.max(bx0, vx0 - pw); bx1 = Math.min(bx1, vx1 + pw);
+                by0 = Math.max(by0, vy0 - ph); by1 = Math.min(by1, vy1 + ph);
+              }
+            }
+          } catch (e) { /* fallback to REACH */ }
           keys = new Set();
           var near = [];
           for (var fd = 0; fd < features.length; fd++) {
@@ -474,8 +492,11 @@
             if (!ff._vectorTileFeature) continue;
             keys.add(ff._z + '/' + ff._x + '/' + ff._y);
             var tn0 = Math.pow(2, ff._z);
-            var cx0 = Math.max(ff._x / tn0, Math.min((ff._x + 1) / tn0, ox));
-            var cy0 = Math.max(ff._y / tn0, Math.min((ff._y + 1) / tn0, oy));
+            var tx0 = ff._x / tn0, tx1 = (ff._x + 1) / tn0;
+            var ty0 = ff._y / tn0, ty1 = (ff._y + 1) / tn0;
+            if (tx1 < bx0 || tx0 > bx1 || ty1 < by0 || ty0 > by1) continue;
+            var cx0 = Math.max(tx0, Math.min(tx1, ox));
+            var cy0 = Math.max(ty0, Math.min(ty1, oy));
             var dist0 = Math.hypot(cx0 - ox, cy0 - oy) / scale;
             if (dist0 <= REACH) near.push([dist0, ff]);
           }

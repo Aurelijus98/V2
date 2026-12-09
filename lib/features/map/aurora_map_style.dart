@@ -195,7 +195,9 @@ abstract final class AuroraMapStyle {
         'id': blueMarble,
         'type': 'raster',
         'source': blueMarble,
-        'maxzoom': 8,
+        // Kept as a zero-cost underlay until satelliteLow takes over at z9.5
+        // so there is never a dark gap between z8 and z10 while zooming.
+        'maxzoom': 10.5,
         'paint': <String, Object?>{
           ...satellitePaintJson(lighting),
           'raster-fade-duration': enableWeb3dFeatures ? 0 : 300,
@@ -207,7 +209,7 @@ abstract final class AuroraMapStyle {
         'id': satelliteLow,
         'type': 'raster',
         'source': satelliteLow,
-        'minzoom': satelliteLowMaxZoom + 1.0,
+        'minzoom': satelliteLowMaxZoom + 0.5,
         // Kept loaded at street level too (a handful of z9 tiles): zooming
         // back out, the sharp photo always comes in over the same picture.
         'paint': <String, Object?>{

@@ -161,7 +161,7 @@
 
     /// The tile with each pixel corrected by the four nearest cells (scalar-hoisted).
     function correctTile(msg, signal) {
-      return pixels(msg.url, signal, false).then(function (t) {
+      return pixels(msg.url, signal, !!msg.lowPriority).then(function (t) {
         if (signal && signal.aborted) throw new DOMException('aborted', 'AbortError');
         var f = msg.field, s = msg.strength, cells = f.cells;
         var w = t.w, h = t.h, px = t.px;
@@ -437,6 +437,53 @@
       }).then(function (data) { return { data: data }; });
   }
 
+  var readyTiles = new Map(); // 'z/x/y' → pre-corrected ImageBitmap
+  var warmingTiles = new Map(); // 'z/x/y' → Promise
+  var MAX_READY_TILES = 32;
+
+  function storeReadyTile(key, bitmap) {
+    if (!bitmap) return;
+    var prev = readyTiles.get(key);
+    if (prev && prev !== bitmap && prev.close) prev.close();
+    readyTiles.delete(key);
+    readyTiles.set(key, bitmap);
+    while (readyTiles.size > MAX_READY_TILES) {
+      var oldestKey = readyTiles.keys().next().value;
+      var oldest = readyTiles.get(oldestKey);
+      readyTiles.delete(oldestKey);
+      if (oldest && oldest.close) oldest.close();
+    }
+  }
+
+  function takeReadyTile(key) {
+    var bmp = readyTiles.get(key);
+    if (!bmp) return null;
+    readyTiles.delete(key);
+    return bmp;
+  }
+
+  /// Pre-calibrates and pre-corrects a z9–11 tile at low priority so MapLibre
+  /// receives the colour-matched ImageBitmap in ~0 ms when zooming in/out.
+  function warmTile(z, x, y) {
+    var s = strength(z);
+    if (!template || s <= 0 || !getWorker(false)) return Promise.resolve();
+    var key = z + '/' + x + '/' + y;
+    if (readyTiles.has(key)) return Promise.resolve();
+    var inFlight = warmingTiles.get(key);
+    if (inFlight) return inFlight;
+    if (warmingTiles.size >= 2) return Promise.resolve();
+    var url = fill(z, x, y);
+    var p = field(z, x, y).then(function (f) {
+      return run({ type: 'tile', url: url, field: f, strength: s, lowPriority: true });
+    }).then(function (r) {
+      if (r && r.image) storeReadyTile(key, r.image);
+    }).catch(function () {}).then(function () {
+      warmingTiles.delete(key);
+    });
+    warmingTiles.set(key, p);
+    return p;
+  }
+
   function protocol(params, abortController) {
     var url = 'https://' + params.url.slice(PREFIX.length);
     var m = /\/tile\/(\d+)\/(\d+)\/(\d+)/.exec(url);
@@ -444,6 +491,20 @@
     var s = m ? strength(z) : 0;
     if (s <= 0 || !getWorker(true)) return plain(url, abortController);
     var y = +m[2], x = +m[3];
+    var key = z + '/' + x + '/' + y;
+    var ready = takeReadyTile(key);
+    if (ready) return Promise.resolve({ data: ready });
+    var inFlight = warmingTiles.get(key);
+    if (inFlight) {
+      return inFlight.then(function () {
+        if (abortController && abortController.signal && abortController.signal.aborted) {
+          throw new DOMException('aborted', 'AbortError');
+        }
+        var hit = takeReadyTile(key);
+        if (hit) return { data: hit };
+        return protocol(params, abortController);
+      });
+    }
     return field(z, x, y).then(function (f) {
       if (abortController && abortController.signal.aborted) throw new DOMException('aborted', 'AbortError');
       return run({ type: 'tile', url: url, field: f, strength: s }, abortController);
@@ -470,11 +531,11 @@
   }
 
   /// Pre-warms the z8 calibration cells around the map's centre as soon as the
-  /// user enters regional zoom (z5.5–11.5), so z9–11 tiles are instant.
+  /// user enters regional zoom (z4.0–11.5), so z9–11 tiles are instant.
   function warmView(map) {
     if (!map || !template) return;
     var z = map.getZoom();
-    if (z < 5.5 || z > 11.5) return;
+    if (z < 4.0 || z > 11.5) return;
     var c = map.getCenter();
     warm(c.lng, c.lat);
   }
@@ -491,6 +552,7 @@
     url: function (tilesTemplate) { return tilesTemplate.replace(/^https:\/\//, PREFIX); },
     warm: warm,
     warmView: warmView,
+    warmTile: warmTile,
     /// Debug: the measured correction of a cell.
     _cell: function (a, b) { return cell(a, b); },
   };

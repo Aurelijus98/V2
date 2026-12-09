@@ -249,7 +249,7 @@
       var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       if (ctrl) aborts.set(msg.id, ctrl);
       function aborted() { return ctrl && ctrl.signal.aborted; }
-      fetch(msg.url, { signal: ctrl ? ctrl.signal : undefined, priority: msg.encode ? 'auto' : 'low' }).then(function (res) {
+      fetch(msg.url, { signal: ctrl ? ctrl.signal : undefined, priority: msg.lowPriority || !msg.encode ? 'low' : 'auto' }).then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.blob();
       }).then(function (blob) {
@@ -342,7 +342,7 @@
     return workers ? workers[(rr++) % workers.length] : false;
   }
 
-  function run(url, radius, encode, forceCanvas, abortController) {
+  function run(url, radius, encode, forceCanvas, abortController, lowPriority) {
     if (abortController && abortController.signal && abortController.signal.aborted) {
       return Promise.reject(new DOMException('aborted', 'AbortError'));
     }
@@ -363,7 +363,7 @@
         cleanup = function () { signal.removeEventListener('abort', onAbort); };
       }
       pending.set(id, { resolve: resolve, reject: reject, cleanup: cleanup });
-      w.postMessage({ id: id, url: url, radius: radius, encode: encode, forceCanvas: !!forceCanvas });
+      w.postMessage({ id: id, url: url, radius: radius, encode: encode, forceCanvas: !!forceCanvas, lowPriority: !!lowPriority });
     });
   }
 
@@ -372,6 +372,9 @@
   var tiles = new Map(); // 'z/x/y' → {w, h, heights} (filtered metres)
   var loading = new Map(); // 'z/x/y' → Promise
   var activeProtocol = new Set(); // 'z/x/y' currently fetched by MapLibre
+  var readyBitmaps = new Map(); // 'z/x/y' → pre-filtered ImageBitmap (0 ms handoff)
+  var warming = new Map(); // 'z/x/y' → Promise<ImageBitmap | null>
+  var MAX_READY_BITMAPS = 32;
 
   /// Opening radius in pixels: ~55 m, none where pixels are coarse.
   function radiusFor(z, y) {
@@ -388,6 +391,27 @@
     while (tiles.size > CACHE_TILES) tiles.delete(tiles.keys().next().value);
   }
 
+  function storeBitmap(key, bitmap) {
+    if (!bitmap) return;
+    var prev = readyBitmaps.get(key);
+    if (prev && prev !== bitmap && prev.close) prev.close();
+    readyBitmaps.delete(key);
+    readyBitmaps.set(key, bitmap);
+    while (readyBitmaps.size > MAX_READY_BITMAPS) {
+      var oldestKey = readyBitmaps.keys().next().value;
+      var oldest = readyBitmaps.get(oldestKey);
+      readyBitmaps.delete(oldestKey);
+      if (oldest && oldest.close) oldest.close();
+    }
+  }
+
+  function takeBitmap(key) {
+    var bmp = readyBitmaps.get(key);
+    if (!bmp) return null;
+    readyBitmaps.delete(key);
+    return bmp;
+  }
+
   function fill(z, x, y) {
     return template.replace('{z}', z).replace('{x}', x).replace('{y}', y);
   }
@@ -395,11 +419,30 @@
   /// Loads one tile into the height cache (no PNG): for the camera guard.
   function want(z, x, y) {
     var key = z + '/' + x + '/' + y;
-    if (tiles.has(key) || loading.has(key) || activeProtocol.has(key) || !template) return;
-    var p = run(fill(z, x, y), radiusFor(z, y), false).then(function (data) {
+    if (tiles.has(key) || loading.has(key) || activeProtocol.has(key) || warming.has(key) || !template) return;
+    var p = run(fill(z, x, y), radiusFor(z, y), false, false, null, true).then(function (data) {
       remember(key, data);
     }).catch(function () {}).then(function () { loading.delete(key); });
     loading.set(key, p);
+  }
+
+  /// Pre-fetches and pre-filters one DEM tile in the worker pool at low
+  /// priority so MapLibre receives the ready ImageBitmap in ~0 ms on arrival.
+  function warm(z, x, y) {
+    if (!template || !getWorker()) return Promise.resolve();
+    var key = z + '/' + x + '/' + y;
+    if (readyBitmaps.has(key) || activeProtocol.has(key)) return Promise.resolve();
+    var inFlight = warming.get(key);
+    if (inFlight) return inFlight;
+    if (warming.size >= 2) return Promise.resolve();
+    var p = run(fill(z, x, y), radiusFor(z, y), true, false, null, true).then(function (data) {
+      remember(key, data);
+      if (data.image) storeBitmap(key, data.image);
+    }).catch(function () {}).then(function () {
+      warming.delete(key);
+    });
+    warming.set(key, p);
+    return p;
   }
 
   /// MapLibre protocol: aurora-dem://host/{z}/{x}/{y}.webp
@@ -408,8 +451,23 @@
     var m = /\/(\d+)\/(\d+)\/(\d+)\.[a-z]+(\?|$)/.exec(url);
     var z = m ? +m[1] : 0, x = m ? +m[2] : 0, y = m ? +m[3] : 0;
     var key = m ? z + '/' + x + '/' + y : null;
-    if (key) activeProtocol.add(key);
-    return run(url, m ? radiusFor(z, y) : 0, true, false, abortController).then(function (data) {
+    if (key) {
+      var ready = takeBitmap(key);
+      if (ready) return Promise.resolve({ data: ready });
+      var inFlight = warming.get(key);
+      if (inFlight) {
+        return inFlight.then(function () {
+          if (abortController && abortController.signal && abortController.signal.aborted) {
+            throw new DOMException('aborted', 'AbortError');
+          }
+          var hit = takeBitmap(key);
+          if (hit) return { data: hit };
+          return protocol(params, abortController);
+        });
+      }
+      activeProtocol.add(key);
+    }
+    return run(url, m ? radiusFor(z, y) : 0, true, false, abortController, false).then(function (data) {
       if (key) {
         activeProtocol.delete(key);
         remember(key, data);
@@ -467,6 +525,7 @@
     /// The style's tile URL for a https template.
     url: function (tilesTemplate) { return tilesTemplate.replace(/^https:\/\//, PREFIX); },
     sample: sample,
+    warm: warm,
     /// Debug: decode one tile ({w, h, heights}), optionally via a canvas.
     _run: function (url, forceCanvas) { return run(url, 0, false, forceCanvas); },
   };
