@@ -113,14 +113,20 @@
     'layout(location = 0) in vec3 a_pos;',
     'layout(location = 1) in vec2 a_shore;', // (0 at the shore → 1 open water, foam strength)
     'uniform mat4 u_matrix;',
+    'uniform mat4 u_shadow_mat;',
+    'uniform vec4 u_shadow_xy;',
     'uniform vec2 u_wrap;',
     'out vec2 v_xy;',
     'out vec3 v_pos;',
     'out vec2 v_shore;',
+    'out vec4 v_shadow;',
+    'out vec2 v_shadow_xy;',
     'void main() {',
     '  v_xy = a_pos.xy + u_wrap;',
     '  v_pos = a_pos;',
     '  v_shore = a_shore;',
+    '  v_shadow = u_shadow_mat * vec4(a_pos, 1.0);',
+    '  v_shadow_xy = a_pos.xy * u_shadow_xy.x + u_shadow_xy.yz;',
     '  gl_Position = u_matrix * vec4(a_pos, 1.0);',
     '}',
   ].join('\n');
@@ -128,10 +134,17 @@
   var FS = [
     '#version 300 es',
     'precision highp float;',
+    'precision highp sampler2DShadow;',
     'in vec2 v_xy;',
     'in vec3 v_pos;',
     'in vec2 v_shore;',
+    'in vec4 v_shadow;',
+    'in vec2 v_shadow_xy;',
     'uniform sampler2D u_ripples;',
+    'uniform sampler2DShadow u_shadow;',
+    'uniform float u_shadow_strength;',
+    'uniform float u_shadow_texel;',
+    'uniform vec2 u_shadow_fade;',
     'uniform float u_time;',
     'uniform float u_opacity;',
     'uniform float u_day;',
@@ -166,8 +179,26 @@
     '  vec3 H = normalize(V + u_sun);',
     '  float nh = max(dot(n, H), 0.0);',
     '  float sunUp = smoothstep(-0.03, 0.06, u_sun.z);',
-    '  float glitter = pow(nh, 260.0) * 2.6 + pow(nh, 36.0) * 0.10;',
-    '  vec3 color = u_sky * fresnel * 0.6 + u_sun_color * glitter * sunUp;',
+    // Real-time shadow occlusion on water: direct sun glints vanish inside
+    // building/mountain shadows while sky Fresnel reflection stays natural.
+    '  float waterLit = 1.0;',
+    '  if (u_shadow_strength > 0.001) {',
+    '    vec3 sc = v_shadow.xyz / v_shadow.w * 0.5 + 0.5;',
+    '    if (all(greaterThan(sc.xy, vec2(0.0))) && all(lessThan(sc.xy, vec2(1.0)))) {',
+    '      vec2 suv = sc.xy + slope * (u_shadow_texel * 2.0);',
+    '      float sr = u_shadow_texel * 1.6;',
+    '      float s = (',
+    '        texture(u_shadow, vec3(suv + vec2(-sr, -sr), sc.z)) +',
+    '        texture(u_shadow, vec3(suv + vec2( sr, -sr), sc.z)) +',
+    '        texture(u_shadow, vec3(suv + vec2(-sr,  sr), sc.z)) +',
+    '        texture(u_shadow, vec3(suv + vec2( sr,  sr), sc.z))',
+    '      ) * 0.25;',
+    '      float sf = (1.0 - smoothstep(u_shadow_fade.x, u_shadow_fade.y, length(v_shadow_xy))) * smoothstep(0.0, 0.12, u_sun.z);',
+    '      waterLit = mix(1.0, s, sf * u_shadow_strength);',
+    '    }',
+    '  }',
+    '  float glitter = (pow(nh, 260.0) * 2.6 + pow(nh, 36.0) * 0.10) * waterLit;',
+    '  vec3 color = u_sky * fresnel * 0.6 * mix(0.78, 1.0, waterLit) + u_sun_color * glitter * sunUp;',
     '  float alpha = fresnel * 0.45 + 0.05;',
     // Surf along sea and lake shores.
     '  if (v_shore.x < 0.999 && v_shore.y > 0.0) {',
@@ -177,7 +208,7 @@
     '    float breaker = 1.0 - smoothstep(0.0, 0.22, s);',
     '    float broken = smoothstep(0.35, 0.8, noise(p * 0.16 + vec2(u_time * 0.35, 0.0)) + 0.35 * (1.0 - s));',
     '    float foam = clamp((lines * (1.0 - s) * 0.85 + breaker * 0.75) * broken, 0.0, 1.0) * v_shore.y;',
-    '    vec3 white = vec3(0.94, 0.97, 1.0) * mix(0.18, 1.0, u_day);',
+    '    vec3 white = vec3(0.94, 0.97, 1.0) * mix(0.18, 1.0, u_day) * mix(0.68, 1.0, waterLit);',
     '    color = color * (1.0 - foam) + white * foam * 0.9;',
     '    alpha = mix(alpha, 0.9, foam * 0.9);',
     '  }',
@@ -200,8 +231,11 @@
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     var u = {};
-    ['u_matrix', 'u_wrap', 'u_ripples', 'u_time', 'u_opacity', 'u_day', 'u_eye', 'u_sun',
-      'u_sun_color', 'u_sky', 'u_debug'].forEach(function (n) { u[n] = gl.getUniformLocation(p, n); });
+    ['u_matrix', 'u_shadow_mat', 'u_shadow_xy', 'u_wrap', 'u_ripples', 'u_shadow',
+      'u_shadow_strength', 'u_shadow_texel', 'u_shadow_fade', 'u_time', 'u_opacity',
+      'u_day', 'u_eye', 'u_sun', 'u_sun_color', 'u_sky', 'u_debug'].forEach(function (n) {
+      u[n] = gl.getUniformLocation(p, n);
+    });
     return { program: p, u: u };
   }
 
@@ -262,7 +296,21 @@
     this._modelMat = new Float64Array(16);
     this._mvpMat = new Float64Array(16);
     this._mvp32 = new Float32Array(16);
+    this._toShadow = new Float64Array(16);
+    this._shMat = new Float64Array(16);
+    this._shMat32 = new Float32Array(16);
+    this._shIdentity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    this._shadowLayer = null;
   }
+
+  Water.prototype._getShadows = function () {
+    if (this._shadowLayer && this._shadowLayer.map === this.map) return this._shadowLayer;
+    var map = this.map;
+    if (!map || !map.getLayer) return null;
+    var l = map.getLayer('aurora-shadows');
+    this._shadowLayer = (l && l.implementation) || null;
+    return this._shadowLayer;
+  };
 
   Water.prototype.onAdd = function (map, gl) {
     this.map = map;
@@ -277,8 +325,38 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
     gl.bindTexture(gl.TEXTURE_2D, null);
+    // 1×1 depth-compare dummy texture so sampler2DShadow always has a valid
+    // WebGL2 depth texture bound when building shadows are inactive.
+    this.dummyShadow = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.dummyShadow);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, 1, 1);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    var prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    var prevViewport = gl.getParameter(gl.VIEWPORT);
+    var prevDepthMask = gl.getParameter(gl.DEPTH_WRITEMASK);
+    var prevScissor = gl.isEnabled(gl.SCISSOR_TEST);
+    var initFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, initFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.dummyShadow, 0);
+    if (prevScissor) gl.disable(gl.SCISSOR_TEST);
+    gl.viewport(0, 0, 1, 1);
+    gl.depthMask(true);
+    gl.clearDepth(1);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.depthMask(prevDepthMask);
+    if (prevScissor) gl.enable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+    gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+    gl.deleteFramebuffer(initFbo);
     var self = this;
     this._canvasH = (map.getCanvas && map.getCanvas().clientHeight) || 800;
+    this._onStyleLoad = function () { self._shadowLayer = null; };
     this._onResize = function () {
       self._canvasH = (map.getCanvas && map.getCanvas().clientHeight) || self._canvasH;
     };
@@ -302,6 +380,7 @@
         if (!self._moving) self._schedule();
       }
     };
+    map.on('style.load', this._onStyleLoad);
     map.on('resize', this._onResize);
     map.on('movestart', this._onMoveStart);
     map.on('move', this._onMoveStart);
@@ -311,6 +390,7 @@
   };
 
   Water.prototype.onRemove = function (map, gl) {
+    map.off('style.load', this._onStyleLoad);
     map.off('resize', this._onResize);
     map.off('movestart', this._onMoveStart);
     map.off('move', this._onMoveStart);
@@ -322,7 +402,9 @@
     if (this._job) { this._job.cancelled = true; this._job = null; }
     this._drop();
     gl.deleteTexture(this.texture);
+    if (this.dummyShadow) gl.deleteTexture(this.dummyShadow);
     gl.deleteProgram(this.prog.program);
+    this._shadowLayer = null;
     this.gl = null;
   };
 
@@ -444,7 +526,7 @@
       var wx = ((ox / scale) % 4096 + 4096) % 4096, wy = ((oy / scale) % 4096 + 4096) % 4096;
       self.mesh = {
         vao: vao, buffer: buffer, surf: surf.length / 5, count: total / 5,
-        origin: [ox, oy], scale: scale, wrap: [wx, wy],
+        origin: [ox, oy], scale: scale, wrap: [wx, wy], hasTerrain: hasTerrain,
       };
       map.triggerRepaint();
     }
@@ -572,10 +654,11 @@
               }
               if (!known) continue;
             }
+            var lift = hasTerrain ? LIFT : 0.02;
             var tri = triangulate(coords, holes, 2);
             for (var t = 0; t < tri.length; t++) {
               var iv = tri[t];
-              fill.push(coords[iv * 2], coords[iv * 2 + 1], (heights ? heights[iv] : level) + LIFT, 1, 0);
+              fill.push(coords[iv * 2], coords[iv * 2 + 1], (heights ? heights[iv] : level) + lift, 1, 0);
             }
             if (!foam) continue;
             var base = 0;
@@ -593,8 +676,8 @@
                 if (len < 0.5) continue;
                 var nx = -dy / len * band, ny = dx / len * band;
                 if (!meta.right) { nx = -nx; ny = -ny; }
-                var z0 = (heights ? heights[ringBase + e] : level) + LIFT;
-                var z1 = (heights ? heights[ringBase + e2] : level) + LIFT;
+                var z0 = (heights ? heights[ringBase + e] : level) + lift;
+                var z1 = (heights ? heights[ringBase + e2] : level) + lift;
                 surf.push(
                   x0, y0, z0, 0, foam, x1, y1, z1, 0, foam, x1 + nx, y1 + ny, z1, 1, foam,
                   x0, y0, z0, 0, foam, x1 + nx, y1 + ny, z1, 1, foam, x0 + nx, y0 + ny, z0, 1, foam);
@@ -681,6 +764,37 @@
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.uniform1i(p.u.u_ripples, 0);
 
+    var shLayer = this._getShadows();
+    var sh = shLayer && shLayer.shadowState ? shLayer.shadowState() : null;
+    gl.activeTexture(gl.TEXTURE1);
+    if (sh && sh.texture && sh.lightMatrix) {
+      var k = s / sh.scale;
+      var tx = (m.origin[0] - sh.origin[0]) / sh.scale;
+      var ty = (m.origin[1] - sh.origin[1]) / sh.scale;
+      var toS = this._toShadow;
+      toS[0] = k; toS[1] = 0; toS[2] = 0; toS[3] = 0;
+      toS[4] = 0; toS[5] = k; toS[6] = 0; toS[7] = 0;
+      toS[8] = 0; toS[9] = 0; toS[10] = k; toS[11] = 0;
+      toS[12] = tx; toS[13] = ty; toS[14] = sh.zBias || 0; toS[15] = 1;
+      mulInto(this._shMat, sh.lightMatrix, toS);
+      this._shMat32.set(this._shMat);
+      gl.bindTexture(gl.TEXTURE_2D, sh.texture);
+      gl.uniformMatrix4fv(p.u.u_shadow_mat, false, this._shMat32);
+      gl.uniform4f(p.u.u_shadow_xy, k, tx, ty, 0);
+      gl.uniform1f(p.u.u_shadow_strength, sh.strength);
+      gl.uniform1f(p.u.u_shadow_texel, sh.texel);
+      gl.uniform2f(p.u.u_shadow_fade, sh.radius * 0.7, sh.radius * 0.95);
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, this.dummyShadow);
+      gl.uniformMatrix4fv(p.u.u_shadow_mat, false, this._shIdentity);
+      gl.uniform4f(p.u.u_shadow_xy, 1, 0, 0, 0);
+      gl.uniform1f(p.u.u_shadow_strength, 0);
+      gl.uniform1f(p.u.u_shadow_texel, 0);
+      gl.uniform2f(p.u.u_shadow_fade, 1000, 1400);
+    }
+    gl.uniform1i(p.u.u_shadow, 1);
+    gl.activeTexture(gl.TEXTURE0);
+
     // Over the photo, behind whatever stands in front; each pixel once
     // (tiles of two zoom levels overlap while loading).
     gl.enable(gl.DEPTH_TEST);
@@ -704,6 +818,9 @@
     gl.clear(gl.STENCIL_BUFFER_BIT);
     gl.disable(gl.STENCIL_TEST);
     gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, null);
     if (map.painter) map.painter.currentStencilSource = undefined;
     this._animate();

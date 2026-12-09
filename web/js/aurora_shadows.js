@@ -185,6 +185,66 @@
     '  else if (u_debug > 0.5) o_color = vec4(1.0, lit, lit, 1.0);\n' +
     '}\n';
 
+  var WATER_SHADE_VS =
+    '#version 300 es\n' +
+    'in vec3 a_pos;\n' +
+    'uniform mat4 u_matrix;\n' +
+    'uniform mat4 u_light;\n' +
+    'uniform vec4 u_to_shadow;\n' +
+    'uniform vec2 u_wrap;\n' +
+    'out vec4 v_light;\n' +
+    'out vec2 v_xy;\n' +
+    'out vec2 v_rip_xy;\n' +
+    'void main() {\n' +
+    '  v_rip_xy = a_pos.xy + u_wrap;\n' +
+    '  v_xy = a_pos.xy * u_to_shadow.x + u_to_shadow.yz;\n' +
+    '  v_light = u_light * vec4(a_pos, 1.0);\n' +
+    '  gl_Position = u_matrix * vec4(a_pos, 1.0);\n' +
+    '}\n';
+  var WATER_SHADE_FS =
+    '#version 300 es\n' +
+    'precision highp float;\n' +
+    'precision highp sampler2DShadow;\n' +
+    'uniform sampler2DShadow u_shadow;\n' +
+    'uniform sampler2D u_ripples;\n' +
+    'uniform float u_texel;\n' +
+    'uniform float u_time;\n' +
+    'uniform float u_strength;\n' +
+    'uniform vec3 u_tint;\n' +
+    'uniform vec2 u_fade;\n' +
+    'uniform float u_sun_z;\n' +
+    'uniform float u_water_opacity;\n' +
+    'in vec4 v_light;\n' +
+    'in vec2 v_xy;\n' +
+    'in vec2 v_rip_xy;\n' +
+    'out vec4 o_color;\n' +
+    'vec2 rippleSlope(vec2 uv) { return texture(u_ripples, uv).xy * 2.0 - 1.0; }\n' +
+    'void main() {\n' +
+    '  float facing = smoothstep(0.0, 0.12, u_sun_z);\n' +
+    '  vec3 c = v_light.xyz / v_light.w * 0.5 + 0.5;\n' +
+    '  float lit = 1.0;\n' +
+    '  if (facing > 0.0 && all(greaterThan(c.xy, vec2(0.0))) && all(lessThan(c.xy, vec2(1.0)))) {\n' +
+    '    vec2 a = rippleSlope(v_rip_xy / 173.0 + u_time * vec2(0.009, 0.005));\n' +
+    '    vec2 b = rippleSlope(mat2(0.8, -0.6, 0.6, 0.8) * v_rip_xy / 61.3 - u_time * vec2(0.014, -0.010));\n' +
+    '    vec2 uv = c.xy + (a * 0.55 + b * 0.45) * (u_texel * 2.2);\n' +
+    '    float r = u_texel * 1.75;\n' +
+    '    lit = (\n' +
+    '      texture(u_shadow, vec3(uv, c.z)) +\n' +
+    '      texture(u_shadow, vec3(uv + vec2(-r, -r), c.z)) +\n' +
+    '      texture(u_shadow, vec3(uv + vec2( r, -r), c.z)) +\n' +
+    '      texture(u_shadow, vec3(uv + vec2(-r,  r), c.z)) +\n' +
+    '      texture(u_shadow, vec3(uv + vec2( r,  r), c.z))\n' +
+    '    ) * 0.2;\n' +
+    '  }\n' +
+    '  float fade = 1.0 - smoothstep(u_fade.x, u_fade.y, length(v_xy));\n' +
+    // Water reflects diffuse skylight across the hemisphere even in shadow, so
+    // cast shadows on water are softer, ripple-broken, and subtly cool-tinted.
+    '  float waterFactor = mix(1.0, 0.64, u_water_opacity);\n' +
+    '  float shade = (1.0 - lit) * facing * fade * u_strength * waterFactor;\n' +
+    '  vec3 waterTint = mix(u_tint, clamp(u_tint * vec3(0.92, 0.99, 1.12), 0.0, 1.0), u_water_opacity * 0.65);\n' +
+    '  o_color = vec4(mix(vec3(1.0), waterTint, shade), 1.0);\n' +
+    '}\n';
+
   function compile(gl, vs, fs, attribs) {
     function shader(type, src) {
       var s = gl.createShader(type);
@@ -237,6 +297,13 @@
     this._mvpMat = new Float64Array(16);
     this._mvp32 = new Float32Array(16);
     this._light32 = new Float32Array(16);
+    this._waterModel = new Float64Array(16);
+    this._waterMvp = new Float64Array(16);
+    this._waterMvp32 = new Float32Array(16);
+    this._waterToShadow = new Float64Array(16);
+    this._waterLight = new Float64Array(16);
+    this._waterLight32 = new Float32Array(16);
+    this._waterLayer = null;
     // Street-level relief, 0 (flat land) … 1 (hills, mountains).
     this._relief = 1;
     this._reliefTarget = 1;
@@ -249,6 +316,40 @@
     return !!(this._moving || (this.map && this.map.isMoving && this.map.isMoving()));
   };
 
+  BuildingShadows.prototype._getWater = function () {
+    if (this._waterLayer && this._waterLayer.map === this.map) return this._waterLayer;
+    var map = this.map;
+    if (!map || !map.getLayer) return null;
+    var l = map.getLayer('aurora-water');
+    this._waterLayer = (l && l.implementation) || null;
+    return this._waterLayer;
+  };
+
+  /// Exposes the current shadow-map state for sibling custom layers (e.g.
+  /// aurora_water.js suppressing direct sun glitter inside shadows).
+  BuildingShadows.prototype.shadowState = function () {
+    var m = this.mesh;
+    if (this.failed || !m || !this.lightMatrix || !this.depthTexture) return null;
+    var fadeIn = 1;
+    if (this._meshFadeAt) {
+      var elapsed = performance.now() - this._meshFadeAt;
+      if (elapsed < 220) fadeIn = smoothstep(0, 220, elapsed);
+    }
+    var strength = this.sun.strength * this._zoomStrength() * fadeIn;
+    if (strength <= 0.001) return null;
+    var zBias = m.flatTerrain ? 0 : (0.75 + 0.35 + (this.texelWorld || 1) * 1.5);
+    return {
+      texture: this.depthTexture,
+      lightMatrix: this.lightMatrix,
+      origin: m.origin,
+      scale: m.scale,
+      texel: 1 / this.size,
+      radius: this.radius,
+      strength: strength,
+      zBias: zBias,
+    };
+  };
+
   BuildingShadows.prototype.onAdd = function (map, gl) {
     this.map = map;
     this.gl = gl;
@@ -258,6 +359,7 @@
       try {
         this.depthProgram = compile(gl, DEPTH_VS, DEPTH_FS, ['a_pos']);
         this.shadeProgram = compile(gl, SHADE_VS, SHADE_FS, ['a_pos', 'a_normal']);
+        this.waterShadeProgram = compile(gl, WATER_SHADE_VS, WATER_SHADE_FS, ['a_pos']);
         var max = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
         this.size = Math.min(this.mapSize, max);
         this.depthTexture = gl.createTexture();
@@ -298,7 +400,10 @@
         self._maybeRebuild();
       }
     };
-    this._onStyleLoad = function () { self._terrainSuspended = false; };
+    this._onStyleLoad = function () {
+      self._terrainSuspended = false;
+      self._waterLayer = null;
+    };
     this._onSettled = function () {
       self._settleTimer = null;
       self._moving = false;
@@ -351,8 +456,12 @@
     clearTimeout(this._rebuildTimer);
     if (this._job) this._job.cancelled = true;
     this._dropMesh();
+    if (this.depthProgram) gl.deleteProgram(this.depthProgram.program);
+    if (this.shadeProgram) gl.deleteProgram(this.shadeProgram.program);
+    if (this.waterShadeProgram) gl.deleteProgram(this.waterShadeProgram.program);
     if (this.fbo) gl.deleteFramebuffer(this.fbo);
     if (this.depthTexture) gl.deleteTexture(this.depthTexture);
+    this._waterLayer = null;
   };
 
   /// Sun direction (degrees, azimuth clockwise from north), shadow strength
@@ -388,6 +497,14 @@
         try {
           map.setTerrain({ source: this.demSource, exaggeration: next });
         } catch (e) { /* style reloading */ }
+        this._tilesChanged = true;
+        this._lastRebuild = 0;
+        this._scheduleRebuild();
+        var rw = this._getWater();
+        if (rw && rw.mesh && !rw.mesh.hasTerrain) {
+          rw._tilesChanged = true;
+          rw._schedule();
+        }
       }
       return;
     }
@@ -399,9 +516,26 @@
     if (force && !this._reliefEasing && next <= 0.002 && !this._isBusy()) {
       this._terrainSuspended = true;
       this._terrainSyncDirty = false;
+      // Never draw a skirted/3D-terrain mesh once the 2D ground depth buffer is
+      // gone (underground -10 m skirts would poke through the ground and punch
+      // holes in shadows): drop it immediately and rebuild flush at z = 0.
+      var needRebuild = !this.mesh || this.mesh.hasSkirts || !this.mesh.flatTerrain || this.mesh.hadTerrain;
+      if (this.mesh && (this.mesh.hasSkirts || !this.mesh.flatTerrain)) {
+        this._dropMesh();
+      }
       try {
         map.setTerrain(null);
       } catch (e) { /* keep flat terrain */ }
+      if (needRebuild) {
+        this._tilesChanged = true;
+        this._lastRebuild = 0;
+        this._scheduleRebuild();
+      }
+      var sw = this._getWater();
+      if (sw && sw.mesh && sw.mesh.hasTerrain) {
+        sw._tilesChanged = true;
+        sw._schedule();
+      }
       return;
     }
 
@@ -658,6 +792,8 @@
     var viewBox = this._viewBox(ox, oy, scale, R);
     var terrain = map.terrain;
     var exaggeration = terrain ? terrain.exaggeration : 0;
+    var flatTerrain = !terrain || exaggeration <= 0.01;
+    var useSkirt = !flatTerrain;
     var zoom = map.getZoom();
     var ll = maplibregl.LngLat;
     var dem = globalThis.AuroraTerrain;
@@ -784,13 +920,17 @@
         bMaxY >= viewBox.y0 && bMinY <= viewBox.y1;
       var nearCam = bMaxX >= -240 && bMinX <= 240 && bMaxY >= -240 && bMinY <= 240;
       if (!inViewMesh && !nearCam) return;
-      // Same placement as MapLibre's fill-extrusion on terrain: the ground
-      // under the outline's mean point; whole buildings sink 10 m.
+      // Match MapLibre's fill-extrusion shader verbatim: only sink whole
+      // buildings 10 m on sloping 3D terrain (TERRAIN3D). On flat / suspended
+      // terrain (2D ground has no depth buffer), walls start at ground + base
+      // so underground skirts never poke through the ground or punch holes in
+      // cast shadows.
       var outer = local[0];
       var cx = 0, cy = 0;
       for (var c = 0; c < outer.length; c += 2) { cx += outer[c]; cy += outer[c + 1]; }
-      var ground = groundAt(cx / (outer.length / 2), cy / (outer.length / 2));
-      var bottom = ground + base - (base > 0 ? 0 : 10);
+      var ground = flatTerrain ? 0 : groundAt(cx / (outer.length / 2), cy / (outer.length / 2));
+      var sink = (useSkirt && base <= 0) ? 10 : 0;
+      var bottom = ground + base - sink;
       var top = ground + height;
       stamp(outer, top);
       if (!inViewMesh) return;
@@ -854,15 +994,33 @@
     }
 
     // The terrain grid as triangles inside the visible frustum chunk, sliced
-    // by row so it never stalls a frame; lifted slightly for depth stability.
+    // by row so it never stalls a frame. On flat cities a 4×4 quad mesh at
+    // z = 0 replaces thousands of redundant DEM triangles and eliminates the
+    // 1.5 m floating shadow-plane offset.
     var gi0 = Math.max(0, Math.floor((viewBox.x0 + R) / step));
     var gi1 = Math.min(G - 1, Math.ceil((viewBox.x1 + R) / step));
     var gj0 = Math.max(0, Math.floor((viewBox.y0 + R) / step));
     var gj1 = Math.min(G - 1, Math.ceil((viewBox.y1 + R) / step));
     var terrainRow = gj0;
     var buildingsCount = 0;
+    var groundLift = flatTerrain
+      ? (terrain ? 0.04 : 0.0)
+      : Math.max(0.08, 1.5 * Math.min(1, exaggeration));
+    function addFlatGround() {
+      var cells = 8;
+      var dx = (2 * R) / cells, dy = (2 * R) / cells;
+      var z = groundLift;
+      for (var j = 0; j < cells; j++) {
+        var ay = -R + j * dy, by = ay + dy;
+        for (var i = 0; i < cells; i++) {
+          var ax = -R + i * dx, bx = ax + dx;
+          push(ax, ay, z, 0, 0, 1); push(bx, ay, z, 0, 0, 1); push(bx, by, z, 0, 0, 1);
+          push(ax, ay, z, 0, 0, 1); push(bx, by, z, 0, 0, 1); push(ax, by, z, 0, 0, 1);
+        }
+      }
+    }
     function addTerrainRow(j) {
-      var lift = 1.5;
+      var lift = groundLift;
       for (var i = gi0; i <= gi1; i++) {
         var x0 = -R + i * step, y0 = -R + j * step;
         var corners = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i, j + 1]];
@@ -912,7 +1070,12 @@
           layerIdx++;
           if (performance.now() - start > budget) { scheduleNext(); return; }
         }
-        // 1. Terrain heights, a few rows at a time.
+        // 1. Terrain heights, a few rows at a time (instant on flat terrain).
+        if (flatTerrain && row <= G) {
+          minZ = 0;
+          maxZ = 0;
+          row = G + 1;
+        }
         while (row <= G) {
           var lat = latOf(-R + row * step);
           for (var i = 0; i <= G; i++) {
@@ -939,6 +1102,10 @@
           if (!terrainStarted) {
             terrainStarted = true;
             buildingsCount = used / 6;
+            if (flatTerrain) {
+              addFlatGround();
+              terrainRow = gj1 + 1;
+            }
           }
           while (terrainRow <= gj1) {
             addTerrainRow(terrainRow++);
@@ -953,6 +1120,7 @@
           vertices: data.subarray(0, used), buildings: buildingsCount,
           origin: [ox, oy], scale: scale,
           minZ: isFinite(minZ) ? minZ : 0, maxZ: isFinite(maxZ) ? maxZ : 10,
+          flatTerrain: flatTerrain, hasSkirts: useSkirt, hadTerrain: !!terrain,
         });
       } catch (e) {
         self.failed = true;
@@ -994,6 +1162,7 @@
       buffer: buffer, vao: vao, depthVao: depthVao,
       count: p.vertices.length / 6, buildings: p.buildings,
       origin: p.origin, scale: p.scale, minZ: p.minZ, maxZ: p.maxZ,
+      flatTerrain: !!p.flatTerrain, hasSkirts: !!p.hasSkirts, hadTerrain: !!p.hadTerrain,
     };
     if (!hadMesh) this._meshFadeAt = performance.now();
     this.shadowDirty = true;
@@ -1067,7 +1236,10 @@
     gl.useProgram(dp.program);
     gl.uniformMatrix4fv(dp.u.u_light, false, this._light32);
     gl.bindVertexArray(m.depthVao);
-    gl.drawArrays(gl.TRIANGLES, 0, m.count); // buildings and terrain
+    // On flat cities the ground never casts shadows: omitting it from the depth
+    // map removes flat-ground self-shadowing acne and lets ground contact
+    // shadows sit flush at every building foundation with zero normal bias.
+    gl.drawArrays(gl.TRIANGLES, 0, m.flatTerrain ? m.buildings : m.count);
     gl.bindVertexArray(null);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.colorMask(true, true, true, true);
@@ -1140,8 +1312,68 @@
     gl.stencilFunc(gl.EQUAL, 0, 0xff);
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
     gl.bindVertexArray(m.vao);
+    // Pass 1: Buildings (walls & roofs). Marks stencil = 1 so neither water
+    // nor ground shadows overwrite building surfaces.
+    var normalBias = 0.35 + this.texelWorld * 1.5;
+    gl.uniform1f(sp.u.u_normal_bias, normalBias);
     gl.uniform1f(sp.u.u_ground, 0);
     gl.drawArrays(gl.TRIANGLES, 0, m.buildings);
+
+    // Pass 2: Water surfaces (soft, ripple-broken, skylight-preserving shadows
+    // over rivers, lakes, canals and sea). Marks stencil = 1 so Pass 3 skips
+    // water pixels instead of double-darkening them with a harsh land shadow.
+    var water = !this.debug ? this._getWater() : null;
+    var wm = water && !water.failed ? water.mesh : null;
+    var waterOpacity = wm ? smoothstep(11.5, 12.5, this.map.getZoom()) : 0;
+    if (this.waterShadeProgram && wm && wm.count > wm.surf && water.texture && waterOpacity > 0.01) {
+      var ws = wm.scale;
+      var wModel = this._waterModel;
+      wModel[0] = ws; wModel[1] = 0; wModel[2] = 0; wModel[3] = 0;
+      wModel[4] = 0; wModel[5] = ws; wModel[6] = 0; wModel[7] = 0;
+      wModel[8] = 0; wModel[9] = 0; wModel[10] = ws; wModel[11] = 0;
+      wModel[12] = wm.origin[0]; wModel[13] = wm.origin[1]; wModel[14] = 0; wModel[15] = 1;
+      mulInto(this._waterMvp, mvp, wModel);
+      this._waterMvp32.set(this._waterMvp);
+      var k = ws / s;
+      var tx = (wm.origin[0] - m.origin[0]) / s;
+      var ty = (wm.origin[1] - m.origin[1]) / s;
+      var tz = m.flatTerrain ? 0 : (0.75 + normalBias);
+      var toS = this._waterToShadow;
+      toS[0] = k; toS[1] = 0; toS[2] = 0; toS[3] = 0;
+      toS[4] = 0; toS[5] = k; toS[6] = 0; toS[7] = 0;
+      toS[8] = 0; toS[9] = 0; toS[10] = k; toS[11] = 0;
+      toS[12] = tx; toS[13] = ty; toS[14] = tz; toS[15] = 1;
+      mulInto(this._waterLight, this.lightMatrix, toS);
+      this._waterLight32.set(this._waterLight);
+      var wp = this.waterShadeProgram;
+      gl.useProgram(wp.program);
+      gl.uniformMatrix4fv(wp.u.u_matrix, false, this._waterMvp32);
+      gl.uniformMatrix4fv(wp.u.u_light, false, this._waterLight32);
+      gl.uniform4f(wp.u.u_to_shadow, k, tx, ty, 0);
+      gl.uniform2f(wp.u.u_wrap, wm.wrap[0], wm.wrap[1]);
+      gl.uniform1i(wp.u.u_shadow, 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, water.texture);
+      gl.uniform1i(wp.u.u_ripples, 1);
+      gl.uniform1f(wp.u.u_texel, 1 / this.size);
+      gl.uniform1f(wp.u.u_time, ((performance.now() - water.t0) / 1000) % 3600);
+      gl.uniform1f(wp.u.u_strength, strength);
+      gl.uniform3f(wp.u.u_tint, this.sun.tint[0], this.sun.tint[1], this.sun.tint[2]);
+      gl.uniform2f(wp.u.u_fade, this.radius * 0.7, this.radius * 0.95);
+      gl.uniform1f(wp.u.u_sun_z, sun[2]);
+      gl.uniform1f(wp.u.u_water_opacity, waterOpacity);
+      gl.bindVertexArray(wm.vao);
+      gl.drawArrays(gl.TRIANGLES, wm.surf, wm.count - wm.surf);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.useProgram(sp.program);
+      gl.bindVertexArray(m.vao);
+    }
+
+    // Pass 3: Land & terrain ground (only where stencil == 0). Zero normal bias
+    // on flat terrain keeps contact shadows glued tightly to building bases.
+    gl.uniform1f(sp.u.u_normal_bias, m.flatTerrain ? 0.0 : normalBias);
     gl.uniform1f(sp.u.u_ground, 1);
     gl.drawArrays(gl.TRIANGLES, m.buildings, m.count - m.buildings);
     gl.bindVertexArray(null);
