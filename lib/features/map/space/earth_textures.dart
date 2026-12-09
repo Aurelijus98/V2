@@ -41,20 +41,48 @@ class EarthTextures {
     ui.Image? stars,
   }) async {
     String path(String name) => 'assets/earth/$name.webp';
-    final images = await Future.wait(<Future<ui.Image>>[
-      _decode(path('${tier.prefix}_color')),
-      _decode(path('${tier.prefix}_clouds')),
-      _decode(path('${tier.prefix}_lights')),
-      _decode(path('${tier.prefix}_relief')),
-      if (stars == null) _decode(path(tier.stars)),
-    ]);
+    // Boot (`low`) decodes in parallel for fastest first frame; 4K/8K upgrades
+    // yield a frame between each large WebP decode so PC Skwasm stays smooth.
+    if (tier == EarthTextureTier.low) {
+      final images = await Future.wait(<Future<ui.Image>>[
+        _decode(path('${tier.prefix}_color')),
+        _decode(path('${tier.prefix}_clouds')),
+        _decode(path('${tier.prefix}_lights')),
+        _decode(path('${tier.prefix}_relief')),
+        if (stars == null) _decode(path(tier.stars)),
+      ]);
+      return EarthTextures._(
+        tier,
+        images[0],
+        images[1],
+        images[2],
+        images[3],
+        stars ?? images[4],
+      );
+    }
+
+    const yieldFrame = Duration(milliseconds: 24);
+    final color = await _decode(path('${tier.prefix}_color'));
+    await Future<void>.delayed(yieldFrame);
+    final clouds = await _decode(path('${tier.prefix}_clouds'));
+    await Future<void>.delayed(yieldFrame);
+    final lights = await _decode(path('${tier.prefix}_lights'));
+    await Future<void>.delayed(yieldFrame);
+    final relief = await _decode(path('${tier.prefix}_relief'));
+    ui.Image resolvedStars;
+    if (stars != null) {
+      resolvedStars = stars;
+    } else {
+      await Future<void>.delayed(yieldFrame);
+      resolvedStars = await _decode(path(tier.stars));
+    }
     return EarthTextures._(
       tier,
-      images[0],
-      images[1],
-      images[2],
-      images[3],
-      stars ?? images[4],
+      color,
+      clouds,
+      lights,
+      relief,
+      resolvedStars,
     );
   }
 
@@ -75,7 +103,9 @@ class EarthTextures {
     }
   }
 
-  static bool get ultraAllowed => supportsUltraTextures();
+  /// Cached once: probing WebGL2 capabilities creates and destroys a temporary
+  /// GL context on Web, so it must never re-run on camera frames.
+  static late final bool ultraAllowed = supportsUltraTextures();
 
   static Future<ui.Image> _decode(String asset) async {
     final data = await rootBundle.load(asset);

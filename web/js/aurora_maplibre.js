@@ -45,8 +45,8 @@
   /// costs 2–3× the pixels for little visible gain), shadow map and its
   /// reach, photo requests in flight.
   var LIMITS = {
-    high: { pixelRatio: 2, shadowMap: 4096, shadowRadius: 1600, images: 32, waterFps: 30 },
-    mid: { pixelRatio: 2, shadowMap: 2048, shadowRadius: 1000, images: 20, waterFps: 24 },
+    high: { pixelRatio: 2, shadowMap: 4096, shadowRadius: 1600, images: 16, waterFps: 30 },
+    mid: { pixelRatio: 2, shadowMap: 2048, shadowRadius: 1000, images: 16, waterFps: 24 },
     low: { pixelRatio: 1.5, shadowMap: 1024, shadowRadius: 700, images: 12, waterFps: 15 },
   };
   var limits = LIMITS[tier];
@@ -101,6 +101,19 @@
         });
       } catch (e) { /* no depth lines */ }
     }
+    if (globalThis.AuroraImagery && AuroraImagery.warmView) {
+      var warmTimer = null;
+      var warmSoon = function () {
+        if (warmTimer) clearTimeout(warmTimer);
+        warmTimer = setTimeout(function () {
+          warmTimer = null;
+          if (!(map.isMoving && map.isMoving())) AuroraImagery.warmView(map);
+        }, 350);
+      };
+      map.on('movestart', function () { if (warmTimer) { clearTimeout(warmTimer); warmTimer = null; } });
+      map.on('moveend', warmSoon);
+      map.on('idle', warmSoon);
+    }
   }
 
   /// Buttery hands: a longer, softer glide after a drag or flick, and a wheel
@@ -115,8 +128,8 @@
       });
     } catch (e) { /* default inertia */ }
     try {
-      map.scrollZoom.setWheelZoomRate(1 / 400);
-      map.scrollZoom.setZoomRate(1 / 110);
+      map.scrollZoom.setWheelZoomRate(1 / 450);
+      map.scrollZoom.setZoomRate(1 / 120);
     } catch (e) { /* default wheel */ }
   }
 
@@ -260,9 +273,9 @@
     ]).then(function (loaded) {
       var module = loaded[0];
       try {
-        // Tiles parse on more cores; more photo tiles in flight.
+        // Balanced worker pool: leaves headroom for DEM/imagery workers & GPU process.
         var cores = navigator.hardwareConcurrency || 4;
-        module.setWorkerCount(Math.max(2, Math.min(8, cores - 2)));
+        module.setWorkerCount(Math.max(2, Math.min(4, cores - 2)));
         module.setMaxParallelImageRequests(limits.images);
       } catch (e) { /* defaults */ }
       globalThis.maplibregl = adopt(module);

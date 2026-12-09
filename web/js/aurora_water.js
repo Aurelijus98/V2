@@ -35,8 +35,7 @@
     return t * t * (3 - 2 * t);
   }
 
-  function mul(a, b) {
-    var o = new Float64Array(16);
+  function mulInto(o, a, b) {
     for (var c = 0; c < 4; c++) {
       for (var r = 0; r < 4; r++) {
         var s = 0;
@@ -256,6 +255,13 @@
     this.sun = { azimuth: 180, elevation: 45 };
     this.mesh = null;
     this.t0 = performance.now();
+    this._moving = false;
+    this._settleTimer = null;
+    this._job = null;
+    this._tilesChanged = true;
+    this._modelMat = new Float64Array(16);
+    this._mvpMat = new Float64Array(16);
+    this._mvp32 = new Float32Array(16);
   }
 
   Water.prototype.onAdd = function (map, gl) {
@@ -276,14 +282,29 @@
     this._onResize = function () {
       self._canvasH = (map.getCanvas && map.getCanvas().clientHeight) || self._canvasH;
     };
+    this._onMoveStart = function () {
+      self._moving = true;
+      if (self._settleTimer) { clearTimeout(self._settleTimer); self._settleTimer = null; }
+      if (self._job) { self._job.cancelled = true; self._job = null; }
+    };
     this._soon = function () {
-      self._schedule();
-      if (self.mesh) self._animate();
+      if (self._settleTimer) clearTimeout(self._settleTimer);
+      self._settleTimer = setTimeout(function () {
+        self._settleTimer = null;
+        self._moving = false;
+        self._schedule();
+        if (self.mesh) self._animate();
+      }, 320);
     };
     this._onData = function (e) {
-      if (e && (e.sourceId === self.source || e.sourceId === 'terrain') && e.tile) self._schedule();
+      if (e && (e.sourceId === self.source || e.sourceId === 'terrain') && e.tile) {
+        self._tilesChanged = true;
+        if (!self._moving) self._schedule();
+      }
     };
     map.on('resize', this._onResize);
+    map.on('movestart', this._onMoveStart);
+    map.on('move', this._onMoveStart);
     map.on('moveend', this._soon);
     map.on('sourcedata', this._onData);
     this._schedule();
@@ -291,10 +312,14 @@
 
   Water.prototype.onRemove = function (map, gl) {
     map.off('resize', this._onResize);
+    map.off('movestart', this._onMoveStart);
+    map.off('move', this._onMoveStart);
     map.off('moveend', this._soon);
     map.off('sourcedata', this._onData);
+    clearTimeout(this._settleTimer);
     clearTimeout(this._timer);
     clearTimeout(this._frameTimer);
+    if (this._job) { this._job.cancelled = true; this._job = null; }
     this._drop();
     gl.deleteTexture(this.texture);
     gl.deleteProgram(this.prog.program);
@@ -312,15 +337,15 @@
 
   /// Rebuilds at most every 0.9 s and never mid-gesture or mid-flight
   /// (the mesh is in world metres, so the last one stays right meanwhile);
-  /// moveend asks again.
+  /// settled moveend asks again.
   Water.prototype._schedule = function () {
-    if (this._timer) return;
+    if (this._timer || this._moving) return;
     var self = this;
     var wait = Math.max(0, 900 - (Date.now() - (this._built || 0)));
     this._timer = setTimeout(function () {
       self._timer = null;
       var map = self.map;
-      if (map && map.isMoving && map.isMoving()) return;
+      if (self._moving || (map && map.isMoving && map.isMoving())) return;
       self._rebuild();
     }, wait);
   };
@@ -330,32 +355,38 @@
   };
 
   /// The water of every tile on screen as one mesh (metres around the view
-  /// centre, x east, y south, z up): surface triangles, and before them the
-  /// surf band along each real shore (a tile's cut edges have none).
+  /// centre, x east, y south, z up), built in 4 ms async slices so it never
+  /// freezes a frame, keeping the existing world-space mesh visible meanwhile.
   Water.prototype._rebuild = function () {
-    this._built = Date.now();
     var map = this.map, gl = this.gl;
     if (!map || !gl) return;
-    if (map.getZoom() < START - 0.4) { this._drop(); return; }
+    var zoom = map.getZoom();
+    if (zoom < START - 0.4) { this._drop(); this._built = Date.now(); return; }
     var triangulate = globalThis.earcut && (globalThis.earcut.default || globalThis.earcut);
     if (typeof triangulate !== 'function') return;
-    var features;
-    try {
-      features = map.querySourceFeatures(this.source, { sourceLayer: 'water' });
-    } catch (e) { return; }
 
     var center = map.getCenter();
     var origin = maplibregl.MercatorCoordinate.fromLngLat(center, 0);
     var scale = origin.meterInMercatorCoordinateUnits();
     var ox = origin.x, oy = origin.y;
-    var metersPerPixel = 40075016.686 * Math.cos(center.lat * Math.PI / 180) / (512 * Math.pow(2, map.getZoom()));
+
+    // Skip rebuilding when zooming/nudging over the exact same cached water.
+    if (this.mesh && !this._tilesChanged && this._builtOrigin) {
+      var dist = Math.hypot((ox - this._builtOrigin[0]) / scale, (oy - this._builtOrigin[1]) / scale);
+      if (dist < REACH * 0.15 && Math.abs(zoom - (this._builtZoom || 0)) < 1.2) return;
+    }
+
+    if (this._job) this._job.cancelled = true;
+    this._built = Date.now();
+    this._tilesChanged = false;
+    var self = this;
+    var job = { cancelled: false };
+    this._job = job;
+
+    var metersPerPixel = 40075016.686 * Math.cos(center.lat * Math.PI / 180) / (512 * Math.pow(2, zoom));
     var band = Math.max(6, Math.min(60, metersPerPixel * 7));
     var terrain = map.terrain;
-    var zoom = map.getZoom();
     var LngLat = maplibregl.LngLat;
-
-    // The drawn ground's height (NaN where its tile is not in yet: that
-    // water waits for it rather than guess and float above the ground).
     var hasTerrain = !!(terrain && terrain.exaggeration > 0);
     function ground(x, y) {
       if (!hasTerrain) return 0;
@@ -366,10 +397,10 @@
       return e === 0 || !isFinite(e) ? NaN : e;
     }
 
-    // Tiles with a finer tile of theirs on screen: their surf is left to
-    // the finer one (both would draw it, a little apart).
-    var keys = new Set();
-    features.forEach(function (f) { if (f._vectorTileFeature) keys.add(f._z + '/' + f._x + '/' + f._y); });
+    var stage = 0;
+    var features = null;
+    var keys = null;
+    var coveredCache = new Map();
     function covered(z, x, y) {
       for (var dz = 1; dz <= 4; dz++) {
         var n = 1 << dz;
@@ -381,150 +412,182 @@
       }
       return false;
     }
-    var coveredCache = new Map();
-
-    // Nearest tiles first, and stop at the time budget: in water-rich
-    // country (the Netherlands: thousands of ditches) a full build would
-    // hold the page for 100 ms and more.
-    var t0 = performance.now();
-    var near = [];
-    for (var fd = 0; fd < features.length; fd++) {
-      var ff = features[fd];
-      if (!ff._vectorTileFeature) continue;
-      var tn0 = Math.pow(2, ff._z);
-      var cx0 = Math.max(ff._x / tn0, Math.min((ff._x + 1) / tn0, ox));
-      var cy0 = Math.max(ff._y / tn0, Math.min((ff._y + 1) / tn0, oy));
-      var dist = Math.hypot(cx0 - ox, cy0 - oy) / scale;
-      if (dist <= REACH) near.push([dist, ff]);
-    }
-    near.sort(function (a, b) { return a[0] - b[0]; });
-    features = near.map(function (p) { return p[1]; });
 
     var surf = [];
     var fill = [];
     var seen = new Set();
-    for (var fi = 0; fi < features.length; fi++) {
-      if ((fi & 15) === 0 && performance.now() - t0 > BUDGET) break;
-      var f = features[fi], vt = f._vectorTileFeature;
-      if (!vt || vt.type !== 3) continue;
-      var props = f.properties || {};
-      var cls = props.class;
-      // Pools, culverts and dry ditches show no water from above.
-      if (cls === 'swimming_pool' || props.brunnel === 'tunnel' || +props.intermittent === 1) continue;
-      var tz = f._z, tx = f._x, ty = f._y;
-      var rings = vt.loadGeometry();
-      if (!rings.length || !rings[0].length) continue;
-      var E = vt.extent || 4096;
-      var key = tz + '/' + tx + '/' + ty + '/' + rings.length + '/' + rings[0].length + '/' + rings[0][0].x + ',' + rings[0][0].y;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      var tileKey = tz + '/' + tx + '/' + ty;
-      if (!coveredCache.has(tileKey)) coveredCache.set(tileKey, covered(tz, tx, ty));
-      var foam = coveredCache.get(tileKey) ? 0 : cls === 'ocean' ? 1 : cls === 'lake' ? 0.5 : 0;
-      var n = Math.pow(2, tz);
-      var kx = 1 / (E * n * scale), bx = (tx / n - ox) / scale;
-      var by = (ty / n - oy) / scale;
+    var fi = 0;
+    var workMs = 0;
 
-      // Clip, convert to metres, group into polygons (exterior + holes).
-      var polys = [], current = null, firstSign = 0;
-      for (var ri = 0; ri < rings.length; ri++) {
-        var flat = [];
-        for (var pi = 0; pi < rings[ri].length; pi++) flat.push(rings[ri][pi].x, rings[ri][pi].y);
-        var a = area(flat);
-        if (!a) continue;
-        if (!firstSign) firstSign = Math.sign(a);
-        var exterior = Math.sign(a) === firstSign;
-        var c = clip(flat, E);
-        if (c.length < 6) continue;
-        var m = [], onEdge = [];
-        for (var q = 0; q < c.length; q += 2) {
-          m.push(c[q] * kx + bx, c[q + 1] * kx + by);
-          onEdge.push(c[q] <= 0.5 ? 1 : c[q] >= E - 0.5 ? 2 : 0, c[q + 1] <= 0.5 ? 1 : c[q + 1] >= E - 0.5 ? 2 : 0);
-        }
-        // Clockwise on screen (y down, area > 0): its inside is on the
-        // right. Water is inside an outer ring and outside a hole.
-        var right = exterior ? area(c) > 0 : area(c) < 0;
-        if (exterior || !current) { current = { rings: [], meta: [] }; polys.push(current); }
-        current.rings.push(m);
-        current.meta.push({ edge: onEdge, right: right });
-      }
-
-      for (var gi = 0; gi < polys.length; gi++) {
-        var poly = polys[gi];
-        var coords = [], holes = [];
-        for (var k = 0; k < poly.rings.length; k++) {
-          if (k) holes.push(coords.length / 2);
-          for (var v = 0; v < poly.rings[k].length; v++) coords.push(poly.rings[k][v]);
-        }
-        // Surface height: 0 m for the sea; lakes, ponds, ditches and
-        // rivers lie on the drawn ground at each shore point.
-        var level = 0;
-        var heights = null;
-        if (cls !== 'ocean' && hasTerrain) {
-          heights = new Float32Array(coords.length / 2);
-          var known = true;
-          for (var hv = 0; hv < heights.length && known; hv++) {
-            heights[hv] = ground(coords[hv * 2], coords[hv * 2 + 1]);
-            known = isFinite(heights[hv]);
-          }
-          if (!known) continue;
-        }
-        var tri = triangulate(coords, holes, 2);
-        for (var t = 0; t < tri.length; t++) {
-          var iv = tri[t];
-          fill.push(coords[iv * 2], coords[iv * 2 + 1], (heights ? heights[iv] : level) + LIFT, 1, 0);
-        }
-        if (!foam) continue;
-        // Surf band along each real shore edge, into the water.
-        var base = 0;
-        for (var rk = 0; rk < poly.rings.length; rk++) {
-          var ring = poly.rings[rk], meta = poly.meta[rk];
-          var ringBase = base;
-          base += ring.length / 2;
-          var cnt = ring.length / 2;
-          for (var e = 0; e < cnt; e++) {
-            var e2 = (e + 1) % cnt;
-            var ex = meta.edge;
-            if ((ex[e * 2] && ex[e * 2] === ex[e2 * 2]) || (ex[e * 2 + 1] && ex[e * 2 + 1] === ex[e2 * 2 + 1])) continue;
-            var x0 = ring[e * 2], y0 = ring[e * 2 + 1], x1 = ring[e2 * 2], y1 = ring[e2 * 2 + 1];
-            var dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
-            if (len < 0.5) continue;
-            var nx = -dy / len * band, ny = dx / len * band;
-            if (!meta.right) { nx = -nx; ny = -ny; }
-            var z0 = (heights ? heights[ringBase + e] : level) + LIFT;
-            var z1 = (heights ? heights[ringBase + e2] : level) + LIFT;
-            surf.push(
-              x0, y0, z0, 0, foam, x1, y1, z1, 0, foam, x1 + nx, y1 + ny, z1, 1, foam,
-              x0, y0, z0, 0, foam, x1 + nx, y1 + ny, z1, 1, foam, x0 + nx, y0 + ny, z0, 1, foam);
-          }
-        }
-      }
+    function finish() {
+      if (job.cancelled || self.failed || !self.gl) return;
+      self._job = null;
+      self._builtOrigin = [ox, oy];
+      self._builtZoom = zoom;
+      self._drop();
+      var total = surf.length + fill.length;
+      if (!total) return;
+      var data = new Float32Array(total);
+      data.set(surf, 0);
+      data.set(fill, surf.length);
+      var vao = gl.createVertexArray();
+      var buffer = gl.createBuffer();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      var wx = ((ox / scale) % 4096 + 4096) % 4096, wy = ((oy / scale) % 4096 + 4096) % 4096;
+      self.mesh = {
+        vao: vao, buffer: buffer, surf: surf.length / 5, count: total / 5,
+        origin: [ox, oy], scale: scale, wrap: [wx, wy],
+      };
+      map.triggerRepaint();
     }
 
-    this._drop();
-    var total = surf.length + fill.length;
-    if (!total) return;
-    var data = new Float32Array(total);
-    data.set(surf, 0);
-    data.set(fill, surf.length);
-    var vao = gl.createVertexArray();
-    var buffer = gl.createBuffer();
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
-    gl.bindVertexArray(null);
-    gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    // Ripples stay fixed to the world: a world offset, kept small.
-    var wx = ((ox / scale) % 4096 + 4096) % 4096, wy = ((oy / scale) % 4096 + 4096) % 4096;
-    this.mesh = {
-      vao: vao, buffer: buffer, surf: surf.length / 5, count: total / 5,
-      origin: [ox, oy], scale: scale, wrap: [wx, wy],
-    };
-    map.triggerRepaint();
+    function step() {
+      if (job.cancelled || self.failed || !self.gl) {
+        if (self._job === job) self._job = null;
+        return;
+      }
+      if (self._moving || (map.isMoving && map.isMoving())) {
+        job.cancelled = true;
+        if (self._job === job) self._job = null;
+        return;
+      }
+      var sliceStart = performance.now();
+      try {
+        if (stage === 0) {
+          features = map.querySourceFeatures(self.source, { sourceLayer: 'water' });
+          stage = 1;
+          if (performance.now() - sliceStart > 4) { setTimeout(step, 0); return; }
+        }
+        if (stage === 1) {
+          keys = new Set();
+          var near = [];
+          for (var fd = 0; fd < features.length; fd++) {
+            var ff = features[fd];
+            if (!ff._vectorTileFeature) continue;
+            keys.add(ff._z + '/' + ff._x + '/' + ff._y);
+            var tn0 = Math.pow(2, ff._z);
+            var cx0 = Math.max(ff._x / tn0, Math.min((ff._x + 1) / tn0, ox));
+            var cy0 = Math.max(ff._y / tn0, Math.min((ff._y + 1) / tn0, oy));
+            var dist0 = Math.hypot(cx0 - ox, cy0 - oy) / scale;
+            if (dist0 <= REACH) near.push([dist0, ff]);
+          }
+          near.sort(function (a, b) { return a[0] - b[0]; });
+          features = near.map(function (p) { return p[1]; });
+          stage = 2;
+          if (performance.now() - sliceStart > 4) { setTimeout(step, 0); return; }
+        }
+        var sliceBudget = 4;
+        while (fi < features.length) {
+          var elapsedSlice = performance.now() - sliceStart;
+          if (elapsedSlice > sliceBudget) {
+            workMs += elapsedSlice;
+            if (workMs >= BUDGET) break;
+            setTimeout(step, 0);
+            return;
+          }
+          var f = features[fi++], vt = f._vectorTileFeature;
+          if (!vt || vt.type !== 3) continue;
+          var props = f.properties || {};
+          var cls = props.class;
+          if (cls === 'swimming_pool' || props.brunnel === 'tunnel' || +props.intermittent === 1) continue;
+          var tz = f._z, tx = f._x, ty = f._y;
+          var rings = vt.loadGeometry();
+          if (!rings.length || !rings[0].length) continue;
+          var E = vt.extent || 4096;
+          var key = tz + '/' + tx + '/' + ty + '/' + rings.length + '/' + rings[0].length + '/' + rings[0][0].x + ',' + rings[0][0].y;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          var tileKey = tz + '/' + tx + '/' + ty;
+          if (!coveredCache.has(tileKey)) coveredCache.set(tileKey, covered(tz, tx, ty));
+          var foam = coveredCache.get(tileKey) ? 0 : cls === 'ocean' ? 1 : cls === 'lake' ? 0.5 : 0;
+          var n = Math.pow(2, tz);
+          var kx = 1 / (E * n * scale), bx = (tx / n - ox) / scale;
+          var by = (ty / n - oy) / scale;
+
+          var polys = [], current = null, firstSign = 0;
+          for (var ri = 0; ri < rings.length; ri++) {
+            var flat = [];
+            for (var pi = 0; pi < rings[ri].length; pi++) flat.push(rings[ri][pi].x, rings[ri][pi].y);
+            var a = area(flat);
+            if (!a) continue;
+            if (!firstSign) firstSign = Math.sign(a);
+            var exterior = Math.sign(a) === firstSign;
+            var c = clip(flat, E);
+            if (c.length < 6) continue;
+            var m = [], onEdge = [];
+            for (var q = 0; q < c.length; q += 2) {
+              m.push(c[q] * kx + bx, c[q + 1] * kx + by);
+              onEdge.push(c[q] <= 0.5 ? 1 : c[q] >= E - 0.5 ? 2 : 0, c[q + 1] <= 0.5 ? 1 : c[q + 1] >= E - 0.5 ? 2 : 0);
+            }
+            var right = exterior ? area(c) > 0 : area(c) < 0;
+            if (exterior || !current) { current = { rings: [], meta: [] }; polys.push(current); }
+            current.rings.push(m);
+            current.meta.push({ edge: onEdge, right: right });
+          }
+
+          for (var gi = 0; gi < polys.length; gi++) {
+            var poly = polys[gi];
+            var coords = [], holes = [];
+            for (var k = 0; k < poly.rings.length; k++) {
+              if (k) holes.push(coords.length / 2);
+              for (var v = 0; v < poly.rings[k].length; v++) coords.push(poly.rings[k][v]);
+            }
+            var level = 0;
+            var heights = null;
+            if (cls !== 'ocean' && hasTerrain) {
+              heights = new Float32Array(coords.length / 2);
+              var known = true;
+              for (var hv = 0; hv < heights.length && known; hv++) {
+                heights[hv] = ground(coords[hv * 2], coords[hv * 2 + 1]);
+                known = isFinite(heights[hv]);
+              }
+              if (!known) continue;
+            }
+            var tri = triangulate(coords, holes, 2);
+            for (var t = 0; t < tri.length; t++) {
+              var iv = tri[t];
+              fill.push(coords[iv * 2], coords[iv * 2 + 1], (heights ? heights[iv] : level) + LIFT, 1, 0);
+            }
+            if (!foam) continue;
+            var base = 0;
+            for (var rk = 0; rk < poly.rings.length; rk++) {
+              var ring = poly.rings[rk], meta = poly.meta[rk];
+              var ringBase = base;
+              base += ring.length / 2;
+              var cnt = ring.length / 2;
+              for (var e = 0; e < cnt; e++) {
+                var e2 = (e + 1) % cnt;
+                var ex = meta.edge;
+                if ((ex[e * 2] && ex[e * 2] === ex[e2 * 2]) || (ex[e * 2 + 1] && ex[e * 2 + 1] === ex[e2 * 2 + 1])) continue;
+                var x0 = ring[e * 2], y0 = ring[e * 2 + 1], x1 = ring[e2 * 2], y1 = ring[e2 * 2 + 1];
+                var dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+                if (len < 0.5) continue;
+                var nx = -dy / len * band, ny = dx / len * band;
+                if (!meta.right) { nx = -nx; ny = -ny; }
+                var z0 = (heights ? heights[ringBase + e] : level) + LIFT;
+                var z1 = (heights ? heights[ringBase + e2] : level) + LIFT;
+                surf.push(
+                  x0, y0, z0, 0, foam, x1, y1, z1, 0, foam, x1 + nx, y1 + ny, z1, 1, foam,
+                  x0, y0, z0, 0, foam, x1 + nx, y1 + ny, z1, 1, foam, x0 + nx, y0 + ny, z0, 1, foam);
+              }
+            }
+          }
+        }
+        finish();
+      } catch (err) {
+        self.failed = true;
+        if (globalThis.console) console.warn('Aurora water off:', err && err.message);
+      }
+    }
+    step();
   };
 
   /// Sun and sky colours for the sun's height (degrees).
@@ -570,15 +633,19 @@
     var opacity = smoothstep(START, FULL, map.getZoom());
     if (!mvp || !m || opacity < 0.002) return;
     var s = m.scale;
-    var matrix = mul(mvp, new Float64Array([
-      s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, m.origin[0], m.origin[1], 0, 1,
-    ]));
+    var model = this._modelMat;
+    model[0] = s; model[1] = 0; model[2] = 0; model[3] = 0;
+    model[4] = 0; model[5] = s; model[6] = 0; model[7] = 0;
+    model[8] = 0; model[9] = 0; model[10] = s; model[11] = 0;
+    model[12] = m.origin[0]; model[13] = m.origin[1]; model[14] = 0; model[15] = 1;
+    mulInto(this._mvpMat, mvp, model);
+    this._mvp32.set(this._mvpMat);
     var eye = eyeAt(map, m, this._canvasH);
     var az = this.sun.azimuth * Math.PI / 180, el = this.sun.elevation * Math.PI / 180;
     var L = light(this.sun.elevation);
     var p = this.prog;
     gl.useProgram(p.program);
-    gl.uniformMatrix4fv(p.u.u_matrix, false, new Float32Array(matrix));
+    gl.uniformMatrix4fv(p.u.u_matrix, false, this._mvp32);
     gl.uniform2f(p.u.u_wrap, m.wrap[0], m.wrap[1]);
     gl.uniform1f(p.u.u_time, ((performance.now() - this.t0) / 1000) % 3600);
     gl.uniform1f(p.u.u_opacity, opacity);

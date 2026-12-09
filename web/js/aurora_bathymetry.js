@@ -71,10 +71,17 @@
 
     /// Heights at the tile's grid corners (0…N), each the mean of the
     /// pixels around it, then softened twice (no pixel steps in the lines).
+    /// Returns null immediately for dry-land tiles (no depths below -10 m).
     function grid(px, w) {
       var N = w, G = N + 1;
       var e = new Float32Array(w * w);
-      for (var i = 0, j = 0; i < e.length; i++, j += 4) e[i] = px[j] * 256 + px[j + 1] + px[j + 2] / 256 - 32768;
+      var minRaw = Infinity;
+      for (var i = 0, j = 0; i < e.length; i++, j += 4) {
+        var val = px[j] * 256 + px[j + 1] + px[j + 2] / 256 - 32768;
+        e[i] = val;
+        if (val < minRaw) minRaw = val;
+      }
+      if (minRaw > -10) return null;
       var g = new Float32Array(G * G);
       for (var y = 0; y <= N; y++) {
         for (var x = 0; x <= N; x++) {
@@ -191,7 +198,7 @@
 
     self.onmessage = function (e) {
       var msg = e.data;
-      fetch(msg.url).then(function (res) {
+      fetch(msg.url, { priority: 'low' }).then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.blob();
       }).then(function (blob) {
@@ -201,6 +208,7 @@
           var w = bitmap.width;
           bitmap.close();
           var d = grid(px, w);
+          if (!d) return { size: w, lines: [] };
           var lowest = Infinity;
           for (var i = 0; i < d.g.length; i++) if (d.g[i] < lowest) lowest = d.g[i];
           var out = [];
@@ -289,7 +297,8 @@
   function attach(map, options) {
     var o = options || {};
     var font = o.font || ['Noto Sans Regular'];
-    var version = 0, shown = '';
+    var version = 0, shown = '', lastCount = 0;
+    var pendingData = null;
 
     function before() {
       var id = o.before && o.before();
@@ -300,6 +309,7 @@
       if (!map.getSource(SOURCE)) {
         map.addSource(SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.6, buffer: 32 });
         shown = '';
+        lastCount = 0;
       }
       if (!map.getLayer(LINES)) {
         map.addLayer({
@@ -343,45 +353,82 @@
       }
     }
 
+    function tileCoord(lng, lat, n) {
+      var tx = Math.floor((lng + 180) / 360 * n);
+      var s = Math.sin(Math.max(-85, Math.min(85, lat)) * Math.PI / 180);
+      var ty = Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n);
+      return [tx, Math.max(0, Math.min(n - 1, ty))];
+    }
+
+    function flushPending() {
+      if (!pendingData || (map.isMoving && map.isMoving())) return;
+      var p = pendingData;
+      pendingData = null;
+      var source = map.getSource(SOURCE);
+      if (!source || !source.setData) return;
+      if (p.features.length > 0 || lastCount > 0) {
+        source.setData({ type: 'FeatureCollection', features: p.features });
+        lastCount = p.features.length;
+      }
+      shown = p.key;
+    }
+
     function update() {
-      if (!styleReady(map)) return;
+      if (!styleReady(map) || (map.isMoving && map.isMoving())) return;
+      flushPending();
       var zoom = map.getZoom();
       if (zoom < MIN_ZOOM - 0.3) return;
       try { ensure(); } catch (e) { return; }
       var z = demZoom(zoom), n = 1 << z;
       var c = map.getCenter();
-      var cx = Math.floor((c.lng + 180) / 360 * n);
-      var s = Math.sin(Math.max(-85, Math.min(85, c.lat)) * Math.PI / 180);
-      var cy = Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n);
+      var ctr = tileCoord(c.lng, c.lat, n);
+      var cx = ctr[0], cy = ctr[1];
+      // Only fetch the tiles actually intersecting the viewport (clamped to
+      // ±2 around centre so tilted horizons stay small): 2–6 tiles vs 25.
+      var x0 = cx - 1, x1 = cx + 1, y0 = cy - 1, y1 = cy + 1;
+      try {
+        var b = map.getBounds();
+        if (b) {
+          var nw = tileCoord(b.getWest(), b.getNorth(), n);
+          var se = tileCoord(b.getEast(), b.getSouth(), n);
+          if (se[0] >= nw[0]) {
+            x0 = Math.max(cx - 2, nw[0]);
+            x1 = Math.min(cx + 2, se[0]);
+          }
+          y0 = Math.max(Math.max(0, cy - 2), nw[1]);
+          y1 = Math.min(Math.min(n - 1, cy + 2), se[1]);
+        }
+      } catch (e) { /* fallback to ±1 around centre */ }
       var want = [];
-      for (var dy = -2; dy <= 2; dy++) {
-        var ty = cy + dy;
-        if (ty < 0 || ty >= n) continue;
-        for (var dx = -2; dx <= 2; dx++) want.push([z, ((cx + dx) % n + n) % n, ty]);
+      for (var ty = Math.max(0, y0); ty <= Math.min(n - 1, y1); ty++) {
+        for (var tx = x0; tx <= x1; tx++) want.push([z, ((tx % n) + n) % n, ty]);
       }
       var key = want.map(function (t) { return t.join('/'); }).join(' ');
       if (key === shown) return;
       var mine = ++version;
       Promise.all(want.map(function (t) { return tile(t[0], t[1], t[2]); })).then(function (lists) {
         if (mine !== version) return;
-        var source = map.getSource(SOURCE);
-        if (!source || !source.setData) return;
         var features = [];
         lists.forEach(function (l) { for (var i = 0; i < l.length; i++) features.push(l[i]); });
-        source.setData({ type: 'FeatureCollection', features: features });
-        shown = key;
+        pendingData = { key: key, features: features };
+        flushPending();
       });
     }
 
     var timer = null;
-    function soon() {
-      if (timer) return;
-      timer = setTimeout(function () { timer = null; update(); }, 250);
+    function cancel() {
+      if (timer) { clearTimeout(timer); timer = null; }
     }
+    function soon() {
+      cancel();
+      timer = setTimeout(function () { timer = null; update(); }, 360);
+    }
+    map.on('movestart', cancel);
+    map.on('move', cancel);
     map.on('moveend', soon);
     map.on('idle', soon);
     // A style update from Flutter drops what the style JSON does not list.
-    map.on('style.load', function () { shown = ''; soon(); });
+    map.on('style.load', function () { shown = ''; lastCount = 0; pendingData = null; soon(); });
     soon();
   }
 

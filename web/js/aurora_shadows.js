@@ -48,7 +48,10 @@
   // ------------------------------------------------------------ matrices
   // Column-major 4×4, Float64 until uploaded.
   function mul(a, b) {
-    var o = new Float64Array(16);
+    return mulInto(new Float64Array(16), a, b);
+  }
+
+  function mulInto(o, a, b) {
     for (var c = 0; c < 4; c++) {
       for (var r = 0; r < 4; r++) {
         var s = 0;
@@ -214,12 +217,24 @@
     this.failed = false;
     this._rebuildTimer = null;
     this._lastRebuild = 0;
+    this._moving = false;
+    this._settleTimer = null;
+    this._meshFadeAt = 0;
+    // Reusable scratch matrices so render() allocates zero TypedArrays per frame.
+    this._modelMat = new Float64Array(16);
+    this._mvpMat = new Float64Array(16);
+    this._mvp32 = new Float32Array(16);
+    this._light32 = new Float32Array(16);
     // Street-level relief, 0 (flat land) … 1 (hills, mountains).
     this._relief = 1;
     this._reliefTarget = 1;
     this._reliefEasing = false;
     this._lastMeasure = 0;
   }
+
+  BuildingShadows.prototype._isBusy = function () {
+    return !!(this._moving || (this.map && this.map.isMoving && this.map.isMoving()));
+  };
 
   BuildingShadows.prototype.onAdd = function (map, gl) {
     this.map = map;
@@ -252,14 +267,35 @@
     }
 
     var self = this;
-    this._onMove = function () { self._measureRelief(false); self._easeRelief(false); self._maybeRebuild(); };
-    this._onMoveEnd = function () {
+    function markMoving() {
+      self._moving = true;
+      if (self._settleTimer) {
+        clearTimeout(self._settleTimer);
+        self._settleTimer = null;
+      }
+    }
+    this._onMoveStart = markMoving;
+    this._onMove = function () {
+      markMoving();
+      self._measureRelief(false);
+      self._easeRelief(false);
+      self._maybeRebuild();
+    };
+    this._onSettled = function () {
+      self._settleTimer = null;
+      self._moving = false;
       self._easeRelief(true);
       if (self._pendingMoveRebuild) {
         self._pendingMoveRebuild = false;
         self._scheduleRebuild();
       }
-      if (self._pending) self.map.triggerRepaint();
+      if (self._pending || (self.shadowDirty && self.mesh)) self.map.triggerRepaint();
+    };
+    this._onMoveEnd = function () {
+      // Wait 280 ms so notched PC mouse-wheel scrolling finishes completely
+      // before running heavy triangulation, VBO upload, or 4096×4096 FBO bake.
+      if (self._settleTimer) clearTimeout(self._settleTimer);
+      self._settleTimer = setTimeout(self._onSettled, 280);
     };
     this._onData = function (e) {
       if (e && e.tile && (e.sourceId === self.source || e.sourceId === self.demSource)) {
@@ -269,12 +305,14 @@
     };
     // Only rebuild for new tiles or a first mesh, never just for repaints.
     this._onIdle = function () {
+      if (self._isBusy()) return;
       self._measureRelief(true);
       self._easeRelief(true);
       if (!self.grid || self._tilesChanged || (self._meshWanted() && !self.mesh)) {
         self._scheduleRebuild();
       }
     };
+    map.on('movestart', this._onMoveStart);
     map.on('move', this._onMove);
     map.on('moveend', this._onMoveEnd);
     map.on('sourcedata', this._onData);
@@ -284,11 +322,14 @@
   };
 
   BuildingShadows.prototype.onRemove = function (map, gl) {
+    map.off('movestart', this._onMoveStart);
     map.off('move', this._onMove);
     map.off('moveend', this._onMoveEnd);
     map.off('sourcedata', this._onData);
     map.off('idle', this._onIdle);
+    clearTimeout(this._settleTimer);
     clearTimeout(this._rebuildTimer);
+    if (this._job) this._job.cancelled = true;
     this._dropMesh();
     if (this.fbo) gl.deleteFramebuffer(this.fbo);
     if (this.depthTexture) gl.deleteTexture(this.depthTexture);
@@ -298,13 +339,17 @@
   /// 0…1 and the colour a fully shaded surface is multiplied by.
   BuildingShadows.prototype.setSun = function (azimuth, elevation, strength, tint) {
     var s = this.sun;
-    if (s.azimuth === azimuth && s.elevation === elevation && s.strength === strength &&
-        s.tint[0] === tint[0] && s.tint[1] === tint[1] && s.tint[2] === tint[2]) return;
+    var angleMoved = Math.abs(s.azimuth - azimuth) >= 0.25 || Math.abs(s.elevation - elevation) >= 0.25;
+    var lookMoved = Math.abs(s.strength - strength) >= 0.01 ||
+      Math.abs(s.tint[0] - tint[0]) >= 0.01 ||
+      Math.abs(s.tint[1] - tint[1]) >= 0.01 ||
+      Math.abs(s.tint[2] - tint[2]) >= 0.01;
+    if (!angleMoved && !lookMoved) return;
     this.sun = { azimuth: azimuth, elevation: elevation, strength: strength, tint: tint.slice(0, 3) };
-    this.shadowDirty = true;
+    if (angleMoved || !this.lightMatrix) this.shadowDirty = true;
     if (!this.map) return;
     if (this._meshWanted() && !this.mesh) this._scheduleRebuild(); // sunrise
-    this.map.triggerRepaint();
+    if (!this._isBusy()) this.map.triggerRepaint();
   };
 
   BuildingShadows.prototype._easeRelief = function (force) {
@@ -322,11 +367,10 @@
     var indexOff = index && typeof index.exaggeration === 'number' && Math.abs(next - index.exaggeration) >= 1e-4;
     if (delta < 1e-4 && !indexOff) return;
     // Avoid nuking MapLibre's elevation cache & terrain depth pass on every
-    // single zoom frame: step cleanly at ~11 Hz during motion, then snap exact
-    // on moveend/idle (identical visual curve, ~6× fewer terrain rebuilds).
+    // single zoom frame: step gently during motion, then snap exact on settle.
     var now = performance.now();
-    if (!force && this.map.isMoving && this.map.isMoving()) {
-      if (delta < 0.025 || now - (this._lastTerrainAt || 0) < 90) return;
+    if (!force && this._isBusy()) {
+      if (delta < 0.04 || now - (this._lastTerrainAt || 0) < 140) return;
     }
     this._lastTerrainAt = now;
     terrain.exaggeration = next;
@@ -386,9 +430,10 @@
     var dLat = 4000 / 111320;
     var dLng = dLat / Math.max(0.1, Math.cos(c.lat * Math.PI / 180));
     var lo = Infinity, hi = -Infinity, n = 0;
+    var noFetch = this._isBusy();
     for (var i = -2; i <= 2; i++) {
       for (var j = -2; j <= 2; j++) {
-        var h = dem.sample(c.lng + i * dLng, c.lat + j * dLat, 11);
+        var h = dem.sample(c.lng + i * dLng, c.lat + j * dLat, 11, noFetch);
         if (!isFinite(h)) continue;
         if (h < lo) lo = h;
         if (h > hi) hi = h;
@@ -468,9 +513,9 @@
   BuildingShadows.prototype._scheduleRebuild = function () {
     if (!this._wanted()) return;
     var self = this;
-    // If we already have a world-space mesh on screen, wait until the active
-    // zoom/pan finishes instead of contending with gesture frames.
-    if (this.mesh && this.map && this.map.isMoving && this.map.isMoving()) {
+    // Never contend with active zoom/pan/wheel scrolling (including first entry);
+    // once the camera settles, build in 4 ms slices and fade in smoothly.
+    if (this._isBusy()) {
       this._pendingMoveRebuild = true;
       return;
     }
@@ -480,7 +525,7 @@
     clearTimeout(this._rebuildTimer);
     var wait = Math.max(120, REBUILD_MS - (Date.now() - this._lastRebuild));
     this._rebuildTimer = setTimeout(function () {
-      if (self.mesh && self.map && self.map.isMoving && self.map.isMoving()) {
+      if (self._isBusy()) {
         self._rebuildTimer = null;
         self._pendingMoveRebuild = true;
         return;
@@ -823,6 +868,7 @@
   BuildingShadows.prototype._uploadNow = function (gl) {
     var p = this._pending;
     this._pending = null;
+    var hadMesh = !!this.mesh;
     this._dropMesh();
     if (!p.vertices) return;
     var buffer = gl.createBuffer();
@@ -845,6 +891,7 @@
       count: p.vertices.length / 6, buildings: p.buildings,
       origin: p.origin, scale: p.scale, minZ: p.minZ, maxZ: p.maxZ,
     };
+    if (!hadMesh) this._meshFadeAt = performance.now();
     this.shadowDirty = true;
   };
 
@@ -866,13 +913,15 @@
       this._groundCheckAt = now;
       this._keepCameraOnGround();
     }
-    // Avoid uploading a new multi-MB mesh mid-zoom when an existing world-space
-    // mesh is already rendered cleanly on screen; upload immediately on moveend.
-    if (this._pending && (!this.mesh || !(this.map.isMoving && this.map.isMoving()))) {
+    var busy = this._isBusy();
+    // Avoid uploading a multi-MB mesh or baking a 4096×4096 depth FBO while
+    // actively zooming/panning; wait until settled, keeping any existing
+    // world-space shadows rendered cleanly at full framerate meanwhile.
+    if (this._pending && !busy) {
       this._uploadNow(gl);
     }
     var m = this.mesh;
-    if (!m || !this.shadowDirty || !this._wanted()) return;
+    if (!m || !this.shadowDirty || !this._wanted() || busy) return;
     this.shadowDirty = false;
     var sun = this._sunVector();
     var R = this.radius;
@@ -891,6 +940,7 @@
       n = Math.min(n, -p[2]); f = Math.max(f, -p[2]);
     }
     this.lightMatrix = mul(ortho(l, r, b, t, n - 50, f + 50), view);
+    this._light32.set(this.lightMatrix);
     this.texelWorld = Math.max(r - l, t - b) / this.size;
 
     var prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
@@ -911,7 +961,7 @@
     gl.polygonOffset(2.0, 4.0);
     var dp = this.depthProgram;
     gl.useProgram(dp.program);
-    gl.uniformMatrix4fv(dp.u.u_light, false, new Float32Array(this.lightMatrix));
+    gl.uniformMatrix4fv(dp.u.u_light, false, this._light32);
     gl.bindVertexArray(m.depthVao);
     gl.drawArrays(gl.TRIANGLES, 0, m.count); // buildings and terrain
     gl.bindVertexArray(null);
@@ -930,22 +980,32 @@
     var mvp = pd ? pd.mainMatrix : args;
     if (!mvp) return;
     var m = this.mesh;
-    var strength = this.sun.strength * this._zoomStrength();
+    var fadeIn = 1;
+    if (this._meshFadeAt) {
+      var elapsed = performance.now() - this._meshFadeAt;
+      if (elapsed < 220) {
+        fadeIn = smoothstep(0, 220, elapsed);
+        this.map.triggerRepaint();
+      } else {
+        this._meshFadeAt = 0;
+      }
+    }
+    var strength = this.sun.strength * this._zoomStrength() * fadeIn;
     var shadowed = !!(m && this.lightMatrix && strength > 0.001);
     if (!shadowed) return;
     var s = m.scale;
-    var model = new Float64Array([
-      s, 0, 0, 0,
-      0, s, 0, 0,
-      0, 0, s, 0,
-      m.origin[0], m.origin[1], 0, 1,
-    ]);
-    var matrix = mul(mvp, model);
+    var model = this._modelMat;
+    model[0] = s; model[1] = 0; model[2] = 0; model[3] = 0;
+    model[4] = 0; model[5] = s; model[6] = 0; model[7] = 0;
+    model[8] = 0; model[9] = 0; model[10] = s; model[11] = 0;
+    model[12] = m.origin[0]; model[13] = m.origin[1]; model[14] = 0; model[15] = 1;
+    mulInto(this._mvpMat, mvp, model);
+    this._mvp32.set(this._mvpMat);
     var sun = this._sunVector();
     var sp = this.shadeProgram;
     gl.useProgram(sp.program);
-    gl.uniformMatrix4fv(sp.u.u_matrix, false, new Float32Array(matrix));
-    gl.uniformMatrix4fv(sp.u.u_light, false, new Float32Array(this.lightMatrix));
+    gl.uniformMatrix4fv(sp.u.u_matrix, false, this._mvp32);
+    gl.uniformMatrix4fv(sp.u.u_light, false, this._light32);
     gl.uniform3f(sp.u.u_sun, sun[0], sun[1], sun[2]);
     gl.uniform1f(sp.u.u_normal_bias, 0.35 + this.texelWorld * 1.5);
     gl.uniform1f(sp.u.u_texel, 1 / this.size);
@@ -1030,7 +1090,7 @@
       var e = terrain.getElevationForLngLatZoom(new LngLat(lng, lat), zoom);
       var dem = globalThis.AuroraTerrain;
       if (dem) {
-        var d = dem.sample(lng, lat, Math.min(12, zoom - 1));
+        var d = dem.sample(lng, lat, Math.min(12, zoom - 1), !!(map.isMoving && map.isMoving()));
         if (isFinite(d)) e = Math.max(e, d * terrain.exaggeration);
       }
       return e;

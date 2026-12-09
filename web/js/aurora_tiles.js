@@ -103,9 +103,8 @@
   }
 
   /// Web-mercator rectangle the map shows (the near part when tilted).
-  function viewRect(map) {
-    var canvas = map.getCanvas();
-    var w = canvas.clientWidth, h = canvas.clientHeight;
+  function viewRect(map, size) {
+    var w = (size && size.w) || 800, h = (size && size.h) || 600;
     var top = map.getPitch() > 35 ? h * 0.3 : 0;
     var pts = [[0, top], [w / 2, top], [w, top], [0, h], [w, h]];
     var r = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -172,6 +171,14 @@
     var desktop = !options || options.desktop !== false;
     var fetchers = specs.map(function (s) { return new Fetcher(s.limit || 3); });
     var last = null, vx = 0, vy = 0, vz = 0, timer = 0;
+    var canvasSize = {
+      w: (map.getCanvas && map.getCanvas().clientWidth) || 800,
+      h: (map.getCanvas && map.getCanvas().clientHeight) || 600,
+    };
+    map.on('resize', function () {
+      var cv = map.getCanvas && map.getCanvas();
+      if (cv) { canvasSize.w = cv.clientWidth || canvasSize.w; canvasSize.h = cv.clientHeight || canvasSize.h; }
+    });
 
     function resolve(spec) {
       var src = map.getSource(spec.id);
@@ -209,7 +216,7 @@
       }
       last = { x: cx, y: cy, z: zoom, t: now };
 
-      var view = viewRect(map);
+      var view = viewRect(map, canvasSize);
       if (!view) return;
       var lead = 0.8;
       var pz = Math.min(map.getMaxZoom(), zoom + Math.max(-1.5, Math.min(1.5, vz * lead)));
@@ -235,7 +242,7 @@
         }
         var src = resolve(spec);
         if (!src) return;
-        var cap = spec.cap || (desktop ? 48 : 16);
+        var cap = spec.cap || (desktop ? 24 : 16);
         var z = tileZoom(src, zoom);
         var onScreen = range(view, z);
         var urls;

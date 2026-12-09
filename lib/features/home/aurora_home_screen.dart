@@ -367,21 +367,34 @@ class _LegibilityScrims extends StatelessWidget {
   }
 }
 
-class _LoadVeil extends ConsumerWidget {
+class _LoadVeil extends ConsumerStatefulWidget {
   const _LoadVeil();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_LoadVeil> createState() => _LoadVeilState();
+}
+
+class _LoadVeilState extends ConsumerState<_LoadVeil> {
+  bool _dismissed = false;
+
+  @override
+  Widget build(BuildContext context) {
     final (ready, error) = ref.watch(
       timelineControllerProvider.select((s) => (s.cameraReady, s.sceneError)),
     );
+    if (ready && _dismissed) return const SizedBox.shrink();
 
     return IgnorePointer(
       ignoring: ready,
       child: AnimatedOpacity(
         opacity: ready ? 0 : 1,
-        duration: const Duration(milliseconds: 800),
+        duration: const Duration(milliseconds: 500),
         curve: Curves.easeOutCubic,
+        onEnd: () {
+          if (ready && mounted && !_dismissed) {
+            setState(() => _dismissed = true);
+          }
+        },
         child: ColoredBox(
           color: AppColors.oled,
           child: Center(
@@ -390,7 +403,9 @@ class _LoadVeil extends ConsumerWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (error == null)
+                  if (error != null)
+                    const Icon(Icons.cloud_off_rounded, color: AppColors.live)
+                  else if (!ready)
                     const SizedBox.square(
                       dimension: 22,
                       child: CircularProgressIndicator(
@@ -399,7 +414,7 @@ class _LoadVeil extends ConsumerWidget {
                       ),
                     )
                   else
-                    const Icon(Icons.cloud_off_rounded, color: AppColors.live),
+                    const SizedBox.square(dimension: 22),
                   const SizedBox(height: 14),
                   Text(
                     error ?? AuroraStrings.loadingGlobe,

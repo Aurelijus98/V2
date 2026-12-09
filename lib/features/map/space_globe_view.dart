@@ -137,7 +137,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     with TickerProviderStateMixin {
   static const Duration _idleBeforeSpin = Duration(seconds: 6);
   static const double _spinRate = 2.4;
-  static const double _zoomEase = 0.12;
+  static const double _zoomEase = 0.16;
   static const double _ultraZoom = 2.2;
   static const double _closeupMountZoom = AuroraMapView.maxSpaceZoom - 1.3;
   static const double _overzoom = 1.0;
@@ -180,6 +180,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   int _scaleLastPointerCount = 0;
   bool _wasMultiTouch = false;
   Duration _lastMultiTouchEnd = Duration.zero;
+  DateTime? _handoverOutAt;
   Offset? _doubleTapPos;
   Size _viewportSize = Size.zero;
 
@@ -215,7 +216,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _spaceInstant = ValueNotifier<DateTime>(_instant.value);
 
     _focusThrottle = Throttler<GeoPoint>(
-      const Duration(milliseconds: 80),
+      const Duration(milliseconds: 240),
       _timeline.updateFocus,
     );
 
@@ -351,6 +352,9 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
         zoom < _closeupMountZoom &&
         !_closeupMounted &&
         !_flightNeedsCloseup &&
+        _zoomTarget == null &&
+        _velocity == Offset.zero &&
+        _zoomRate == 0 &&
         EarthTextures.ultraAllowed;
   }
 
@@ -398,7 +402,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
     if (_closeup.active.value) return;
     if (camera.zoom < AuroraMapView.maxSpaceZoom - 0.8) return;
-    _preloadTimer ??= Timer(const Duration(milliseconds: 160), () {
+    _preloadTimer ??= Timer(const Duration(milliseconds: 260), () {
       _preloadTimer = null;
       if (!_closeup.active.value) _closeup.preload(_camera.value);
     });
@@ -461,7 +465,12 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   }
 
   void _onCloseupActive() {
-    if (_closeup.active.value) _pushUserLocation();
+    if (_closeup.active.value) {
+      _pushUserLocation();
+    } else {
+      _handoverOutAt = DateTime.now();
+      _zoomAnchor = null;
+    }
     _velocity = Offset.zero;
     _zoomTarget = null;
     _interact();
@@ -626,8 +635,15 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       return;
     }
     _stopMotion();
-    final from = _zoomTarget ?? _camera.value.zoom;
-    _zoomTarget = (from + delta).clamp(GlobeCamera.minZoom, _zoomLimit);
+    final current = _camera.value.zoom;
+    final from = _zoomTarget ?? current;
+    final raw = (from + delta).clamp(GlobeCamera.minZoom, _zoomLimit);
+    // Keep zoom target within ±1.0 level of the live camera so fast mouse-wheel
+    // bursts glide smoothly instead of jumping multiple levels to the end.
+    _zoomTarget = raw.clamp(
+      math.max(GlobeCamera.minZoom, current - 1.0),
+      math.min(_zoomLimit, current + 1.0),
+    );
     _zoomAnchor = anchor;
     if (_zoomTarget! > _closeupMountZoom) _closeup.prepare();
   }
@@ -731,10 +747,23 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     if (_closeup.active.value) return;
     switch (event) {
       case PointerScrollEvent(:final scrollDelta, :final localPosition):
-        _zoomBy(-scrollDelta.dy / 300, anchor: localPosition);
+        // Match MapLibre's wheel rate (~0.22–0.25 levels/notch) and gently
+        // absorb leftover wheel momentum right after zooming out from MapLibre
+        // so the globe never leaps multiple levels to minZoom.
+        var delta = (-scrollDelta.dy / 480).clamp(-0.28, 0.28);
+        final outAt = _handoverOutAt;
+        if (outAt != null &&
+            DateTime.now().difference(outAt) <
+                const Duration(milliseconds: 220)) {
+          delta *= 0.45;
+        }
+        _zoomBy(delta, anchor: localPosition);
       case PointerScaleEvent(:final scale, :final localPosition):
         if (scale > 0) {
-          _zoomBy(math.log(scale) / math.ln2, anchor: localPosition);
+          _zoomBy(
+            (math.log(scale) / math.ln2).clamp(-0.35, 0.35),
+            anchor: localPosition,
+          );
         }
       default:
         return;

@@ -32,7 +32,7 @@ class MapLibreCloseupController {
 
   void _onPaused() => setMapPaused(paused.value);
 
-  static const Duration fadeDuration = Duration(milliseconds: 620);
+  static const Duration fadeDuration = Duration(milliseconds: 300);
 
   /// Steeper on the web, towards the horizon (the terrain and sky are
   /// there); MapLibre Native keeps a lighter view.
@@ -289,15 +289,17 @@ class MapLibreCloseupController {
     if (controller == null || _settling || _disposed) return;
     _settling = true;
     final current = controller.camera ?? controller.getCamera();
-    final level = current.pitch < 0.8 && current.bearing.abs() < 0.8;
+    final level = fromStreet
+        ? (current.pitch < 0.8 && current.bearing.abs() < 0.8)
+        : current.pitch < 3.0;
     final handover = AuroraMapStyle.toMapLibreZoom(
-      _handoverZoom - 0.25,
+      _handoverZoom - 0.12,
       current.center.lat,
     );
     final rise = math.max(0.0, current.zoom - handover);
     if (!level || (fromStreet && rise > 0.05)) {
       // Longer the higher it has to climb: ~1.5 s from the street.
-      final ms = fromStreet ? (420 + 130 * rise).clamp(520, 1600).round() : 520;
+      final ms = fromStreet ? (420 + 130 * rise).clamp(520, 1600).round() : 320;
       await controller.animateCamera(
         CameraUpdate.position(
           pitch: 0,
@@ -345,11 +347,13 @@ class MapLibreCloseupController {
   void _exit(GeoPoint center, double spaceZoom) {
     _flying = false;
     unawaited(_controller?.stopCamera());
-    _setActive(false);
+    // Sync the globe camera BEFORE flipping active/covered so the very first
+    // visible globe frame aligns pixel-for-pixel at the exact exit zoom.
     _camera.value = GlobeCamera(
       center: GeoPoint(center.latitude, _wrap(center.longitude)),
       zoom: spaceZoom.clamp(GlobeCamera.minZoom, _handoverZoom - 0.08),
     );
+    _setActive(false);
   }
 
   void setPaused(bool value) {
@@ -414,9 +418,26 @@ class MapLibreCloseupController {
     if (controller == null || !active.value || _settling || _disposed) return;
     final cam = controller.camera ?? controller.getCamera();
     final target = (cam.zoom + delta).clamp(1.0, 19.0);
-    // The − button or key past the handover zoom: back to the globe.
-    if (AuroraMapStyle.toSpaceZoom(target, cam.center.lat) <
-        _handoverZoom - 0.08) {
+    // The − button or key past the handover zoom: ease smoothly into the globe.
+    if (delta < 0 &&
+        AuroraMapStyle.toSpaceZoom(target, cam.center.lat) <
+            _handoverZoom - 0.08) {
+      final currentSpace = AuroraMapStyle.toSpaceZoom(cam.zoom, cam.center.lat);
+      if (currentSpace > _handoverZoom + 0.15) {
+        final edge = AuroraMapStyle.toMapLibreZoom(
+          _handoverZoom - 0.12,
+          cam.center.lat,
+        );
+        unawaited(
+          controller.animateCamera(
+            CameraUpdate.position(zoom: edge),
+            animation: const CameraAnimation.ease(
+              duration: Duration(milliseconds: 300),
+            ),
+          ),
+        );
+        return;
+      }
       unawaited(_settleAndExit());
       return;
     }

@@ -13,21 +13,21 @@
 // moved left out). A tile's pixels are then corrected with those of the four
 // nearest cells, blended smoothly, so no cell or tile edge shows. Zoom 9 gets
 // half of the correction, zoom 8 and below none: the far steps stay small.
-// Checked on twelve regions (Tanzania, Lithuania, Sahara, Amazon, …): the
-// colour difference at the line drops from 22 to 7 levels on average.
 //
-// The work runs in a worker. Where pixels cannot be read exactly (no
-// VideoFrame and a distorted canvas, see aurora_terrain.js) tiles pass
-// through untouched.
+// Measured cells persist in localStorage so revisited regions calibrate in
+// 0 ms with 0 extra HTTP requests; background cell samples fetch at low
+// priority so visible tiles never wait, and stale tile corrections abort on
+// rapid zoom.
 (function () {
   'use strict';
 
   var PREFIX = 'aurora-sat://';
+  var STORAGE_KEY = 'aurora_sat_cells_v1';
   var CELL_Z = 8;
   var SAMPLE_Z = 12;
   var SAMPLES = 3; // per side: 9 samples a cell
-  var CELL_JOBS = 3; // cells measured at once
-  var MAX_CELLS = 600;
+  var CELL_JOBS = 2; // background cells measured at once (low priority)
+  var MAX_CELLS = 400;
 
   // ------------------------------------------------------------ worker
   var WORKER_SRC = '(' + function () {
@@ -82,13 +82,18 @@
     }
 
     /// {w, h, px: RGBA bytes} of the tile at [url].
-    function pixels(url) {
-      return fetch(url, { credentials: 'same-origin' }).then(function (res) {
+    function pixels(url, signal, lowPriority) {
+      var init = { credentials: 'same-origin' };
+      if (signal) init.signal = signal;
+      if (lowPriority) init.priority = 'low';
+      return fetch(url, init).then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.blob();
       }).then(function (blob) {
+        if (signal && signal.aborted) throw new DOMException('aborted', 'AbortError');
         return createImageBitmap(blob);
       }).then(function (bitmap) {
+        if (signal && signal.aborted) { bitmap.close(); throw new DOMException('aborted', 'AbortError'); }
         return read(bitmap).then(function (px) {
           var out = { w: bitmap.width, h: bitmap.height, px: px };
           bitmap.close();
@@ -100,8 +105,8 @@
     /// Gain and offset per channel taking the mosaic to the photos of one
     /// cell: {ok, g: [r, g, b], o: [r, g, b]}.
     function measureCell(msg) {
-      var jobs = [pixels(msg.lo)].concat(msg.hi.map(function (s) {
-        return pixels(s.url).catch(function () { return null; });
+      var jobs = [pixels(msg.lo, null, true)].concat(msg.hi.map(function (s) {
+        return pixels(s.url, null, true).catch(function () { return null; });
       }));
       return Promise.all(jobs).then(function (all) {
         var lo = all[0], blk = msg.block;
@@ -127,8 +132,6 @@
         }
         var n = L.length / 3;
         if (n < msg.minPairs) return { ok: false };
-        // Pairs far off the usual brightness step (a cloud, a coast that
-        // moved, a new reservoir) are left out.
         var d = new Float32Array(n);
         for (var k = 0; k < n; k++) {
           d[k] = (H[3 * k] + H[3 * k + 1] + H[3 * k + 2] - L[3 * k] - L[3 * k + 1] - L[3 * k + 2]) / 3;
@@ -156,34 +159,52 @@
       });
     }
 
-    /// The tile with each pixel corrected by the four nearest cells.
-    function correctTile(msg) {
-      return pixels(msg.url).then(function (t) {
+    /// The tile with each pixel corrected by the four nearest cells (scalar-hoisted).
+    function correctTile(msg, signal) {
+      return pixels(msg.url, signal, false).then(function (t) {
+        if (signal && signal.aborted) throw new DOMException('aborted', 'AbortError');
         var f = msg.field, s = msg.strength, cells = f.cells;
         var w = t.w, h = t.h, px = t.px;
-        var ok = [], G = [], O = [];
-        for (var c = 0; c < 4; c++) {
-          var cell = cells[c];
-          ok.push(cell && cell.ok ? 1 : 0);
-          G.push(cell && cell.ok ? cell.g : [1, 1, 1]);
-          O.push(cell && cell.ok ? cell.o : [0, 0, 0]);
-        }
-        if (ok[0] + ok[1] + ok[2] + ok[3] > 0) {
+        var c0 = cells[0], c1 = cells[1], c2 = cells[2], c3 = cells[3];
+        var ok0 = c0 && c0.ok ? 1 : 0, ok1 = c1 && c1.ok ? 1 : 0;
+        var ok2 = c2 && c2.ok ? 1 : 0, ok3 = c3 && c3.ok ? 1 : 0;
+        if (ok0 + ok1 + ok2 + ok3 > 0) {
+          var g0r = ok0 ? c0.g[0] : 1, g0g = ok0 ? c0.g[1] : 1, g0b = ok0 ? c0.g[2] : 1;
+          var g1r = ok1 ? c1.g[0] : 1, g1g = ok1 ? c1.g[1] : 1, g1b = ok1 ? c1.g[2] : 1;
+          var g2r = ok2 ? c2.g[0] : 1, g2g = ok2 ? c2.g[1] : 1, g2b = ok2 ? c2.g[2] : 1;
+          var g3r = ok3 ? c3.g[0] : 1, g3g = ok3 ? c3.g[1] : 1, g3b = ok3 ? c3.g[2] : 1;
+          var o0r = ok0 ? c0.o[0] : 0, o0g = ok0 ? c0.o[1] : 0, o0b = ok0 ? c0.o[2] : 0;
+          var o1r = ok1 ? c1.o[0] : 0, o1g = ok1 ? c1.o[1] : 0, o1b = ok1 ? c1.o[2] : 0;
+          var o2r = ok2 ? c2.o[0] : 0, o2g = ok2 ? c2.o[1] : 0, o2b = ok2 ? c2.o[2] : 0;
+          var o3r = ok3 ? c3.o[0] : 0, o3g = ok3 ? c3.o[1] : 0, o3b = ok3 ? c3.o[2] : 0;
+          var invN = 1 / f.n, invW = 1 / w, invH = 1 / h;
+          var fx0 = f.x, fy0 = f.y, a0 = f.a0, b0 = f.b0;
+          var oneMinusS = 1 - s;
           for (var y = 0; y < h; y++) {
-            var fv = Math.max(0, Math.min(1, (f.y + (y + 0.5) / h) / f.n - 0.5 - f.b0));
+            var fv = (fy0 + (y + 0.5) * invH) * invN - 0.5 - b0;
+            if (fv < 0) fv = 0; else if (fv > 1) fv = 1;
+            var ifv = 1 - fv;
+            var row = y * w * 4;
             for (var x = 0; x < w; x++) {
-              var fu = Math.max(0, Math.min(1, (f.x + (x + 0.5) / w) / f.n - 0.5 - f.a0));
-              var w0 = (1 - fu) * (1 - fv) * ok[0], w1 = fu * (1 - fv) * ok[1];
-              var w2 = (1 - fu) * fv * ok[2], w3 = fu * fv * ok[3];
+              var fu = (fx0 + (x + 0.5) * invW) * invN - 0.5 - a0;
+              if (fu < 0) fu = 0; else if (fu > 1) fu = 1;
+              var ifu = 1 - fu;
+              var w0 = ifu * ifv * ok0, w1 = fu * ifv * ok1;
+              var w2 = ifu * fv * ok2, w3 = fu * fv * ok3;
               var sum = w0 + w1 + w2 + w3;
               if (sum <= 0) continue;
-              w0 /= sum; w1 /= sum; w2 /= sum; w3 /= sum;
-              var i = (y * w + x) * 4;
-              for (c = 0; c < 3; c++) {
-                var g = w0 * G[0][c] + w1 * G[1][c] + w2 * G[2][c] + w3 * G[3][c];
-                var o = w0 * O[0][c] + w1 * O[1][c] + w2 * O[2][c] + w3 * O[3][c];
-                px[i + c] = (1 + s * (g - 1)) * px[i + c] + s * o;
-              }
+              var invSum = 1 / sum;
+              w0 *= invSum; w1 *= invSum; w2 *= invSum; w3 *= invSum;
+              var i = row + x * 4;
+              var gr = w0 * g0r + w1 * g1r + w2 * g2r + w3 * g3r;
+              var gg = w0 * g0g + w1 * g1g + w2 * g2g + w3 * g3g;
+              var gb = w0 * g0b + w1 * g1b + w2 * g2b + w3 * g3b;
+              var or = w0 * o0r + w1 * o1r + w2 * o2r + w3 * o3r;
+              var og = w0 * o0g + w1 * o1g + w2 * o2g + w3 * o3g;
+              var ob = w0 * o0b + w1 * o1b + w2 * o2b + w3 * o3b;
+              px[i] = (oneMinusS + s * gr) * px[i] + s * or;
+              px[i + 1] = (oneMinusS + s * gg) * px[i + 1] + s * og;
+              px[i + 2] = (oneMinusS + s * gb) * px[i + 2] + s * ob;
             }
           }
         }
@@ -191,20 +212,39 @@
       });
     }
 
+    var aborts = new Map();
+
     self.onmessage = function (e) {
       var msg = e.data;
-      var job = msg.type === 'cell' ? measureCell(msg) : correctTile(msg);
+      if (msg.type === 'abort') {
+        var ac = aborts.get(msg.id);
+        if (ac) {
+          aborts.delete(msg.id);
+          try { ac.abort(); } catch (err) { /* already aborted */ }
+        }
+        return;
+      }
+      var ctrl = msg.type === 'tile' && typeof AbortController !== 'undefined' ? new AbortController() : null;
+      if (ctrl) aborts.set(msg.id, ctrl);
+      var job = msg.type === 'cell' ? measureCell(msg) : correctTile(msg, ctrl ? ctrl.signal : null);
       job.then(function (result) {
+        if (ctrl) aborts.delete(msg.id);
+        if (ctrl && ctrl.signal.aborted) {
+          if (result && result.close) result.close();
+          return;
+        }
         if (msg.type === 'cell') self.postMessage({ id: msg.id, result: result });
         else self.postMessage({ id: msg.id, image: result }, [result]);
       }).catch(function (err) {
+        if (ctrl) aborts.delete(msg.id);
+        if (err && err.name === 'AbortError') return;
         self.postMessage({ id: msg.id, error: String(err && err.message || err) });
       });
     };
   } + ')();';
 
   var workers = null;
-  var rr = 0;
+  var tileRR = 0;
   var nextId = 1;
   var pending = new Map();
 
@@ -221,8 +261,12 @@
         var w = new Worker(src);
         w.onmessage = function (e) {
           var job = pending.get(e.data.id);
-          if (!job) return;
+          if (!job) {
+            if (e.data.image && e.data.image.close) e.data.image.close();
+            return;
+          }
           pending.delete(e.data.id);
+          if (job.cleanup) job.cleanup();
           if (e.data.error) job.reject(new Error(e.data.error)); else job.resolve(e.data);
         };
         workers.push(w);
@@ -236,21 +280,40 @@
   function getWorker(preferTile) {
     var pool = ensureWorkers();
     if (!pool) return false;
-    // Keep worker[0] dedicated for visible tile corrections while background
-    // cell calibrations use the remaining workers so visible tiles never wait.
+    // Dedicate the last worker to low-priority cell calibrations and spread
+    // visible tile corrections across all remaining workers.
     if (pool.length >= 2) {
-      if (preferTile) return pool[0];
-      return pool[1 + ((rr++) % (pool.length - 1))];
+      if (preferTile) {
+        var tileCount = pool.length - 1;
+        return pool[(tileRR++) % tileCount];
+      }
+      return pool[pool.length - 1];
     }
     return pool[0];
   }
 
-  function run(msg) {
+  function run(msg, abortController) {
+    if (abortController && abortController.signal && abortController.signal.aborted) {
+      return Promise.reject(new DOMException('aborted', 'AbortError'));
+    }
     var w = getWorker(msg.type === 'tile');
     if (!w) return Promise.reject(new Error('no worker'));
     return new Promise(function (resolve, reject) {
-      msg.id = nextId++;
-      pending.set(msg.id, { resolve: resolve, reject: reject });
+      var id = nextId++;
+      msg.id = id;
+      var signal = abortController && abortController.signal;
+      var cleanup = null;
+      if (signal && msg.type === 'tile') {
+        var onAbort = function () {
+          if (!pending.has(id)) return;
+          pending.delete(id);
+          w.postMessage({ type: 'abort', id: id });
+          reject(new DOMException('aborted', 'AbortError'));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        cleanup = function () { signal.removeEventListener('abort', onAbort); };
+      }
+      pending.set(id, { resolve: resolve, reject: reject, cleanup: cleanup });
       w.postMessage(msg);
     });
   }
@@ -258,8 +321,43 @@
   // ------------------------------------------------------------- cells
   var template = null; // https://…/tile/{z}/{y}/{x}…
   var cells = new Map(); // 'a/b' → Promise<{ok, g, o}>
+  var saved = Object.create(null); // persisted compact map: 'a/b' → [g0,g1,g2,o0,o1,o2]
+  var saveTimer = null;
   var queue = [];
   var active = 0;
+
+  function loadPersisted() {
+    try {
+      var raw = globalThis.localStorage && localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
+      var keys = Object.keys(parsed);
+      for (var i = 0; i < keys.length && i < MAX_CELLS; i++) {
+        var k = keys[i], v = parsed[k];
+        if (!Array.isArray(v) || v.length !== 6) continue;
+        saved[k] = v;
+        cells.set(k, Promise.resolve({ ok: true, g: [v[0], v[1], v[2]], o: [v[3], v[4], v[5]] }));
+      }
+    } catch (e) { /* private mode or unavailable */ }
+  }
+
+  function scheduleSave() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      try {
+        if (!globalThis.localStorage) return;
+        var keys = Object.keys(saved);
+        if (keys.length > MAX_CELLS) {
+          for (var i = 0; i < keys.length - MAX_CELLS; i++) delete saved[keys[i]];
+        }
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+      } catch (e) { /* quota exceeded or private mode */ }
+    }, 1500);
+  }
+
+  function r3(v) { return Math.round(v * 1000) / 1000; }
 
   function fill(z, x, y) {
     return template.replace('{z}', z).replace('{x}', x).replace('{y}', y);
@@ -272,13 +370,20 @@
       run(job.msg).then(function (r) { return r.result; }, function () { return { ok: false }; })
         .then(function (job, result) {
           active--;
+          if (result && result.ok && job.key) {
+            saved[job.key] = [
+              r3(result.g[0]), r3(result.g[1]), r3(result.g[2]),
+              r3(result.o[0]), r3(result.o[1]), r3(result.o[2]),
+            ];
+            scheduleSave();
+          }
           job.resolve(result);
           pump();
         }.bind(null, job));
     }
   }
 
-  /// Colour correction of zoom-8 cell (a, b), measured once.
+  /// Colour correction of zoom-8 cell (a, b), measured once (or loaded from cache).
   function cell(a, b) {
     var n = 1 << CELL_Z;
     a = ((a % n) + n) % n;
@@ -297,6 +402,7 @@
     var block = 256 / k;
     var p = new Promise(function (resolve) {
       queue.push({
+        key: key,
         resolve: resolve,
         msg: { type: 'cell', lo: fill(CELL_Z, a, b), hi: hi, block: block, minPairs: SAMPLES * SAMPLES * block * block / 4 },
       });
@@ -336,25 +442,25 @@
     var m = /\/tile\/(\d+)\/(\d+)\/(\d+)/.exec(url);
     var z = m ? +m[1] : -1;
     var s = m ? strength(z) : 0;
-    if (s <= 0 || !getWorker()) return plain(url, abortController);
+    if (s <= 0 || !getWorker(true)) return plain(url, abortController);
     var y = +m[2], x = +m[3];
     return field(z, x, y).then(function (f) {
       if (abortController && abortController.signal.aborted) throw new DOMException('aborted', 'AbortError');
-      return run({ type: 'tile', url: url, field: f, strength: s });
+      return run({ type: 'tile', url: url, field: f, strength: s }, abortController);
     }).then(function (r) {
       return { data: r.image };
     }, function (err) {
       var msg = String(err && err.message || err);
-      // A missing tile stays missing; anything else gets the plain tile.
+      // A missing or aborted tile stays missing/aborted; anything else gets the plain tile.
       if (err && err.name === 'AbortError') throw err;
       if (msg.indexOf('HTTP ') === 0) throw err;
       return plain(url, abortController);
     });
   }
 
-  /// Starts measuring the cells around a place (ahead of a flight).
+  /// Starts measuring the cells around a place (ahead of a flight or zoom-in).
   function warm(lng, lat) {
-    if (!template || !getWorker()) return;
+    if (!template || !getWorker(false)) return;
     var n = 1 << CELL_Z;
     var sn = Math.sin(Math.max(-85, Math.min(85, lat)) * Math.PI / 180);
     var u = (lng + 180) / 360 * n - 0.5;
@@ -363,16 +469,28 @@
     for (var db = 0; db <= 1; db++) for (var da = 0; da <= 1; da++) cell(a + da, b + db);
   }
 
+  /// Pre-warms the z8 calibration cells around the map's centre as soon as the
+  /// user enters regional zoom (z5.5–11.5), so z9–11 tiles are instant.
+  function warmView(map) {
+    if (!map || !template) return;
+    var z = map.getZoom();
+    if (z < 5.5 || z > 11.5) return;
+    var c = map.getCenter();
+    warm(c.lng, c.lat);
+  }
+
   globalThis.AuroraImagery = {
     /// Registers the protocol for an Esri-style template ({z}/{y}/{x}).
     install: function (tilesTemplate) {
       if (template) return;
       template = tilesTemplate;
+      loadPersisted();
       maplibregl.addProtocol('aurora-sat', protocol);
     },
     /// The style's tile URL for a https template.
     url: function (tilesTemplate) { return tilesTemplate.replace(/^https:\/\//, PREFIX); },
     warm: warm,
+    warmView: warmView,
     /// Debug: the measured correction of a cell.
     _cell: function (a, b) { return cell(a, b); },
   };

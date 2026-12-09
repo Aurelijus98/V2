@@ -6,8 +6,8 @@
 // elevation tile is therefore "opened" (a minimum then a maximum filter
 // over ~110 m): bumps narrower than that, buildings and city blocks,
 // disappear, while hills, valleys and mountain slopes keep their shape.
-// The work runs in a worker; MapLibre receives the result as an
-// ImageBitmap.
+// The work runs in a worker pool using an exact O(1)-per-pixel monotonic
+// deque filter (zero GC churn, abort-aware); MapLibre receives an ImageBitmap.
 //
 // Pixels are never read back through a canvas where the browser distorts
 // canvas reads against fingerprinting (Brave, Firefox resistFingerprinting):
@@ -23,7 +23,7 @@
   'use strict';
 
   var PREFIX = 'aurora-dem://';
-  var CACHE_TILES = 40;
+  var CACHE_TILES = 48;
   var EARTH = 40075016.686;
 
   // ------------------------------------------------------------ worker
@@ -81,29 +81,50 @@
       return readVideoFrame(bitmap).catch(canvas);
     }
 
+    // Reusable per-worker scratch buffers so tiles create near-zero GC churn.
+    var sLen = 0, sSide = 0;
+    var sElev = null, sTmp = null, sOut = null, sDq = null;
+    var sV9 = new Float32Array(9);
+    function ensureScratch(w, h) {
+      var len = w * h, side = w > h ? w : h;
+      if (len > sLen) {
+        sLen = len;
+        sElev = new Float32Array(len);
+        sTmp = new Float32Array(len);
+        sOut = new Float32Array(len);
+      }
+      if (side > sSide) {
+        sSide = side;
+        sDq = new Int32Array(side);
+      }
+    }
+
     /// Single-pixel spikes and pits (a bad sample, or any read noise left)
     /// become the median of their 3×3 neighbourhood.
-    function despike(e, w, h) {
-      var out = new Float32Array(e);
-      var v = new Float32Array(9);
+    function despike(e, out, w, h) {
+      var v = sV9;
+      var len = w * h;
+      for (var i = 0; i < len; i++) out[i] = e[i];
       for (var y = 0; y < h; y++) {
+        var ym = y > 0 ? (y - 1) * w : 0;
+        var y0 = y * w;
+        var yp = y + 1 < h ? (y + 1) * w : (h - 1) * w;
         for (var x = 0; x < w; x++) {
-          var c = e[y * w + x];
-          // Cheap test first: only a value outside all its neighbours.
-          var lo = Infinity, hi = -Infinity, k = 0;
-          for (var dy = -1; dy <= 1; dy++) {
-            var yy = Math.min(h - 1, Math.max(0, y + dy)) * w;
-            for (var dx = -1; dx <= 1; dx++) {
-              var n = e[yy + Math.min(w - 1, Math.max(0, x + dx))];
-              v[k++] = n;
-              if (dx === 0 && dy === 0) continue;
-              if (n < lo) lo = n;
-              if (n > hi) hi = n;
-            }
-          }
+          var c = e[y0 + x];
+          var xm = x > 0 ? x - 1 : 0;
+          var xp = x + 1 < w ? x + 1 : w - 1;
+          var n0 = e[ym + xm], n1 = e[ym + x], n2 = e[ym + xp];
+          var n3 = e[y0 + xm],                  n5 = e[y0 + xp];
+          var n6 = e[yp + xm], n7 = e[yp + x], n8 = e[yp + xp];
+          var lo = n0 < n1 ? n0 : n1; if (n2 < lo) lo = n2; if (n3 < lo) lo = n3;
+          if (n5 < lo) lo = n5; if (n6 < lo) lo = n6; if (n7 < lo) lo = n7; if (n8 < lo) lo = n8;
+          var hi = n0 > n1 ? n0 : n1; if (n2 > hi) hi = n2; if (n3 > hi) hi = n3;
+          if (n5 > hi) hi = n5; if (n6 > hi) hi = n6; if (n7 > hi) hi = n7; if (n8 > hi) hi = n8;
           if (c <= hi + 60 && c >= lo - 60) continue;
+          v[0] = n0; v[1] = n1; v[2] = n2; v[3] = n3; v[4] = c;
+          v[5] = n5; v[6] = n6; v[7] = n7; v[8] = n8;
           v.sort();
-          out[y * w + x] = v[4];
+          out[y0 + x] = v[4];
         }
       }
       return out;
@@ -112,84 +133,173 @@
     function decode(bitmap, forceCanvas) {
       var w = bitmap.width, h = bitmap.height;
       return read(bitmap, forceCanvas).then(function (px) {
-        var elev = new Float32Array(w * h);
-        for (var i = 0, j = 0; i < elev.length; i++, j += 4) {
-          elev[i] = px[j] * 256 + px[j + 1] + px[j + 2] / 256 - 32768;
+        ensureScratch(w, h);
+        var len = w * h;
+        for (var i = 0, j = 0; i < len; i++, j += 4) {
+          sElev[i] = px[j] * 256 + px[j + 1] + px[j + 2] / 256 - 32768;
         }
-        return { w: w, h: h, elev: despike(elev, w, h) };
+        return { w: w, h: h, elev: despike(sElev, sOut, w, h) };
       });
     }
 
-    // Separable min (or max) filter over a (2r+1)² square.
-    function filter(src, w, h, r, isMax) {
-      var tmp = new Float32Array(src.length);
-      var out = new Float32Array(src.length);
-      var x, y, k, v, m;
-      for (y = 0; y < h; y++) {
-        var row = y * w;
-        for (x = 0; x < w; x++) {
-          m = src[row + x];
-          for (k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) {
-            v = src[row + k];
-            if (isMax ? v > m : v < m) m = v;
-          }
-          tmp[row + x] = m;
-        }
-      }
-      for (x = 0; x < w; x++) {
+    /// Exact O(1)-per-pixel separable min (or max) filter over a (2r+1)² square
+    /// via a monotonic deque — bit-identical to the naive loop, independent of r.
+    function filter(src, dst, w, h, r, isMax) {
+      var tmp = sTmp, dq = sDq;
+      var x, y, k, head, tail, add, rem, v;
+      var preW = r < w ? r : w;
+      if (isMax) {
         for (y = 0; y < h; y++) {
-          m = tmp[y * w + x];
-          for (k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) {
-            v = tmp[k * w + x];
-            if (isMax ? v > m : v < m) m = v;
+          var row = y * w;
+          head = 0; tail = 0;
+          for (k = 0; k < preW; k++) {
+            v = src[row + k];
+            while (tail > head && src[row + dq[tail - 1]] <= v) tail--;
+            dq[tail++] = k;
           }
-          out[y * w + x] = m;
+          for (x = 0; x < w; x++) {
+            add = x + r;
+            if (add < w) {
+              v = src[row + add];
+              while (tail > head && src[row + dq[tail - 1]] <= v) tail--;
+              dq[tail++] = add;
+            }
+            rem = x - r;
+            if (dq[head] < rem) head++;
+            tmp[row + x] = src[row + dq[head]];
+          }
+        }
+        var preH = r < h ? r : h;
+        for (x = 0; x < w; x++) {
+          head = 0; tail = 0;
+          for (k = 0; k < preH; k++) {
+            v = tmp[k * w + x];
+            while (tail > head && tmp[dq[tail - 1] * w + x] <= v) tail--;
+            dq[tail++] = k;
+          }
+          for (y = 0; y < h; y++) {
+            add = y + r;
+            if (add < h) {
+              v = tmp[add * w + x];
+              while (tail > head && tmp[dq[tail - 1] * w + x] <= v) tail--;
+              dq[tail++] = add;
+            }
+            rem = y - r;
+            if (dq[head] < rem) head++;
+            dst[y * w + x] = tmp[dq[head] * w + x];
+          }
+        }
+      } else {
+        for (y = 0; y < h; y++) {
+          var row0 = y * w;
+          head = 0; tail = 0;
+          for (k = 0; k < preW; k++) {
+            v = src[row0 + k];
+            while (tail > head && src[row0 + dq[tail - 1]] >= v) tail--;
+            dq[tail++] = k;
+          }
+          for (x = 0; x < w; x++) {
+            add = x + r;
+            if (add < w) {
+              v = src[row0 + add];
+              while (tail > head && src[row0 + dq[tail - 1]] >= v) tail--;
+              dq[tail++] = add;
+            }
+            rem = x - r;
+            if (dq[head] < rem) head++;
+            tmp[row0 + x] = src[row0 + dq[head]];
+          }
+        }
+        var preH0 = r < h ? r : h;
+        for (x = 0; x < w; x++) {
+          head = 0; tail = 0;
+          for (k = 0; k < preH0; k++) {
+            v = tmp[k * w + x];
+            while (tail > head && tmp[dq[tail - 1] * w + x] >= v) tail--;
+            dq[tail++] = k;
+          }
+          for (y = 0; y < h; y++) {
+            add = y + r;
+            if (add < h) {
+              v = tmp[add * w + x];
+              while (tail > head && tmp[dq[tail - 1] * w + x] >= v) tail--;
+              dq[tail++] = add;
+            }
+            rem = y - r;
+            if (dq[head] < rem) head++;
+            dst[y * w + x] = tmp[dq[head] * w + x];
+          }
         }
       }
-      return out;
+      return dst;
     }
+
+    var aborts = new Map();
 
     self.onmessage = function (e) {
       var msg = e.data;
-      fetch(msg.url).then(function (res) {
+      if (msg.type === 'abort') {
+        var ac = aborts.get(msg.id);
+        if (ac) {
+          aborts.delete(msg.id);
+          try { ac.abort(); } catch (err) { /* already aborted */ }
+        }
+        return;
+      }
+      var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      if (ctrl) aborts.set(msg.id, ctrl);
+      function aborted() { return ctrl && ctrl.signal.aborted; }
+      fetch(msg.url, { signal: ctrl ? ctrl.signal : undefined, priority: msg.encode ? 'auto' : 'low' }).then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.blob();
       }).then(function (blob) {
+        if (aborted()) throw new DOMException('aborted', 'AbortError');
         return createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
       }).then(function (bitmap) {
+        if (aborted()) { bitmap.close(); throw new DOMException('aborted', 'AbortError'); }
         return decode(bitmap, msg.forceCanvas).then(function (d) {
           bitmap.close();
           return d;
         }, function (err) { bitmap.close(); throw err; });
       }).then(function (d) {
+        if (aborted()) throw new DOMException('aborted', 'AbortError');
         var elev = d.elev;
+        var len = d.w * d.h;
         if (msg.radius > 0) {
-          elev = filter(filter(elev, d.w, d.h, msg.radius, false), d.w, d.h, msg.radius, true);
+          // d.elev is sOut; erode into sElev, then dilate back into sOut.
+          filter(elev, sElev, d.w, d.h, msg.radius, false);
+          elev = filter(sElev, sOut, d.w, d.h, msg.radius, true);
         }
-        var heights = new Int16Array(elev.length);
-        for (var i = 0; i < elev.length; i++) {
+        var heights = new Int16Array(len);
+        for (var i = 0; i < len; i++) {
           heights[i] = Math.max(-32768, Math.min(32767, Math.round(elev[i])));
         }
         if (!msg.encode) {
+          aborts.delete(msg.id);
           self.postMessage({ id: msg.id, w: d.w, h: d.h, heights: heights }, [heights.buffer]);
           return;
         }
         // Straight into an ImageBitmap: no canvas read, nothing to distort.
-        var px = new Uint8ClampedArray(d.w * d.h * 4);
-        for (var j = 0, p = 0; j < elev.length; j++, p += 4) {
-          var v = Math.max(0, Math.min(65535.996, elev[j] + 32768));
-          var whole = Math.floor(v);
+        var px = new Uint8ClampedArray(len * 4);
+        for (var j = 0, p = 0; j < len; j++, p += 4) {
+          var v = elev[j] + 32768;
+          if (v < 0) v = 0; else if (v > 65535.996) v = 65535.996;
+          var whole = v | 0;
           px[p] = whole >> 8;
           px[p + 1] = whole & 255;
-          px[p + 2] = Math.floor((v - whole) * 256);
+          px[p + 2] = ((v - whole) * 256) | 0;
           px[p + 3] = 255;
         }
         return createImageBitmap(new ImageData(px, d.w, d.h), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
           .then(function (image) {
+            aborts.delete(msg.id);
+            if (aborted()) { image.close(); return; }
             self.postMessage({ id: msg.id, w: d.w, h: d.h, heights: heights, image: image },
               [heights.buffer, image]);
           });
       }).catch(function (err) {
+        aborts.delete(msg.id);
+        if (err && err.name === 'AbortError') return;
         self.postMessage({ id: msg.id, error: String(err && err.message || err) });
       });
     };
@@ -210,14 +320,18 @@
         throw new Error('no OffscreenCanvas');
       }
       var url = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
-      var count = Math.max(2, Math.min(3, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+      var count = Math.max(2, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
       workers = [];
       for (var i = 0; i < count; i++) {
         var w = new Worker(url);
         w.onmessage = function (e) {
           var job = pending.get(e.data.id);
-          if (!job) return;
+          if (!job) {
+            if (e.data.image && e.data.image.close) e.data.image.close();
+            return;
+          }
           pending.delete(e.data.id);
+          if (job.cleanup) job.cleanup();
           if (e.data.error) job.reject(new Error(e.data.error)); else job.resolve(e.data);
         };
         workers.push(w);
@@ -228,12 +342,27 @@
     return workers ? workers[(rr++) % workers.length] : false;
   }
 
-  function run(url, radius, encode, forceCanvas) {
+  function run(url, radius, encode, forceCanvas, abortController) {
+    if (abortController && abortController.signal && abortController.signal.aborted) {
+      return Promise.reject(new DOMException('aborted', 'AbortError'));
+    }
     var w = getWorker();
     if (!w) return Promise.reject(new Error('no worker'));
     return new Promise(function (resolve, reject) {
       var id = nextId++;
-      pending.set(id, { resolve: resolve, reject: reject });
+      var signal = abortController && abortController.signal;
+      var cleanup = null;
+      if (signal) {
+        var onAbort = function () {
+          if (!pending.has(id)) return;
+          pending.delete(id);
+          w.postMessage({ type: 'abort', id: id });
+          reject(new DOMException('aborted', 'AbortError'));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        cleanup = function () { signal.removeEventListener('abort', onAbort); };
+      }
+      pending.set(id, { resolve: resolve, reject: reject, cleanup: cleanup });
       w.postMessage({ id: id, url: url, radius: radius, encode: encode, forceCanvas: !!forceCanvas });
     });
   }
@@ -242,6 +371,7 @@
   var template = null; // https://…/{z}/{x}/{y}.webp
   var tiles = new Map(); // 'z/x/y' → {w, h, heights} (filtered metres)
   var loading = new Map(); // 'z/x/y' → Promise
+  var activeProtocol = new Set(); // 'z/x/y' currently fetched by MapLibre
 
   /// Opening radius in pixels: ~55 m, none where pixels are coarse.
   function radiusFor(z, y) {
@@ -265,7 +395,7 @@
   /// Loads one tile into the height cache (no PNG): for the camera guard.
   function want(z, x, y) {
     var key = z + '/' + x + '/' + y;
-    if (tiles.has(key) || loading.has(key) || !template) return;
+    if (tiles.has(key) || loading.has(key) || activeProtocol.has(key) || !template) return;
     var p = run(fill(z, x, y), radiusFor(z, y), false).then(function (data) {
       remember(key, data);
     }).catch(function () {}).then(function () { loading.delete(key); });
@@ -273,17 +403,24 @@
   }
 
   /// MapLibre protocol: aurora-dem://host/{z}/{x}/{y}.webp
-  function protocol(params) {
+  function protocol(params, abortController) {
     var url = 'https://' + params.url.slice(PREFIX.length);
     var m = /\/(\d+)\/(\d+)\/(\d+)\.[a-z]+(\?|$)/.exec(url);
     var z = m ? +m[1] : 0, x = m ? +m[2] : 0, y = m ? +m[3] : 0;
-    return run(url, m ? radiusFor(z, y) : 0, true).then(function (data) {
-      if (m) remember(z + '/' + x + '/' + y, data);
+    var key = m ? z + '/' + x + '/' + y : null;
+    if (key) activeProtocol.add(key);
+    return run(url, m ? radiusFor(z, y) : 0, true, false, abortController).then(function (data) {
+      if (key) {
+        activeProtocol.delete(key);
+        remember(key, data);
+      }
       return { data: data.image };
-    }, function () {
+    }, function (err) {
+      if (key) activeProtocol.delete(key);
+      if (err && err.name === 'AbortError') throw err;
       // No worker, or no way to read pixels exactly: the original tile
       // (MapLibre reads it safely itself) still gives terrain.
-      return fetch(url).then(function (res) {
+      return fetch(url, { signal: abortController && abortController.signal }).then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.arrayBuffer();
       }).then(function (buffer) { return { data: buffer }; });
@@ -291,8 +428,8 @@
   }
 
   /// Filtered ground height (metres, no exaggeration) or NaN if unknown.
-  /// Starts loading the tile at [z] when it is missing.
-  function sample(lng, lat, z) {
+  /// Starts loading the tile at [z] when it is missing unless [noFetch] is set.
+  function sample(lng, lat, z, noFetch) {
     z = Math.max(0, Math.min(12, Math.floor(z)));
     var sn = Math.sin(Math.max(-85, Math.min(85, lat)) * Math.PI / 180);
     var mx = (lng + 180) / 360;
@@ -303,7 +440,7 @@
       var x = Math.floor(fx), y = Math.floor(fy);
       if (x < 0 || y < 0 || x >= n || y >= n) continue;
       var t = tiles.get(zz + '/' + x + '/' + y);
-      if (zz === z && !t) want(zz, x, y);
+      if (zz === z && !t && !noFetch) want(zz, x, y);
       if (!t) continue;
       var px = Math.max(0, Math.min(t.w - 1.001, (fx - x) * t.w - 0.5));
       var py = Math.max(0, Math.min(t.h - 1.001, (fy - y) * t.h - 0.5));

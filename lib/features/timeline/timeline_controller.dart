@@ -330,7 +330,7 @@ class TimelineController extends Notifier<TimelineState> {
     );
   }
 
-  /// Reuses [previous] unless the local date, zone or place (> ~1 km) changed.
+  /// Reuses [previous] unless the local date, zone or place (> ~38 km) changed.
   SolarDay _solarDay(
     GeoPoint focus,
     TimeZoneInfo zone,
@@ -341,7 +341,7 @@ class TimelineController extends Notifier<TimelineState> {
     if (previous != null &&
         previous.date == date &&
         previous.zoneId == zone.id &&
-        previous.anchor.angularDistanceTo(focus) < 0.01) {
+        previous.anchor.angularDistanceTo(focus) < 0.35) {
       return previous;
     }
     return buildSolarDay(focus, zone, date);

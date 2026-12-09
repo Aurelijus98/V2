@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,28 +21,38 @@ class LiveButton extends ConsumerStatefulWidget {
 
 class _LiveButtonState extends ConsumerState<LiveButton>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  );
+  AnimationController? _pulse;
 
   @override
   void initState() {
     super.initState();
-    if (ref.read(timelineControllerProvider).isLive) _pulse.repeat();
+    // On Web (Skwasm + HTML PlatformView), a perpetual 60-144 FPS AnimationController
+    // in the Flutter overlay forces full-screen WebGL2 overlay swaps on top of
+    // MapLibre every single frame. Keep the crisp live glow static on Web so
+    // Flutter stays at 0 FPS during map zoom/pan, and keep the pulse on Native.
+    if (!kIsWeb) {
+      final controller = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1400),
+      );
+      _pulse = controller;
+      if (ref.read(timelineControllerProvider).isLive) controller.repeat();
+    }
   }
 
   @override
   void dispose() {
-    _pulse.dispose();
+    _pulse?.dispose();
     super.dispose();
   }
 
   void _syncPulse(bool live) {
+    final controller = _pulse;
+    if (controller == null) return;
     if (live) {
-      _pulse.repeat();
+      controller.repeat();
     } else {
-      _pulse
+      controller
         ..stop()
         ..value = 0;
     }
@@ -56,6 +67,8 @@ class _LiveButtonState extends ConsumerState<LiveButton>
       timelineControllerProvider.select((s) => s.isLive),
       (_, live) => _syncPulse(live),
     );
+
+    final pulse = _pulse;
 
     return Tooltip(
       message: isLive ? AuroraStrings.liveOnHint : AuroraStrings.liveOffHint,
@@ -76,15 +89,22 @@ class _LiveButtonState extends ConsumerState<LiveButton>
             RepaintBoundary(
               child: SizedBox.square(
                 dimension: 16,
-                child: AnimatedBuilder(
-                  animation: _pulse,
-                  builder: (context, _) => CustomPaint(
-                    painter: _PulsePainter(
-                      progress: _pulse.value,
-                      active: isLive,
-                    ),
-                  ),
-                ),
+                child: pulse == null
+                    ? CustomPaint(
+                        painter: _PulsePainter(
+                          progress: 0.35,
+                          active: isLive,
+                        ),
+                      )
+                    : AnimatedBuilder(
+                        animation: pulse,
+                        builder: (context, _) => CustomPaint(
+                          painter: _PulsePainter(
+                            progress: pulse.value,
+                            active: isLive,
+                          ),
+                        ),
+                      ),
               ),
             ),
             const SizedBox(width: 5),
