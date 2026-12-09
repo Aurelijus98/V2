@@ -1,0 +1,78 @@
+{
+  "$id": "https://aurelijus98.github.io/V2/schemas/veromaps-identity.v1.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VeroMaps identity",
+  "type": "object",
+  "properties": {
+    "traits": {
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "title": "E-mail",
+          "minLength": 3,
+          "maxLength": 320,
+          "ory.sh/kratos": {
+            "credentials": {
+              "password": {
+                "identifier": true
+              },
+              "code": {
+                "identifier": true,
+                "via": "email"
+              },
+              "passkey": {
+                "display_name": true
+              }
+            },
+            "verification": {
+              "via": "email"
+            },
+            "recovery": {
+              "via": "email"
+            }
+          }
+        },
+        "username": {
+          "type": "string",
+          "title": "Username",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "avatar": {
+          "type": "string",
+          "format": "uri",
+          "title": "Avatar URL",
+          "maxLength": 2048
+        },
+        "birthdate": {
+          "type": "string",
+          "format": "date",
+          "title": "Date of birth (YYYY-MM-DD)",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "terms_accepted_at": {
+          "type": "string",
+          "format": "date-time",
+          "title": "Terms accepted at (RFC 3339)"
+        },
+        "terms_version": {
+          "type": "string",
+          "title": "Accepted terms version",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "email",
+        "birthdate",
+        "terms_accepted_at",
+        "terms_version"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
