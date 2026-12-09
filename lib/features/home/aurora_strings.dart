@@ -1,6 +1,6 @@
 /// User-facing English copy for Aurora Globe.
 abstract final class AuroraStrings {
-  static const String appTitle = 'Aurora Globe';
+  static const String appTitle = 'VeroMaps – Map of Hidden Places';
 
   // Timeline & controls
   static const String live = 'LIVE';

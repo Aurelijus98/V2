@@ -1,4 +1,4 @@
-# Aurora Globe — Flutter (Impeller) + MapLibre Native
+# VeroMaps – Flutter (Impeller) + MapLibre Native
 
 Fotorealistinis 3D gaublys ir 3D miestų žemėlapis **Android APK, iOS ir Web** iš vienos Flutter kodo bazės, be jokio WebView ir be mokamų raktų.
 

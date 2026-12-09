@@ -5,7 +5,7 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Aurora Globe shows your precise position on the map and can follow it as you move.</string>
+	<string>VeroMaps shows your precise position on the map and can follow it as you move.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>The microphone is used for voice input in the place search.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Aurora Globe</string>
+	<string>VeroMaps</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

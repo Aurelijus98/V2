@@ -1,6 +1,6 @@
 {
-    "name": "Aurora Globe",
-    "short_name": "Aurora Globe",
+    "name": "VeroMaps – Map of Hidden Places",
+    "short_name": "VeroMaps",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#000000",
