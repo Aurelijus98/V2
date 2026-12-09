@@ -1,0 +1,178 @@
+# Ory Kratos config for VeroMaps (headless auth: the Flutter app talks to the native API flows).
+# Anything that differs per environment or is secret is injected by docker-compose from .env
+# using Kratos' env overrides (see docker-compose.yml and .env.example). The values below are
+# safe local-dev defaults only.
+version: v26.2.0
+
+dsn: memory # overridden by DSN env (PostgreSQL)
+
+serve:
+  public:
+    base_url: http://localhost:4433/ # SERVE_PUBLIC_BASE_URL
+    port: 4433
+    cors:
+      enabled: true
+      allowed_origins: # SERVE_PUBLIC_CORS_ALLOWED_ORIGINS (JSON array) overrides this
+        - http://localhost:4455
+        - https://aurelijus98.github.io
+      allowed_methods: [POST, GET, PUT, PATCH, DELETE, OPTIONS]
+      allowed_headers: [Authorization, Content-Type, Cookie, X-Session-Token]
+      exposed_headers: [Content-Type, Set-Cookie]
+      allow_credentials: true
+  admin:
+    base_url: http://kratos:4434/
+    port: 4434
+
+log:
+  level: info
+  format: text
+  leak_sensitive_values: false
+
+# secrets.cookie / secrets.cipher come from SECRETS_COOKIE / SECRETS_CIPHER (never committed).
+# cipher secret must be exactly 32 characters.
+
+identity:
+  default_schema_id: veromaps
+  schemas:
+    - id: veromaps
+      url: file:///etc/config/kratos/identity.schema.json
+
+session:
+  lifespan: 720h # 30 days; the app keeps the X-Session-Token in secure storage
+  earliest_possible_extend: 24h
+  cookie:
+    same_site: Lax
+
+hashers:
+  algorithm: bcrypt
+  bcrypt:
+    cost: 12
+
+selfservice:
+  # Used by browser flows only; native API flows ignore redirects.
+  default_browser_return_url: http://localhost:4455/
+  allowed_return_urls:
+    - http://localhost:4455
+    - https://aurelijus98.github.io/V2/
+
+  methods:
+    password:
+      enabled: true
+      config:
+        min_password_length: 8
+        haveibeenpwned_enabled: false # needs outbound internet; set true in production
+        identifier_similarity_check_enabled: true
+
+    # 6-digit e-mail code: passwordless login + registration, also used by verification/recovery.
+    code:
+      enabled: true
+      passwordless_enabled: true
+      config:
+        lifespan: 15m
+        max_submissions: 5
+        # Lets an existing user (e.g. password or Google) sign in with an e-mail code too.
+        missing_credential_fallback_enabled: true
+
+    # Passkeys (WebAuthn). Values come from env, see .env.example.
+    # NOTE: this is the relying party for BROWSER/WEB use. Android needs extra setup (README).
+    passkey:
+      enabled: true
+      config:
+        rp:
+          display_name: VeroMaps # SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_DISPLAY_NAME
+          id: localhost # SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_ID
+          origins: # SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_ORIGINS (JSON array)
+            - http://localhost:4455
+
+    # Google sign-in. For the native Flutter flow the app obtains a Google id_token with the
+    # Google SDK and submits it (method=oidc, provider=google, id_token, id_token_nonce) to the
+    # native /self-service/{login,registration}/api flow. No browser redirect is involved.
+    # client_id / client_secret are injected from GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET by
+    # docker-compose (SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS JSON), which replaces this list.
+    oidc:
+      enabled: true
+      config:
+        providers:
+          - id: google
+            provider: google
+            client_id: not-configured.apps.googleusercontent.com
+            client_secret: not-configured
+            mapper_url: file:///etc/config/kratos/oidc.google.jsonnet
+            scope: [email, profile]
+            # Add the Android client ID(s) here (via GOOGLE_ANDROID_CLIENT_ID) so id_tokens
+            # minted for the Android OAuth client are accepted too.
+            additional_id_token_audiences: []
+
+  flows:
+    error:
+      ui_url: http://localhost:4455/error
+
+    settings:
+      ui_url: http://localhost:4455/settings
+      privileged_session_max_age: 15m
+      required_aal: highest_available
+
+    logout:
+      after:
+        default_browser_return_url: http://localhost:4455/
+
+    login:
+      ui_url: http://localhost:4455/login
+      lifespan: 30m
+      style: unified # one request carries every method; simplest for a native app
+      after:
+        default_browser_return_url: http://localhost:4455/
+
+    registration:
+      ui_url: http://localhost:4455/registration
+      lifespan: 30m
+      style: unified
+      after:
+        default_browser_return_url: http://localhost:4455/
+        # Hooks are listed per method on purpose: in Kratos, "before the identity is saved"
+        # (pre-persist) hooks only run when configured per method, not under after.hooks.
+        # The age-gate web hook rejects birthdates under 16 (MIN_AGE) and must stay FIRST.
+        password:
+          hooks:
+            - &age_gate
+              hook: web_hook
+              config:
+                url: http://age-gate:8080/registration
+                method: POST
+                body: file:///etc/config/kratos/age-gate.jsonnet
+                can_interrupt: true
+            - hook: session # native API flow returns session_token right after sign-up
+        code:
+          hooks:
+            - *age_gate
+            - hook: session
+        oidc:
+          hooks:
+            - *age_gate
+            - hook: session
+        passkey:
+          hooks:
+            - *age_gate
+            - hook: session
+
+    verification:
+      enabled: true
+      use: code
+      ui_url: http://localhost:4455/verification
+      lifespan: 1h
+      notify_unknown_recipients: false
+
+    recovery:
+      enabled: true
+      use: code
+      ui_url: http://localhost:4455/recovery
+      lifespan: 1h
+      notify_unknown_recipients: false
+
+courier:
+  smtp:
+    # COURIER_SMTP_CONNECTION_URI (local: Mailpit, no TLS). Production example:
+    # smtps://USER:PASS@smtp.example.com:465
+    connection_uri: smtp://mailpit:1025/?disable_starttls=true
+    from_address: no-reply@veromaps.local # COURIER_SMTP_FROM_ADDRESS
+    from_name: VeroMaps # COURIER_SMTP_FROM_NAME

@@ -1,0 +1,98 @@
+# VeroMaps auth stack: Ory Kratos (headless) + PostgreSQL + Mailpit (local mail catcher)
+# + a tiny age-gate web hook. Local development only; see README for production.
+name: veromaps-auth
+
+x-kratos-env: &kratos-env
+  DSN: postgres://kratos:${POSTGRES_PASSWORD:?run ./init-env.sh first}@postgres:5432/kratos?sslmode=disable
+  SECRETS_COOKIE: '["${SECRETS_COOKIE:?}"]'
+  SECRETS_CIPHER: '["${SECRETS_CIPHER:?}"]'
+  SERVE_PUBLIC_BASE_URL: ${KRATOS_PUBLIC_URL:-http://localhost:4433/}
+  SERVE_PUBLIC_CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-["http://localhost:4455"]}
+  SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_ID: ${PASSKEY_RP_ID:-localhost}
+  SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_DISPLAY_NAME: ${PASSKEY_RP_DISPLAY_NAME:-VeroMaps}
+  SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_ORIGINS: ${PASSKEY_RP_ORIGINS:-["http://localhost:4455"]}
+  SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS: >-
+    [{"id":"google","provider":"google",
+    "client_id":"${GOOGLE_CLIENT_ID:-not-configured.apps.googleusercontent.com}",
+    "client_secret":"${GOOGLE_CLIENT_SECRET:-not-configured}",
+    "mapper_url":"file:///etc/config/kratos/oidc.google.jsonnet",
+    "scope":["email","profile"],
+    "additional_id_token_audiences":["${GOOGLE_ANDROID_CLIENT_ID:-not-configured-android.apps.googleusercontent.com}"]}]
+  COURIER_SMTP_CONNECTION_URI: ${COURIER_SMTP_CONNECTION_URI:-smtp://mailpit:1025/?disable_starttls=true}
+  COURIER_SMTP_FROM_ADDRESS: ${COURIER_SMTP_FROM_ADDRESS:-no-reply@veromaps.local}
+  COURIER_SMTP_FROM_NAME: ${COURIER_SMTP_FROM_NAME:-VeroMaps}
+  LOG_LEAK_SENSITIVE_VALUES: "false"
+
+x-kratos-config: &kratos-config
+  - ./kratos.yml:/etc/config/kratos/kratos.yml:ro
+  - ./identity.schema.json:/etc/config/kratos/identity.schema.json:ro
+  - ./oidc.google.jsonnet:/etc/config/kratos/oidc.google.jsonnet:ro
+  - ./age-gate.jsonnet:/etc/config/kratos/age-gate.jsonnet:ro
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: kratos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./init-env.sh first}
+      POSTGRES_DB: kratos
+    volumes:
+      - kratos-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kratos -d kratos"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  kratos-migrate:
+    image: oryd/kratos:v26.2.0
+    command: migrate sql -e --yes
+    environment: *kratos-env
+    volumes: *kratos-config
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  age-gate:
+    image: python:3.13-alpine
+    command: python /app/age_gate.py
+    environment:
+      MIN_AGE: ${MIN_AGE:-16}
+    volumes:
+      - ./age_gate.py:/app/age_gate.py:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  kratos:
+    image: oryd/kratos:v26.2.0
+    command: serve -c /etc/config/kratos/kratos.yml --watch-courier
+    # --dev is NOT used; local HTTP works because base_url is http://localhost.
+    environment: *kratos-env
+    volumes: *kratos-config
+    ports:
+      - "127.0.0.1:4433:4433" # public API (the Flutter app talks to this)
+      - "127.0.0.1:4434:4434" # admin API (never expose publicly)
+    depends_on:
+      kratos-migrate:
+        condition: service_completed_successfully
+      age-gate:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "127.0.0.1:8025:8025" # web UI + API
+      - "127.0.0.1:1025:1025" # SMTP
+    restart: unless-stopped
+
+volumes:
+  kratos-db:
