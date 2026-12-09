@@ -1,0 +1,14 @@
+{
+  "name": "v2-events",
+  "version": "1.0.0",
+  "private": true,
+  "description": "First-party analytics ingest for V2: validates batches and writes them to BigQuery.",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": { "@google-cloud/bigquery": "^8.1.0" }
+}

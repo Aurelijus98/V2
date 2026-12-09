@@ -1,0 +1,116 @@
+[
+ {
+  "name": "event_id",
+  "type": "STRING",
+  "mode": "REQUIRED",
+  "description": "Client-generated unique id; also used as the streaming insertId (best-effort dedupe)"
+ },
+ {
+  "name": "ts",
+  "type": "TIMESTAMP",
+  "mode": "REQUIRED",
+  "description": "Client event time (clamped to received_at if implausible)"
+ },
+ {
+  "name": "received_at",
+  "type": "TIMESTAMP",
+  "mode": "REQUIRED"
+ },
+ {
+  "name": "anon_id",
+  "type": "STRING",
+  "mode": "REQUIRED",
+  "description": "Random per device/browser id, no link to a person"
+ },
+ {
+  "name": "install_id",
+  "type": "STRING",
+  "description": "Android: random per install (reinstall = new). Web: null"
+ },
+ {
+  "name": "install_time",
+  "type": "TIMESTAMP",
+  "description": "When this install_id/anon_id was first created on the device"
+ },
+ {
+  "name": "session_id",
+  "type": "STRING"
+ },
+ {
+  "name": "name",
+  "type": "STRING",
+  "mode": "REQUIRED"
+ },
+ {
+  "name": "props",
+  "type": "JSON"
+ },
+ {
+  "name": "platform",
+  "type": "STRING"
+ },
+ {
+  "name": "app_version",
+  "type": "STRING"
+ },
+ {
+  "name": "screen_w",
+  "type": "INT64"
+ },
+ {
+  "name": "screen_h",
+  "type": "INT64"
+ },
+ {
+  "name": "density",
+  "type": "FLOAT64"
+ },
+ {
+  "name": "locale",
+  "type": "STRING"
+ },
+ {
+  "name": "tz",
+  "type": "STRING"
+ },
+ {
+  "name": "country",
+  "type": "STRING",
+  "description": "ISO-3166 alpha-2 from IP via an in-memory DB-IP lookup; the IP is never stored"
+ },
+ {
+  "name": "device_manufacturer",
+  "type": "STRING"
+ },
+ {
+  "name": "device_model",
+  "type": "STRING"
+ },
+ {
+  "name": "os_name",
+  "type": "STRING"
+ },
+ {
+  "name": "os_version",
+  "type": "STRING"
+ },
+ {
+  "name": "browser",
+  "type": "STRING"
+ },
+ {
+  "name": "is_bot",
+  "type": "BOOL",
+  "description": "Server-side verdict: any bot signal present"
+ },
+ {
+  "name": "bot_reason",
+  "type": "STRING",
+  "description": "Comma list: crawler_ua, headless, webdriver, datacenter_<provider>, event_rate, no_input, no_consent_interaction, instant_consent, no_ua"
+ },
+ {
+  "name": "traffic_type",
+  "type": "STRING",
+  "description": "human | bot | test (test = request carried the vm_test marker)"
+ }
+]
