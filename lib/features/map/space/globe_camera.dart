@@ -85,6 +85,40 @@ class GlobeCamera {
     return focalPoint(viewport, padding) + Offset(x * scale, -y * scale);
   }
 
+  /// Screen position of a point [distance] Earth radii from the Earth's
+  /// centre along [direction] (an object in space, e.g. the drawn Moon), and
+  /// its scale in logical px per Earth radius; null when behind the eye.
+  /// Mirrors the ray set-up in `shaders/earth.frag`.
+  ({Offset center, double pxPerRadius})? projectSpace(
+    Vec3 direction,
+    double distance,
+    Size viewport, {
+    EdgeInsets padding = EdgeInsets.zero,
+  }) {
+    final b = basis;
+    final d = cameraDistance(viewport);
+    final roZ = 1.0 + d / radius;
+    final depth = roZ - _dot(direction, b.up) * distance;
+    if (depth <= 0.05) return null;
+    final s = d / depth;
+    return (
+      center:
+          focalPoint(viewport, padding) +
+          Offset(
+            _dot(direction, b.east) * distance * s,
+            -_dot(direction, b.north) * distance * s,
+          ),
+      pxPerRadius: s,
+    );
+  }
+
+  /// Radius of the Earth's disc on screen (its perspective silhouette), px.
+  double discRadius(Size viewport) {
+    final d = cameraDistance(viewport);
+    final roZ = 1.0 + d / radius;
+    return d / math.sqrt(roZ * roZ - 1.0);
+  }
+
   /// Geographic point under [screenPoint], or null if outside the Earth disc.
   /// Mirrors the exact perspective ray-sphere intersection in `shaders/earth.frag`.
   GeoPoint? unproject(

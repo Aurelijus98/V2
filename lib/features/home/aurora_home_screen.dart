@@ -11,6 +11,7 @@ import '../../core/ui/measure_size.dart';
 import '../../core/ui/surface_panel.dart';
 import '../map/space_globe_view.dart';
 import '../map/widgets/attribution_button.dart';
+import '../moon/moon_panel.dart';
 import '../timeline/timeline_controller.dart';
 import '../timeline/widgets/timeline_bar.dart';
 import '../timeline/widgets/top_hud_bar.dart';
@@ -201,6 +202,16 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             ),
           ),
 
+          // The Moon panel: a card from the left on wide screens, a bottom
+          // sheet on phones.
+          _MoonPanelSlot(
+            top: _topExtent + _gap,
+            system: system,
+            margin: _margin,
+            intercept: _intercept,
+            bottomClearance: bottomControlsClearance + _gap + 182,
+          ),
+
           // Restore-UI pill when controls are hidden.
           Positioned(
             top: system.top + 10,
@@ -272,6 +283,72 @@ class _ZoomButtons extends ConsumerWidget {
           Container(width: 22, height: 0.8, color: AppColors.glassBorder),
           button(Icons.remove_rounded, AuroraStrings.zoomOut, -1),
         ],
+      ),
+    );
+  }
+}
+
+class _MoonPanelSlot extends ConsumerWidget {
+  const _MoonPanelSlot({
+    required this.top,
+    required this.system,
+    required this.margin,
+    required this.intercept,
+    required this.bottomClearance,
+  });
+
+  final double top;
+  final double bottomClearance;
+  final EdgeInsets system;
+  final double margin;
+  final Widget Function(Widget) intercept;
+
+  static const double _wide = 768;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (:open, :right) = ref.watch(moonPanelProvider);
+    final size = MediaQuery.sizeOf(context);
+    final compact = size.width < _wide;
+    final hidden = compact
+        ? const Offset(0, 1.08)
+        : Offset(right ? 1.12 : -1.12, 0);
+    final panel = IgnorePointer(
+      ignoring: !open,
+      child: AnimatedSlide(
+        offset: open ? Offset.zero : hidden,
+        duration: const Duration(milliseconds: 460),
+        curve: open ? Curves.easeOutQuint : Curves.easeInCubic,
+        child: AnimatedOpacity(
+          opacity: open ? 1 : 0,
+          duration: Duration(milliseconds: open ? 260 : 340),
+          curve: Curves.easeOut,
+          child: intercept(MoonPanel(compact: compact)),
+        ),
+      ),
+    );
+    if (compact) {
+      return Positioned(
+        left: system.left + 8,
+        right: system.right + 8,
+        bottom: system.bottom + 8,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: size.height * 0.78),
+          child: panel,
+        ),
+      );
+    }
+    // On the right it stops above the zoom controls.
+    return Positioned(
+      top: top,
+      left: right ? null : system.left + margin,
+      right: right ? system.right + margin : null,
+      width: 440,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: size.height - top - (right ? bottomClearance : 24),
+        ),
+        child: panel,
       ),
     );
   }

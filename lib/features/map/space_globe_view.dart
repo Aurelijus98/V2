@@ -16,6 +16,7 @@ import '../../core/geo/geo_point.dart';
 import '../../core/moon_calculator.dart';
 import '../../core/sun_calculator.dart';
 import '../../core/theme/app_theme.dart';
+import '../moon/moon_panel.dart';
 import '../timeline/timeline_controller.dart';
 import 'lighting/scene_lighting.dart';
 import 'map_scene_port.dart';
@@ -634,6 +635,10 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape && ref.read(moonPanelProvider).open) {
+      ref.read(moonPanelProvider.notifier).close();
+      return KeyEventResult.handled;
+    }
     final inCloseup = _closeup.active.value;
     void pan(Offset screen) {
       if (inCloseup) {
@@ -667,6 +672,40 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       return KeyEventResult.ignored;
     }
     return KeyEventResult.handled;
+  }
+
+  /// A tap on the drawn Moon slides its panel out; anywhere else closes it.
+  void _onTapUp(TapUpDetails details) {
+    final panel = ref.read(moonPanelProvider.notifier);
+    final moon = _moonUnder(details.localPosition);
+    if (moon != null) {
+      HapticFeedback.selectionClick();
+      panel.toggle(moonX: moon.dx, width: _viewportSize.width);
+    } else {
+      panel.close();
+    }
+  }
+
+  /// The drawn Moon's centre on screen if [point] is on it, else null.
+  Offset? _moonUnder(Offset point) {
+    if (_moon == null || _closeup.active.value || _viewportSize.isEmpty) {
+      return null;
+    }
+    final cam = _camera.value;
+    final padding = widget.ornamentInsets.value;
+    final at = cam.projectSpace(
+      _EarthPainter._sky(_instant.value).moon,
+      MoonScale.shownDistance,
+      _viewportSize,
+      padding: padding,
+    );
+    if (at == null) return null;
+    final r = MoonScale.radius * at.pxPerRadius;
+    if ((point - at.center).distance > math.max(r + 10, 26)) return null;
+    // The Earth is drawn over the Moon.
+    final globe = GlobeCamera.focalPoint(_viewportSize, padding);
+    if ((point - globe).distance <= cam.discRadius(_viewportSize)) return null;
+    return at.center;
   }
 
   void _onDoubleTapDown(TapDownDetails details) {
@@ -799,6 +838,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
                   onScaleStart: _onScaleStart,
                   onScaleUpdate: _onScaleUpdate,
                   onScaleEnd: _onScaleEnd,
+                  onTapUp: _onTapUp,
                   onDoubleTapDown: _onDoubleTapDown,
                   onDoubleTap: _onDoubleTap,
                   child: RepaintBoundary(

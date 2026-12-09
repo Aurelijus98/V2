@@ -76,7 +76,7 @@ const float SUN_E = 22.0;   // solar irradiance, scene units
 const int STEPS = 14;
 const float MOON_R = 0.272710;  // true radius, Earth radii
 const float MOON_SHOW = 16.0;   // drawn this far out (beyond the farthest eye)
-const float MOON_SHOW_R = 0.42; // and this big
+const float MOON_SHOW_R = MOON_R; // at its true size
 const float ECLIPSE_COS = 0.99956; // Sun–Moon within 1.7°: an eclipse is possible
 
 float hash12(vec2 p) {
