@@ -45,7 +45,6 @@ dependencies:
   # First-party analytics (lib/core/analytics): device model / OS for the
   # Android session_start and an own, backup-excluded prefs file for the ids.
   device_info_plus: ^13.3.0
-  shared_preferences: ^2.5.6
   shared_preferences_android: ^2.5.5
 
   # The user's own pins and parked car, kept on the device (web: localStorage).
