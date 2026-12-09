@@ -10,22 +10,20 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../../core/async/latest_only_runner.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/ui/surface_panel.dart';
 import '../home/aurora_strings.dart';
 import '../timeline/timeline_controller.dart';
 import 'photon_search.dart';
 
-/// HTTP client for Photon (overridable in tests).
+/// HTTP client for place search (overridable in tests).
 final photonClientProvider = Provider<http.Client>((ref) {
   final client = http.Client();
   ref.onDispose(client.close);
   return client;
 });
 
-/// Floating place search on Photon (by Komoot): debounced autocomplete with
-/// a dark glass results card, voice input (Web Speech API / Android / iOS)
-/// and a fly-to on pick. The results hang in an [OverlayPortal] so opening
-/// them never shifts the map's centered insets.
+/// Floating place search bar (Nominatim + ArcGIS + Photon fallback) with
+/// dark obsidian glass styling, subtle VeroMaps emerald focus glow, voice
+/// input, and a tightly anchored results dropdown in an [OverlayPortal].
 class AuroraSearchBar extends ConsumerStatefulWidget {
   const AuroraSearchBar({super.key});
 
@@ -33,18 +31,36 @@ class AuroraSearchBar extends ConsumerStatefulWidget {
   ConsumerState<AuroraSearchBar> createState() => _AuroraSearchBarState();
 }
 
-class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar> {
-  static const Duration _debounce = Duration(milliseconds: 300);
+class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
+    with SingleTickerProviderStateMixin {
+  static const Duration _debounce = Duration(milliseconds: 240);
+  static const Color _emerald = Color(0xFF19CC74);
+  static const Color _emeraldBright = Color(0xFF6EE7B7);
 
   final TextEditingController _controller = TextEditingController();
-  final FocusNode _focus = FocusNode();
+  late final FocusNode _focus = FocusNode(
+    onKeyEvent: (node, event) {
+      if (event is KeyDownEvent &&
+          event.logicalKey == LogicalKeyboardKey.escape) {
+        node.unfocus();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    },
+  );
   final LayerLink _link = LayerLink();
   final OverlayPortalController _overlay = OverlayPortalController();
   final SpeechToText _speech = SpeechToText();
+  final Object _tapGroup = Object();
+
+  late final AnimationController _pulseController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
 
   late final LatestOnlyRunner<String> _runner = LatestOnlyRunner<String>(
     _search,
-    debugLabel: 'PhotonSearch',
+    debugLabel: 'PlaceSearch',
   );
 
   Timer? _debounceTimer;
@@ -53,65 +69,125 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar> {
   bool _failed = false;
   bool _speechReady = false;
   bool _listening = false;
+  bool _pickFirstOnLoad = false;
+
+  /// Bar width from the latest layout, applied strictly to the overlay card.
+  double _barWidth = 340;
 
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() {
-      if (mounted) setState(() {});
-    });
+    _focus.addListener(_onFocusChanged);
+  }
+
+  void _onFocusChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _syncOverlay();
+  }
+
+  /// Opens/closes the anchored results dropdown from event handlers only.
+  void _syncOverlay() {
+    if (!mounted) return;
+    final open = _focus.hasFocus && _controller.text.trim().length >= 2;
+    if (open) {
+      if (!_overlay.isShowing) _overlay.show();
+    } else if (_overlay.isShowing) {
+      _overlay.hide();
+    }
+  }
+
+  void _setLoading(bool value) {
+    _loading = value;
+    if (value) {
+      if (!_pulseController.isAnimating) _pulseController.repeat();
+    } else if (_pulseController.isAnimating) {
+      _pulseController.stop();
+    }
   }
 
   @override
   void dispose() {
     _debounceTimer?.cancel();
+    _focus
+      ..removeListener(_onFocusChanged)
+      ..dispose();
+    _pulseController.dispose();
     _runner.dispose();
     _controller.dispose();
-    _focus.dispose();
     if (_speechReady) _speech.cancel();
     super.dispose();
   }
 
   void _onChanged(String text) {
     _debounceTimer?.cancel();
+    _pickFirstOnLoad = false;
     final query = text.trim();
     if (query.length < 2) {
       setState(() {
         _results = const [];
-        _loading = false;
+        _setLoading(false);
         _failed = false;
       });
+      _syncOverlay();
       return;
     }
     setState(() {
-      _loading = true;
+      _setLoading(true);
       _failed = false;
     });
+    _syncOverlay();
     _debounceTimer = Timer(_debounce, () => _runner.submit(query));
+  }
+
+  void _onSubmitted(String text) {
+    final query = text.trim();
+    if (query.length < 2) return;
+    if (_results.isNotEmpty && !_loading) {
+      _pick(_results.first);
+      return;
+    }
+    _debounceTimer?.cancel();
+    _pickFirstOnLoad = true;
+    setState(() {
+      _setLoading(true);
+      _failed = false;
+    });
+    _syncOverlay();
+    _runner.submit(query);
   }
 
   Future<void> _search(String query) async {
     try {
-      final results = await PhotonSearch.query(
+      final results = await PhotonSearch.search(
         query,
         client: ref.read(photonClientProvider),
       );
       if (!mounted || query != _controller.text.trim()) return;
+      final autoPick = _pickFirstOnLoad && results.isNotEmpty;
+      _pickFirstOnLoad = false;
       setState(() {
         _results = results;
-        _loading = false;
+        _setLoading(false);
+        _failed = false;
       });
+      if (autoPick) {
+        _pick(results.first);
+      }
     } catch (_) {
       if (!mounted || query != _controller.text.trim()) return;
+      _pickFirstOnLoad = false;
       setState(() {
         _results = const [];
-        _loading = false;
+        _setLoading(false);
         _failed = true;
       });
     }
   }
 
   void _pick(PhotonResult result) {
+    _debounceTimer?.cancel();
+    _pickFirstOnLoad = false;
     _controller.text = result.name;
     _controller.selection = TextSelection.collapsed(
       offset: result.name.length,
@@ -119,8 +195,10 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar> {
     _focus.unfocus();
     setState(() {
       _results = const [];
-      _loading = false;
+      _setLoading(false);
+      _failed = false;
     });
+    _syncOverlay();
     ref
         .read(timelineControllerProvider.notifier)
         .flyTo(
@@ -192,123 +270,217 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor: const Color(0xF01B212C),
+        backgroundColor: const Color(0xF011161E),
         behavior: SnackBarBehavior.floating,
         width: 320,
       ),
     );
   }
 
-  /// Bar width from the last layout, for the follower card.
-  double _barWidth = 320;
-
   @override
   Widget build(BuildContext context) {
     final query = _controller.text.trim();
-    final open = _focus.hasFocus && query.length >= 2;
-    // show/hide must run in the build phase, never inside LayoutBuilder.
-    // hide() on a detached controller (first build) asserts, so guard it.
-    if (open) {
-      _overlay.show();
-    } else if (_overlay.isShowing) {
-      _overlay.hide();
-    }
+    final focused = _focus.hasFocus;
 
     return OverlayPortal(
       controller: _overlay,
       overlayChildBuilder: (context) {
-        final card = _ResultsCard(
+        final card = _ResultsDropdownCard(
           results: _results,
           loading: _loading,
           failed: _failed,
+          pulse: _pulseController,
           onPick: _pick,
         );
-        return CompositedTransformFollower(
-          link: _link,
-          targetAnchor: Alignment.bottomLeft,
-          followerAnchor: Alignment.topLeft,
-          offset: const Offset(0, 6),
-          child: SizedBox(
-            width: _barWidth,
-            child: kIsWeb ? PointerInterceptor(child: card) : card,
+        // Positioned gives loose height + exact _barWidth so the dropdown
+        // never stretches across the full Overlay Stack or covers zoom pills.
+        return Positioned(
+          left: 0,
+          top: 0,
+          width: _barWidth,
+          child: CompositedTransformFollower(
+            link: _link,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.bottomLeft,
+            followerAnchor: Alignment.topLeft,
+            offset: const Offset(0, 8),
+            child: TapRegion(
+              groupId: _tapGroup,
+              child: kIsWeb ? PointerInterceptor(child: card) : card,
+            ),
           ),
         );
       },
       child: LayoutBuilder(
         builder: (context, constraints) {
-          _barWidth = constraints.maxWidth;
+          if (constraints.maxWidth.isFinite && constraints.maxWidth > 0) {
+            _barWidth = constraints.maxWidth;
+          }
           return CompositedTransformTarget(
             link: _link,
-            child: SurfacePanel(
-              borderRadius: const BorderRadius.all(Radius.circular(22)),
-              padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.search_rounded,
-                    size: 18,
-                    color: AppColors.textSecondary,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              height: 44,
+              decoration: BoxDecoration(
+                borderRadius: const BorderRadius.all(Radius.circular(22)),
+                gradient: const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xE8161C26), Color(0xF20B0F16)],
+                ),
+                border: Border.all(
+                  color: focused
+                      ? _emerald.withValues(alpha: 0.56)
+                      : const Color(0x2BFFFFFF),
+                  width: focused ? 1.05 : 0.85,
+                ),
+                boxShadow: [
+                  const BoxShadow(
+                    color: Color(0x7A000000),
+                    blurRadius: 20,
+                    spreadRadius: -4,
+                    offset: Offset(0, 8),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      focusNode: _focus,
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        color: AppColors.textPrimary,
-                      ),
-                      cursorColor: AppColors.sun,
-                      cursorWidth: 1.4,
-                      textInputAction: TextInputAction.search,
-                      decoration: InputDecoration.collapsed(
-                        hintText: AuroraStrings.searchHint,
-                        hintStyle: const TextStyle(
-                          fontSize: 13.5,
-                          color: AppColors.textTertiary,
-                        ),
-                      ),
-                      onChanged: _onChanged,
-                      onSubmitted: (_) {
-                        if (_results.isNotEmpty) _pick(_results.first);
-                      },
-                      onTapOutside: (_) =>
-                          FocusManager.instance.primaryFocus?.unfocus(),
-                    ),
-                  ),
-                  if (query.isNotEmpty)
-                    _BarIcon(
-                      icon: Icons.close_rounded,
-                      tooltip: AuroraStrings.clearSearch,
-                      onTap: _clear,
-                    ),
-                  _BarIcon(
-                    icon: Icons.mic_rounded,
-                    tooltip: _listening
-                        ? AuroraStrings.voiceListening
-                        : AuroraStrings.voiceInput,
-                    color: _listening
-                        ? const Color(0xFFFF6B6B)
-                        : AppColors.textSecondary,
-                    onTap: _toggleVoice,
-                  ),
-                  if (_loading)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8),
-                      child: SizedBox.square(
-                        dimension: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 1.4,
-                          color: AppColors.sun,
-                        ),
-                      ),
+                  if (focused)
+                    BoxShadow(
+                      color: _emerald.withValues(alpha: 0.18),
+                      blurRadius: 18,
+                      spreadRadius: -2,
                     ),
                 ],
+              ),
+              child: ClipRRect(
+                borderRadius: const BorderRadius.all(Radius.circular(22)),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 6, 0),
+                      child: Row(
+                        children: [
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 160),
+                            child: Icon(
+                              Icons.search_rounded,
+                              key: ValueKey<bool>(focused),
+                              size: 18,
+                              color: focused
+                                  ? _emerald
+                                  : const Color(0xB8D5DCE6),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _controller,
+                              focusNode: _focus,
+                              groupId: _tapGroup,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w400,
+                                color: AppColors.textPrimary,
+                                letterSpacing: 0.1,
+                              ),
+                              cursorColor: _emerald,
+                              cursorWidth: 1.5,
+                              textInputAction: TextInputAction.search,
+                              decoration: InputDecoration.collapsed(
+                                hintText: AuroraStrings.searchHint,
+                                hintStyle: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: Color(0x889BA8B8),
+                                ),
+                              ),
+                              onChanged: _onChanged,
+                              onSubmitted: _onSubmitted,
+                              onTapOutside: (_) => _focus.unfocus(),
+                            ),
+                          ),
+                          if (query.isNotEmpty)
+                            _BarIcon(
+                              icon: Icons.close_rounded,
+                              tooltip: AuroraStrings.clearSearch,
+                              onTap: _clear,
+                            ),
+                          _BarIcon(
+                            icon: _listening
+                                ? Icons.graphic_eq_rounded
+                                : Icons.mic_none_rounded,
+                            tooltip: _listening
+                                ? AuroraStrings.voiceListening
+                                : AuroraStrings.voiceInput,
+                            color: _listening
+                                ? const Color(0xFFFF6B6B)
+                                : const Color(0xB8D5DCE6),
+                            activeFill: _listening
+                                ? const Color(0x2EFF5A5F)
+                                : null,
+                            onTap: _toggleVoice,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_loading)
+                      Positioned(
+                        left: 18,
+                        right: 18,
+                        bottom: 0,
+                        height: 2,
+                        child: _EmeraldLoadingRail(
+                          animation: _pulseController,
+                          primary: _emerald,
+                          bright: _emeraldBright,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           );
         },
       ),
+    );
+  }
+}
+
+/// Thin VeroMaps emerald pulse line sliding across the bottom rim of the bar
+/// while geocoding is in flight.
+class _EmeraldLoadingRail extends StatelessWidget {
+  const _EmeraldLoadingRail({
+    required this.animation,
+    required this.primary,
+    required this.bright,
+  });
+
+  final Animation<double> animation;
+  final Color primary;
+  final Color bright;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) {
+        final t = animation.value;
+        final pos = (t * 2.4 - 1.2).clamp(-1.2, 1.2);
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment(pos - 0.55, 0),
+              end: Alignment(pos + 0.55, 0),
+              colors: [
+                Colors.transparent,
+                primary.withValues(alpha: 0.75),
+                bright,
+                primary.withValues(alpha: 0.75),
+                Colors.transparent,
+              ],
+              stops: const [0.0, 0.28, 0.5, 0.72, 1.0],
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -321,53 +493,76 @@ IconData _iconForCategory(String category) => switch (category) {
   'tourism' => Icons.photo_camera_rounded,
   'leisure' => Icons.park_rounded,
   'natural' => Icons.terrain_rounded,
-  'boundary' => Icons.map_rounded,
+  'boundary' => Icons.public_rounded,
   _ => Icons.place_rounded,
 };
 
-class _BarIcon extends StatelessWidget {
+class _BarIcon extends StatefulWidget {
   const _BarIcon({
     required this.icon,
     required this.tooltip,
     required this.onTap,
     this.color = AppColors.textSecondary,
+    this.activeFill,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
   final Color color;
+  final Color? activeFill;
+
+  @override
+  State<_BarIcon> createState() => _BarIconState();
+}
+
+class _BarIconState extends State<_BarIcon> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
+    final bg =
+        widget.activeFill ??
+        (_hover ? const Color(0x1CFFFFFF) : Colors.transparent);
     return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onTap();
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(7),
-          child: Icon(icon, size: 18, color: color),
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (!kIsWeb) HapticFeedback.selectionClick();
+            widget.onTap();
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+            alignment: Alignment.center,
+            child: Icon(widget.icon, size: 17.5, color: widget.color),
+          ),
         ),
       ),
     );
   }
 }
 
-class _ResultsCard extends StatelessWidget {
-  const _ResultsCard({
+class _ResultsDropdownCard extends StatelessWidget {
+  const _ResultsDropdownCard({
     required this.results,
     required this.loading,
     required this.failed,
+    required this.pulse,
     required this.onPick,
   });
 
   final List<PhotonResult> results;
   final bool loading;
   final bool failed;
+  final Animation<double> pulse;
   final ValueChanged<PhotonResult> onPick;
 
   @override
@@ -376,111 +571,303 @@ class _ResultsCard extends StatelessWidget {
     if (failed) {
       body = const _HintRow(
         icon: Icons.cloud_off_rounded,
+        iconColor: Color(0xFFFF6B6B),
         text: AuroraStrings.searchError,
       );
+    } else if (results.isEmpty && loading) {
+      body = _SearchingPlaceholder(pulse: pulse);
     } else if (results.isEmpty) {
-      body = _HintRow(
-        icon: loading ? Icons.travel_explore_rounded : Icons.search_off_rounded,
-        text: loading
-            ? AuroraStrings.searchSearching
-            : AuroraStrings.searchNoResults,
+      body = const _HintRow(
+        icon: Icons.search_off_rounded,
+        iconColor: Color(0x999BA8B8),
+        text: AuroraStrings.searchNoResults,
       );
     } else {
       body = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final r in results)
-            InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: () => onPick(r),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      _iconForCategory(r.category),
-                      size: 16,
-                      color: AppColors.sun,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            r.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          if (r.secondary.isNotEmpty) ...[
-                            const SizedBox(height: 1),
-                            Text(
-                              r.secondary,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Icon(
-                      Icons.north_east_rounded,
-                      size: 12,
-                      color: AppColors.textTertiary,
-                    ),
-                  ],
+          for (var i = 0; i < results.length; i++) ...[
+            if (i > 0)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14),
+                child: Divider(
+                  height: 1,
+                  thickness: 0.6,
+                  color: Color(0x12FFFFFF),
                 ),
               ),
-            ),
+            _ResultRow(result: results[i], onTap: () => onPick(results[i])),
+          ],
         ],
       );
     }
 
-    return SurfacePanel(
-      borderRadius: const BorderRadius.all(Radius.circular(18)),
-      padding: const EdgeInsets.all(6),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 330),
-        child: SingleChildScrollView(child: body),
+    return Material(
+      color: Colors.transparent,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: const BorderRadius.all(Radius.circular(18)),
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xF5141A24), Color(0xFA0B0F16)],
+          ),
+          border: Border.all(color: const Color(0x28FFFFFF), width: 0.9),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0xA6000000),
+              blurRadius: 28,
+              spreadRadius: -4,
+              offset: Offset(0, 14),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.all(Radius.circular(18)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 340),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: body,
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
+class _ResultRow extends StatefulWidget {
+  const _ResultRow({required this.result, required this.onTap});
+
+  final PhotonResult result;
+  final VoidCallback onTap;
+
+  @override
+  State<_ResultRow> createState() => _ResultRowState();
+}
+
+class _ResultRowState extends State<_ResultRow> {
+  static const Color _emerald = Color(0xFF19CC74);
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.result;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          if (!kIsWeb) HapticFeedback.selectionClick();
+          widget.onTap();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: const BorderRadius.all(Radius.circular(12)),
+            color: _hover
+                ? _emerald.withValues(alpha: 0.12)
+                : Colors.transparent,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _emerald.withValues(alpha: _hover ? 0.22 : 0.13),
+                  border: Border.all(
+                    color: _emerald.withValues(alpha: _hover ? 0.45 : 0.22),
+                    width: 0.8,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  _iconForCategory(r.category),
+                  size: 15.5,
+                  color: _hover ? const Color(0xFF6EE7B7) : _emerald,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      r.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                        height: 1.2,
+                      ),
+                    ),
+                    if (r.secondary.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        r.secondary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xA6B8C4D4),
+                          height: 1.2,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                Icons.north_east_rounded,
+                size: 14,
+                color: _hover ? _emerald : const Color(0x669BA8B8),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchingPlaceholder extends StatelessWidget {
+  const _SearchingPlaceholder({required this.pulse});
+
+  final Animation<double> pulse;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: pulse,
+      builder: (context, _) {
+        final wave = 0.5 + 0.5 * (1 - (pulse.value * 2 - 1).abs());
+        final skelAlpha = (0.06 + 0.06 * wave).clamp(0.0, 1.0);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: const Color(0xFF19CC74)
+                          .withValues(alpha: 0.55 + 0.45 * wave),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF19E67A)
+                              .withValues(alpha: 0.45 * wave),
+                          blurRadius: 8,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  const Text(
+                    AuroraStrings.searchSearching,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xB8C5D0DE),
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              for (final w in const <double>[0.68, 0.48]) ...[
+                Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(alpha: skelAlpha),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          FractionallySizedBox(
+                            widthFactor: w,
+                            child: Container(
+                              height: 10,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(5),
+                                color: Colors.white
+                                    .withValues(alpha: skelAlpha * 1.3),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          FractionallySizedBox(
+                            widthFactor: w * 0.65,
+                            child: Container(
+                              height: 8,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(4),
+                                color: Colors.white.withValues(alpha: skelAlpha),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _HintRow extends StatelessWidget {
-  const _HintRow({required this.icon, required this.text});
+  const _HintRow({
+    required this.icon,
+    required this.iconColor,
+    required this.text,
+  });
 
   final IconData icon;
+  final Color iconColor;
   final String text;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(
         children: [
-          Icon(icon, size: 15, color: AppColors.textTertiary),
-          const SizedBox(width: 9),
+          Icon(icon, size: 16, color: iconColor),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
               text,
               style: const TextStyle(
                 fontSize: 12.5,
-                color: AppColors.textSecondary,
+                color: Color(0xC0C5D0DE),
               ),
             ),
           ),

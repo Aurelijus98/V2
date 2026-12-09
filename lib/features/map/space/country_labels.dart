@@ -154,11 +154,21 @@ class GlobeOverlayPainter extends CustomPainter {
     GeoPoint point,
     String text,
   ) {
+    // The graticule fades away on the dive (space zoom ~2.5→3.5), matching
+    // the shader, so no degree numbers hang over cities.
+    final zoomFade = 1.0 - _smooth(2.5, 3.5, cam.zoom);
+    if (zoomFade <= 0.02) return;
     final w = geoToVector(point.latitude, point.longitude);
     final basis = cam.basis;
     final cosine = w.x * basis.up.x + w.y * basis.up.y + w.z * basis.up.z;
     final edgeFade = _smooth(horizon + 0.04, horizon + 0.3, cosine);
-    final alpha = edgeFade * (0.30 + 0.25 * overall);
+    // Whisper-faint on the night side so city lights stay untouched.
+    final s = sun();
+    final daylight = s == null
+        ? 1.0
+        : 0.52 + 0.48 * _smooth(-0.15, 0.05, w.x * s.x + w.y * s.y + w.z * s.z);
+    final alpha =
+        edgeFade * (0.30 + 0.25 * overall) * zoomFade * (0.35 + 0.65 * daylight);
     if (alpha <= 0.03) return;
     final at = cam.project(point, size, padding: pad);
     if (at == null) return;
@@ -174,11 +184,11 @@ class GlobeOverlayPainter extends CustomPainter {
             letterSpacing: 0.6,
             height: 1.1,
             fontFeatures: const [FontFeature.tabularFigures()],
-            color: Color.fromRGBO(150, 225, 255, 0.62 * a),
+            color: Color.fromRGBO(140, 235, 200, 0.55 * a),
             shadows: <Shadow>[
               Shadow(
                 blurRadius: 5,
-                color: Color.fromRGBO(80, 190, 255, 0.45 * a),
+                color: Color.fromRGBO(60, 200, 150, 0.40 * a),
               ),
             ],
           ),

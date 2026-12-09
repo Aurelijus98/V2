@@ -436,7 +436,7 @@ void main() {
           float nh = max(dot(w, hv), 0.0);
           float nv = max(cosV, 1e-3);
           float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
-          float spec = ggx(nh, 0.22) * fres / (4.0 * nv) ;
+          float spec = ggx(nh, 0.28) * fres / (4.0 * nv) ;
           vec3 skyRefl = SUN_E * vec3(0.012, 0.022, 0.045) * smoothstep(-0.1, 0.4, cs);
           vec3 ocean = albedo / PI * (direct * max(cs, 0.0) + ambient) * (1.0 - fres) +
                        direct * spec * step(0.0, cs) + skyRefl * fres;
@@ -548,34 +548,45 @@ void main() {
       }
 
       // ── holographic lat/lon graticule ─────────────────────────────────────
-      // A faint cyan 10° wireframe that follows the sphere: thin antialiased
-      // lines with a soft glow, a slightly stronger equator and 0°/180°
-      // meridians, small crosshair ticks at the intersections. Additive and
-      // dim enough to leave continent outlines and city lights untouched.
+      // A faint emerald-turquoise 10° wireframe that follows the sphere:
+      // hairline antialiased lines with a soft glow, a slightly stronger
+      // equator and 0°/180° meridians, small crosshair ticks. Meridians fade
+      // out past ±75° so no web forms at the poles; the whole grid fades
+      // away on the dive (space zoom ~2.5→3.5) and dims over city lights.
       float lon = atan(w.y, w.x);
-      float pxPerRad = t * apx / max(cosV, 0.08);
+      // Device pixels per radian on the surface (t·apx is rad/px, stretched
+      // by 1/cosV towards the limb) — the same footprint the borders use.
+      float pxPerRad = sqrt(max(cosV, 0.04)) / max(t * apx, 1e-6);
       const float GRID = PI / 18.0; // 10°
       float dLatPx = abs(fract(lat / GRID + 0.5) - 0.5) * GRID * pxPerRad;
       float dLonPx = abs(fract(lon / GRID + 0.5) - 0.5) * GRID * cosLat * pxPerRad;
-      // Meridians converge at the poles: fade them out below a few px apart.
+      // Meridians converge at the poles: resolve fade + a gentle polar fade.
       float lonResolve = smoothstep(1.5, 4.0, GRID * cosLat * pxPerRad);
-      float lineLat = 1.0 - smoothstep(0.35, 1.1, dLatPx);
-      float lineLon = (1.0 - smoothstep(0.35, 1.1, dLonPx)) * lonResolve;
+      float polarFade = 1.0 - smoothstep(72.0, 80.0, abs(lat) * 180.0 / PI);
+      float lineLat = 1.0 - smoothstep(0.2, 0.8, dLatPx);
+      float lineLon = (1.0 - smoothstep(0.2, 0.8, dLonPx)) * lonResolve * polarFade;
       float glowLat = exp(-dLatPx * dLatPx / 9.0);
-      float glowLon = exp(-dLonPx * dLonPx / 9.0) * lonResolve;
+      float glowLon = exp(-dLonPx * dLonPx / 9.0) * lonResolve * polarFade;
       // Crosshair ticks: the lines brighten briefly around each intersection.
-      float tick = max(lineLat * (1.0 - smoothstep(1.0, 4.0, dLonPx)),
+      float tick = max(lineLat * (1.0 - smoothstep(1.0, 4.0, dLonPx)) * polarFade,
                        lineLon * (1.0 - smoothstep(1.0, 4.0, dLatPx)));
       // Equator, prime meridian and antimeridian read a little stronger.
       float axis = max(1.0 - smoothstep(0.0, 2.0, abs(lat) * pxPerRad),
                    max(1.0 - smoothstep(0.0, 2.0, abs(lon) * pxPerRad),
                        1.0 - smoothstep(0.0, 2.0, abs(abs(lon) - PI) * pxPerRad)));
       float gridA = (max(lineLat, lineLon) * 0.5 +
-                     max(glowLat, glowLon) * 0.16 +
-                     tick * 0.45 +
-                     axis * max(lineLat, lineLon) * 0.5) *
+                     max(glowLat, glowLon) * 0.10 +
+                     tick * 0.30 +
+                     axis * max(lineLat, lineLon) * 0.25) *
                     smoothstep(0.06, 0.35, cosV);
-      surface += vec3(0.32, 0.82, 1.0) * gridA * mix(0.10, 0.30, night);
+      // Fade out on the way down (radius ≈ 115·2^zoom px): gone by the
+      // handover to the street map, never over cities.
+      float gridZoom = 1.0 - smoothstep(650.0, 1350.0, uRadius);
+      // City lights stay the star of the night side: the grid is only a
+      // whisper there (peak ≈ 0.12), clearly readable by day (peak ≈ 0.22).
+      float gridDim = 1.0 - 0.65 * clamp(lights * 2.5, 0.0, 1.0) * night;
+      surface += vec3(0.16, 0.85, 0.64) * gridA * gridZoom * gridDim *
+                 mix(0.19, 0.10, night);
 
       float edge = (1.0 - miss) * uRadius / uPxScale; // device px inside limb
       coverage = clamp(edge + 0.5, 0.0, 1.0);

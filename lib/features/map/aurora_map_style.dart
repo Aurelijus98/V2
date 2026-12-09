@@ -754,8 +754,7 @@ abstract final class AuroraMapStyle {
               <Object?>[
                 'match',
                 <Object?>['get', 'class'],
-                'village',
-                'hamlet',
+                <String>['village', 'hamlet'],
                 11,
                 <Object?>[
                   'case',
@@ -792,8 +791,7 @@ abstract final class AuroraMapStyle {
               <Object?>[
                 'match',
                 <Object?>['get', 'class'],
-                'village',
-                'hamlet',
+                <String>['village', 'hamlet'],
                 0,
                 0.9,
               ],
@@ -801,8 +799,7 @@ abstract final class AuroraMapStyle {
               <Object?>[
                 'match',
                 <Object?>['get', 'class'],
-                'village',
-                'hamlet',
+                <String>['village', 'hamlet'],
                 0,
                 0.9,
               ],

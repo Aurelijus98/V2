@@ -116,7 +116,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             child: const IgnorePointer(child: _BottomLegibilityScrim()),
           ),
 
-          // Floating Photon search (voice input) + My Location button.
+          // Floating place search (voice input) + My Location button.
           Positioned(
             top: system.top + 8,
             left: system.left + _margin,
@@ -129,25 +129,31 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
                 }
                 _publishInsets(system: system);
               },
-              child: _intercept(
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = math.max(
-                      120.0,
-                      math.min(560.0, constraints.maxWidth - 52),
-                    );
-                    return Row(
-                      children: [
-                        SizedBox(
-                          width: width,
-                          child: const RepaintBoundary(child: AuroraSearchBar()),
-                        ),
-                        const SizedBox(width: 10),
-                        const MyLocationButton(),
-                      ],
-                    );
-                  },
-                ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = math.max(
+                    120.0,
+                    math.min(420.0, constraints.maxWidth - 52),
+                  );
+                  return Align(
+                    alignment: Alignment.topLeft,
+                    child: _intercept(
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: width,
+                            child: const RepaintBoundary(
+                              child: AuroraSearchBar(),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          const MyLocationButton(),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ),

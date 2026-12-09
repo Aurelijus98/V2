@@ -89,4 +89,71 @@ void main() {
       throwsA(isA<StateError>()),
     );
   });
+
+  test('parses Nominatim street+house GeoJSON cleanly', () {
+    const nominatim = '''
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {"type": "Point", "coordinates": [4.477038, 51.5193887]},
+      "properties": {
+        "category": "place",
+        "type": "house",
+        "addresstype": "place",
+        "name": "",
+        "display_name": "161, Elisadonk, Roosendaal, Netherlands",
+        "address": {
+          "house_number": "161",
+          "road": "Elisadonk",
+          "town": "Roosendaal",
+          "state": "North Brabant",
+          "country": "Netherlands"
+        }
+      }
+    }
+  ]
+}
+''';
+    final results = PhotonSearch.parse(nominatim);
+    expect(results, hasLength(1));
+    expect(results.first.name, 'Elisadonk 161');
+    expect(results.first.secondary, 'Roosendaal, North Brabant, Netherlands');
+    expect(results.first.zoom, 17);
+    expect(results.first.category, 'building');
+  });
+
+  test('search falls back to ArcGIS when Nominatim fails', () async {
+    const arcGis = '''
+{
+  "candidates": [
+    {
+      "address": "Elisadonk 161, 4707 EK Roosendaal",
+      "location": {"x": 4.477037, "y": 51.519388},
+      "attributes": {
+        "PlaceName": "",
+        "Place_addr": "Elisadonk 161, 4707 EK Roosendaal",
+        "City": "Roosendaal",
+        "CntryName": "Netherlands",
+        "Addr_type": "PointAddress"
+      }
+    }
+  ]
+}
+''';
+    final client = MockClient((req) async {
+      if (req.url.host.contains('nominatim')) {
+        return http.Response('rate limited', 429);
+      }
+      if (req.url.host.contains('arcgis')) {
+        return http.Response(arcGis, 200);
+      }
+      return http.Response('unexpected', 500);
+    });
+    final results = await PhotonSearch.search('elisadonk 161', client: client);
+    expect(results, hasLength(1));
+    expect(results.first.name, 'Elisadonk 161');
+    expect(results.first.zoom, 17);
+  });
 }

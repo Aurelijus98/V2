@@ -1231,7 +1231,9 @@ class _EarthPainter extends CustomPainter {
   /// 1 the stylized vector palette, 0 the photo.
   final Animation<double> style;
 
-  static const double exposure = 0.7;
+  /// Slightly under 1 keeps the day side out of the blown-white clip so
+  /// deserts, snow and ocean glint hold their surface detail.
+  static const double exposure = 0.62;
   static const double starGain = 0.35;
   static const double reliefGain = 6.0;
 

@@ -1007,8 +1007,9 @@ class MapLibreCloseupView extends StatelessWidget {
               onMapCreated: controller.handleMapCreated,
               onStyleLoaded: controller.handleStyleLoaded,
               onCameraMove: controller.handleCameraMove,
-              onError: (_) {
-                // Expected missing high-zoom tiles (404): keep logs quiet.
+              onError: (error) {
+                // Expected missing high-zoom tiles (404): stay quiet in release.
+                if (kDebugMode) debugPrint('[MapLibre] $error');
               },
             ),
           ),
