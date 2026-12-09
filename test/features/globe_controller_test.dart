@@ -31,6 +31,9 @@ class FakeScene implements MapScenePort {
   @override
   void zoomBy(double delta) => zooms.add(delta);
 
+  @override
+  void zoomVelocity(double levelsPerSecond) {}
+
   int globeReturns = 0;
 
   @override
@@ -87,32 +90,29 @@ void main() {
     },
   );
 
-  test(
-    'scrubbing leaves LIVE and timelapse toggles playback cleanly',
-    () {
-      final c = makeContainer();
-      final controller = c.read(timelineControllerProvider.notifier);
+  test('scrubbing leaves LIVE and timelapse toggles playback cleanly', () {
+    final c = makeContainer();
+    final controller = c.read(timelineControllerProvider.notifier);
 
-      controller.togglePlayback();
-      expect(c.read(timelineControllerProvider).isPlaying, isTrue);
-      expect(c.read(timelineControllerProvider).isLive, isFalse);
+    controller.togglePlayback();
+    expect(c.read(timelineControllerProvider).isPlaying, isTrue);
+    expect(c.read(timelineControllerProvider).isLive, isFalse);
 
-      controller.scrubToSecond(18 * 3600 + 30 * 60);
-      final s = c.read(timelineControllerProvider);
-      expect(s.isLive, isFalse);
-      expect(s.isPlaying, isFalse);
-      expect(s.localTime.hour, 18);
-      expect(s.localTime.minute, 30);
-      expect(s.instantUtc, DateTime.utc(2026, 12, 7, 16, 30));
+    controller.scrubToSecond(18 * 3600 + 30 * 60);
+    final s = c.read(timelineControllerProvider);
+    expect(s.isLive, isFalse);
+    expect(s.isPlaying, isFalse);
+    expect(s.localTime.hour, 18);
+    expect(s.localTime.minute, 30);
+    expect(s.instantUtc, DateTime.utc(2026, 12, 7, 16, 30));
 
-      controller.setLive(true);
-      expect(c.read(timelineControllerProvider).isLive, isTrue);
-      expect(
-        c.read(timelineControllerProvider).instantUtc,
-        DateTime.utc(2026, 12, 7, 10, 15, 30),
-      );
-    },
-  );
+    controller.setLive(true);
+    expect(c.read(timelineControllerProvider).isLive, isTrue);
+    expect(
+      c.read(timelineControllerProvider).instantUtc,
+      DateTime.utc(2026, 12, 7, 10, 15, 30),
+    );
+  });
 
   test('selectDate keeps the time of day and recomputes the solar day', () {
     final c = makeContainer();
@@ -134,21 +134,23 @@ void main() {
     expect(winterDaylight.inHours, lessThan(8));
   });
 
-  test('panning keeps the instant and switches zone, clock and sun times',
-      () async {
-    final c = makeContainer();
-    final controller = c.read(timelineControllerProvider.notifier);
-    controller.updateFocus(const GeoPoint(35.6762, 139.6503));
-    // A new zone is shown only once it has held for a moment.
-    expect(c.read(timelineControllerProvider).zone.id, 'Europe/Vilnius');
-    await Future<void>.delayed(const Duration(milliseconds: 350));
-    final s = c.read(timelineControllerProvider);
-    expect(s.zone.id, 'Asia/Tokyo');
-    expect(s.instantUtc, DateTime.utc(2026, 12, 7, 10, 15, 30));
-    expect(s.localTime.hour, 19);
-    expect(s.lighting.phase, SolarPhase.night);
-    expect(s.day.zoneId, 'Asia/Tokyo');
-  });
+  test(
+    'panning keeps the instant and switches zone, clock and sun times',
+    () async {
+      final c = makeContainer();
+      final controller = c.read(timelineControllerProvider.notifier);
+      controller.updateFocus(const GeoPoint(35.6762, 139.6503));
+      // A new zone is shown only once it has held for a moment.
+      expect(c.read(timelineControllerProvider).zone.id, 'Europe/Vilnius');
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      final s = c.read(timelineControllerProvider);
+      expect(s.zone.id, 'Asia/Tokyo');
+      expect(s.instantUtc, DateTime.utc(2026, 12, 7, 10, 15, 30));
+      expect(s.localTime.hour, 19);
+      expect(s.lighting.phase, SolarPhase.night);
+      expect(s.day.zoneId, 'Asia/Tokyo');
+    },
+  );
 
   test('a zone seen for one moment while panning is never shown', () async {
     final c = makeContainer();
@@ -166,41 +168,44 @@ void main() {
     expect(c.read(timelineControllerProvider).zone.id, 'Europe/Vilnius');
   });
 
-  test('twilight darkening keeps 3D buildings lit while ground starts dimming', () {
-    SceneLighting at(double elevation) => SceneLighting.fromSun(
-      SunPosition(
-        azimuth: 200,
-        elevation: elevation,
-        geometricElevation: elevation,
-      ),
-    );
+  test(
+    'twilight darkening keeps 3D buildings lit while ground starts dimming',
+    () {
+      SceneLighting at(double elevation) => SceneLighting.fromSun(
+        SunPosition(
+          azimuth: 200,
+          elevation: elevation,
+          geometricElevation: elevation,
+        ),
+      );
 
-    // At civil dusk (−3°), ground is already dimming while buildings retain
-    // more upper-sky light so they never crush to pure black prematurely.
-    final dusk = at(-3);
-    expect(
-      AuroraMapStyle.buildingNightness(dusk),
-      lessThan(AuroraMapStyle.nightness(dusk)),
-    );
-    expect(AuroraMapStyle.facadeLight(at(-18)), greaterThanOrEqualTo(0.30));
+      // At civil dusk (−3°), ground is already dimming while buildings retain
+      // more upper-sky light so they never crush to pure black prematurely.
+      final dusk = at(-3);
+      expect(
+        AuroraMapStyle.buildingNightness(dusk),
+        lessThan(AuroraMapStyle.nightness(dusk)),
+      );
+      expect(AuroraMapStyle.facadeLight(at(-18)), greaterThanOrEqualTo(0.30));
 
-    final doc = AuroraMapStyle.document(
-      at(20),
-      const SubsolarPoint(latitude: 0, longitude: 0),
-      enableWeb3dFeatures: false,
-    );
-    expect(doc.containsKey('projection'), isFalse);
-    expect(doc.containsKey('terrain'), isFalse);
-    final layers = (doc['layers'] as List).cast<Map<String, Object?>>();
-    expect(
-      layers.any((l) => l['id'] == AuroraMapStyle.countryBorders),
-      isTrue,
-    );
-    expect(
-      layers.any((l) => l['id'] == AuroraMapStyle.countryLabels),
-      isTrue,
-    );
-  });
+      final doc = AuroraMapStyle.document(
+        at(20),
+        const SubsolarPoint(latitude: 0, longitude: 0),
+        enableWeb3dFeatures: false,
+      );
+      expect(doc.containsKey('projection'), isFalse);
+      expect(doc.containsKey('terrain'), isFalse);
+      final layers = (doc['layers'] as List).cast<Map<String, Object?>>();
+      expect(
+        layers.any((l) => l['id'] == AuroraMapStyle.countryBorders),
+        isTrue,
+      );
+      expect(
+        layers.any((l) => l['id'] == AuroraMapStyle.countryLabels),
+        isTrue,
+      );
+    },
+  );
 
   test('flyTo delegates target coordinates to the attached scene', () async {
     final c = makeContainer();

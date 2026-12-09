@@ -83,6 +83,7 @@
     if (globalThis.AuroraTiles && config.watch) {
       AuroraTiles.watch(map, { sources: config.watch, desktop: desktop });
     }
+    smoothGestures(map);
     if (globalThis.AuroraShadows) {
       try {
         AuroraShadows.guardCamera(map, { demSource: config.demSource || 'terrain', layerId: SHADOWS });
@@ -98,6 +99,23 @@
         });
       } catch (e) { /* no depth lines */ }
     }
+  }
+
+  /// Buttery hands: a longer, softer glide after a drag or flick, and a wheel
+  /// that zooms a little less per notch (MapLibre eases each step itself).
+  function smoothGestures(map) {
+    try {
+      map.dragPan.enable({
+        linearity: 0.2,
+        easing: function (t) { return 1 - Math.pow(1 - t, 4); },
+        deceleration: 1700,
+        maxSpeed: 2000,
+      });
+    } catch (e) { /* default inertia */ }
+    try {
+      map.scrollZoom.setWheelZoomRate(1 / 400);
+      map.scrollZoom.setZoomRate(1 / 110);
+    } catch (e) { /* default wheel */ }
   }
 
   /// A style update from Flutter drops layers the style JSON does not list:

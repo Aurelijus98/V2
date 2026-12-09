@@ -378,6 +378,7 @@ class MapLibreCloseupController {
     double zoom = 15.2,
     double pitch = 56,
     double bearing = 0,
+    bool continuing = false,
   }) async {
     final controller = _controller;
     if (controller == null || !active.value || _disposed) return;
@@ -391,7 +392,17 @@ class MapLibreCloseupController {
           bearing: bearing,
           padding: _insets.value,
         ),
-        animation: const CameraAnimation.fly(speed: 1.15),
+        // Carrying on from the globe's dive: quick, then a long soft
+        // landing (ease-out quint). City to city: a gentle lift-off too.
+        animation: continuing
+            ? const CameraAnimation.fly(
+                duration: Duration(milliseconds: 3200),
+                curve: Cubic(0.22, 1, 0.36, 1),
+              )
+            : const CameraAnimation.fly(
+                speed: 1.0,
+                curve: Cubic(0.45, 0.05, 0.12, 1),
+              ),
       );
     } finally {
       _flying = false;
@@ -418,6 +429,33 @@ class MapLibreCloseupController {
       ),
     );
   }
+
+  /// One frame of press-and-hold zoom: an instant step by [delta] levels.
+  /// The zoom is accumulated here, as the camera read back can lag a frame.
+  void zoomStep(double delta) {
+    final controller = _controller;
+    if (controller == null || !active.value || _settling || _disposed) return;
+    final now = DateTime.now();
+    final cam = controller.camera ?? controller.getCamera();
+    if (_stepZoom == null ||
+        now.difference(_stepAt) > const Duration(milliseconds: 150)) {
+      _stepZoom = cam.zoom;
+    }
+    _stepAt = now;
+    final target = (_stepZoom! + delta).clamp(1.0, 19.0);
+    _stepZoom = target;
+    if (delta < 0 &&
+        AuroraMapStyle.toSpaceZoom(target, cam.center.lat) <
+            _handoverZoom - 0.08) {
+      _stepZoom = null;
+      unawaited(_settleAndExit());
+      return;
+    }
+    unawaited(controller.moveCamera(CameraUpdate.position(zoom: target)));
+  }
+
+  double? _stepZoom;
+  DateTime _stepAt = DateTime(0);
 
   void panBy(Offset delta) {
     final controller = _controller;

@@ -206,6 +206,10 @@ class TimelineController extends Notifier<TimelineState> {
   /// Eased zoom in (positive) or out by [delta] levels.
   void zoomBy(double delta) => _scene?.zoomBy(delta);
 
+  /// Press-and-hold zoom at [levelsPerSecond]; 0 lets go (it glides out).
+  void zoomVelocity(double levelsPerSecond) =>
+      _scene?.zoomVelocity(levelsPerSecond);
+
   /// Globe button: back out to the whole Earth.
   void returnToGlobe() => _scene?.returnToGlobe();
 

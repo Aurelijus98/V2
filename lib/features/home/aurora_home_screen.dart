@@ -1,12 +1,12 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/glass_controls.dart';
 import '../../core/ui/measure_size.dart';
 import '../../core/ui/surface_panel.dart';
 import '../map/space_globe_view.dart';
@@ -167,7 +167,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _ZoomButtons(),
-                  SizedBox(height: 8),
+                  SizedBox(height: 10),
                   AttributionButton(),
                 ],
               ),
@@ -242,48 +242,38 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
   }
 }
 
+/// Bottom-right map controls: the globe button, a glass `+ / −` pill (click
+/// for one eased step, hold to zoom smoothly) and the `i` button. Phones and
+/// narrow windows (< 768 px) zoom with their fingers, so the pill is hidden.
 class _ZoomButtons extends ConsumerWidget {
   const _ZoomButtons();
 
+  static const double _wide = 768;
+  static const double _holdRate = 1.7;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    void zoom(double delta) {
-      HapticFeedback.selectionClick();
-      ref.read(timelineControllerProvider.notifier).zoomBy(delta);
-    }
-
-    Widget button(IconData icon, String tooltip, double delta) => IconButton(
-      onPressed: () => zoom(delta),
-      tooltip: tooltip,
-      icon: Icon(icon, size: 20),
-      color: AppColors.textPrimary,
-      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-      padding: EdgeInsets.zero,
-    );
-
-    return SurfacePanel(
-      borderRadius: const BorderRadius.all(Radius.circular(20)),
-      padding: EdgeInsets.zero,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            onPressed: () {
-              HapticFeedback.selectionClick();
-              ref.read(timelineControllerProvider.notifier).returnToGlobe();
-            },
-            tooltip: AuroraStrings.backToGlobe,
-            icon: const Icon(Icons.public_rounded, size: 20),
-            color: AppColors.textPrimary,
-            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-            padding: EdgeInsets.zero,
+    final timeline = ref.read(timelineControllerProvider.notifier);
+    final wide = MediaQuery.sizeOf(context).width >= _wide;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GlassCircleButton(
+          icon: Icons.public_rounded,
+          tooltip: AuroraStrings.backToGlobe,
+          size: 42,
+          onTap: timeline.returnToGlobe,
+        ),
+        if (wide) ...[
+          const SizedBox(height: 10),
+          GlassZoomPill(
+            zoomInLabel: AuroraStrings.zoomIn,
+            zoomOutLabel: AuroraStrings.zoomOut,
+            onStep: (sign) => timeline.zoomBy(sign.toDouble()),
+            onHold: (sign) => timeline.zoomVelocity(sign * _holdRate),
           ),
-          Container(width: 22, height: 0.8, color: AppColors.glassBorder),
-          button(Icons.add_rounded, AuroraStrings.zoomIn, 1),
-          Container(width: 22, height: 0.8, color: AppColors.glassBorder),
-          button(Icons.remove_rounded, AuroraStrings.zoomOut, -1),
         ],
-      ),
+      ],
     );
   }
 }

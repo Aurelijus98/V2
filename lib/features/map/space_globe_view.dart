@@ -40,6 +40,7 @@ class AuroraMapScene extends ChangeNotifier implements MapScenePort {
   })?
   flightHandler;
   void Function(double delta)? zoomHandler;
+  void Function(double levelsPerSecond)? zoomVelocityHandler;
   Future<void> Function()? globeHandler;
 
   SceneLighting? get lighting => _lighting;
@@ -73,6 +74,10 @@ class AuroraMapScene extends ChangeNotifier implements MapScenePort {
   void zoomBy(double delta) => zoomHandler?.call(delta);
 
   @override
+  void zoomVelocity(double levelsPerSecond) =>
+      zoomVelocityHandler?.call(levelsPerSecond);
+
+  @override
   Future<void> returnToGlobe() => globeHandler?.call() ?? Future<void>.value();
 }
 
@@ -102,7 +107,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     with TickerProviderStateMixin {
   static const Duration _idleBeforeSpin = Duration(seconds: 6);
   static const double _spinRate = 2.4;
-  static const double _zoomEase = 0.085;
+  static const double _zoomEase = 0.12;
   static const double _ultraZoom = 2.2;
   static const double _closeupMountZoom = AuroraMapView.maxSpaceZoom - 1.3;
   static const double _overzoom = 1.0;
@@ -126,6 +131,10 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   AnimationController? _flight;
   late final Ticker _motion = createTicker(_onMotionTick);
   Offset _velocity = Offset.zero;
+
+  /// Press-and-hold zoom: wanted and current rate, levels per second.
+  double _zoomRateTarget = 0;
+  double _zoomRate = 0;
   double? _zoomTarget;
   Offset? _zoomAnchor;
   Duration _lastTick = Duration.zero;
@@ -183,6 +192,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _scene
       ..flightHandler = _flyTo
       ..zoomHandler = _zoomBy
+      ..zoomVelocityHandler = _setZoomRate
       ..globeHandler = _returnToGlobe;
 
     _closeup = MapLibreCloseupController(
@@ -428,6 +438,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   void _onMotionTick(Duration elapsed) {
     final dt = math.min((elapsed - _lastTick).inMicroseconds / 1e6, 0.05);
     _lastTick = elapsed;
+    _holdZoom(dt);
     if (_closeup.active.value) return;
 
     var cam = _camera.value;
@@ -475,7 +486,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     }
 
     if (_velocity != Offset.zero) {
-      _velocity *= math.exp(-3.2 * dt);
+      _velocity *= math.exp(-2.3 * dt);
       cam = cam.panBy(_velocity * dt);
       moved = true;
       if (_velocity.distance < 8) {
@@ -504,6 +515,23 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   }
 
   // ------------------------------------------------------------- gestures
+
+  void _setZoomRate(double rate) => _zoomRateTarget = rate;
+
+  /// Press-and-hold zoom (the `+ / −` buttons): eases into the wanted rate,
+  /// and out of it when let go, on the globe and in the street map alike.
+  void _holdZoom(double dt) {
+    if (_zoomRate == 0 && _zoomRateTarget == 0) return;
+    final ease = _zoomRateTarget != 0 ? 0.14 : 0.3;
+    _zoomRate += (_zoomRateTarget - _zoomRate) * (1 - math.exp(-dt / ease));
+    if (_zoomRateTarget == 0 && _zoomRate.abs() < 0.03) _zoomRate = 0;
+    if (_zoomRate == 0 || dt <= 0) return;
+    if (_closeup.active.value) {
+      _closeup.zoomStep(_zoomRate * dt);
+    } else {
+      _zoomBy(_zoomRate * dt);
+    }
+  }
 
   void _stopMotion() {
     _interact();
@@ -614,7 +642,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       _focusThrottle.flush();
       return;
     }
-    const maxFlingSpeed = 1600.0;
+    const maxFlingSpeed = 2200.0;
     _velocity = speed > maxFlingSpeed ? v * (maxFlingSpeed / speed) : v;
   }
 
@@ -742,11 +770,13 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _updateCloseupMount();
     _closeup.prefetch(target, zoom: zoom, pitch: pitch, bearing: bearing);
     try {
+      // The dive keeps some speed at the end: the street map carries it on.
       final arrived = await _animateTo(
         GlobeCamera(
           center: target,
           zoom: math.min(zoom, AuroraMapView.maxSpaceZoom),
         ),
+        curve: const Cubic(0.5, 0.0, 0.7, 0.8),
       );
       if (!arrived || !mounted) return;
       if (!await _closeup.whenReady(const Duration(seconds: 20)) || !mounted) {
@@ -757,7 +787,13 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       _flightNeedsCloseup = false;
       if (mounted) _updateCloseupMount();
     }
-    await _closeup.flyTo(target, zoom: zoom, pitch: pitch, bearing: bearing);
+    await _closeup.flyTo(
+      target,
+      zoom: zoom,
+      pitch: pitch,
+      bearing: bearing,
+      continuing: true,
+    );
   }
 
   /// The globe button (or Home): level the street view, hand back to the
@@ -777,7 +813,11 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     );
   }
 
-  Future<bool> _animateTo(GlobeCamera target, {bool arc = true}) async {
+  Future<bool> _animateTo(
+    GlobeCamera target, {
+    bool arc = true,
+    Curve curve = Curves.easeInOutCubic,
+  }) async {
     _interact();
     _velocity = Offset.zero;
     _flight?.dispose();
@@ -789,13 +829,13 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
         milliseconds: arc ? 1550 + (degrees * 10).round() : 420,
       ),
     );
-    final curve = CurvedAnimation(parent: flight, curve: Curves.easeInOutCubic);
+    final eased = CurvedAnimation(parent: flight, curve: curve);
     flight.addListener(() {
       _camera.value = arc
-          ? GlobeCamera.fly(from, target, curve.value)
+          ? GlobeCamera.fly(from, target, eased.value)
           : GlobeCamera(
               center: target.center,
-              zoom: ui.lerpDouble(from.zoom, target.zoom, curve.value)!,
+              zoom: ui.lerpDouble(from.zoom, target.zoom, eased.value)!,
             );
     });
     try {
@@ -803,7 +843,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     } on TickerCanceled {
       return false;
     } finally {
-      curve.dispose();
+      eased.dispose();
       _idleSince = _lastTick;
     }
     _focusThrottle.flush();

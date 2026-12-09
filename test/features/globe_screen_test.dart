@@ -1,3 +1,4 @@
+import 'package:aurora_globe/core/ui/glass_controls.dart';
 import 'package:aurora_globe/core/geo/geo_point.dart';
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
@@ -30,119 +31,143 @@ class _NoopScene implements MapScenePort {
   void zoomBy(double delta) {}
 
   @override
+  void zoomVelocity(double levelsPerSecond) {}
+
+  @override
   Future<void> returnToGlobe() async {}
 }
 
 void main() {
   setUpAll(TimezoneService.initialize);
 
-  testWidgets('mobile screen: zero BackdropFilter, centered globe, dark HUD, attribution', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.625;
-    tester.view.viewPadding = const FakeViewPadding(top: 63, bottom: 42);
-    tester.view.padding = const FakeViewPadding(top: 63, bottom: 42);
-    addTearDown(tester.view.reset);
+  testWidgets(
+    'mobile screen: blur only in the glass controls, centered globe, dark HUD, attribution',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      tester.view.viewPadding = const FakeViewPadding(top: 63, bottom: 42);
+      tester.view.padding = const FakeViewPadding(top: 63, bottom: 42);
+      addTearDown(tester.view.reset);
 
-    ValueListenable<EdgeInsets>? insets;
-    final container = ProviderContainer(
-      overrides: [
-        clockProvider.overrideWithValue(
-          () => DateTime.utc(2026, 12, 7, 13, 20),
+      ValueListenable<EdgeInsets>? insets;
+      final container = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(
+            () => DateTime.utc(2026, 12, 7, 13, 20),
+          ),
+          auroraMapLayerProvider.overrideWithValue((ornamentInsets) {
+            insets = ornamentInsets;
+            return const ColoredBox(color: Color(0xFF000000));
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const AuroraGlobeApp(),
         ),
-        auroraMapLayerProvider.overrideWithValue((ornamentInsets) {
-          insets = ornamentInsets;
-          return const ColoredBox(color: Color(0xFF000000));
-        }),
-      ],
-    );
-    addTearDown(container.dispose);
+      );
+      expect(find.text('Ruošiamas 3D gaublys…'), findsOneWidget);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const AuroraGlobeApp(),
-      ),
-    );
-    expect(find.text('Ruošiamas 3D gaublys…'), findsOneWidget);
+      container
+          .read(timelineControllerProvider.notifier)
+          .attachScene(_NoopScene());
+      await tester.pump(const Duration(seconds: 1));
 
-    container
-        .read(timelineControllerProvider.notifier)
-        .attachScene(_NoopScene());
-    await tester.pump(const Duration(seconds: 1));
+      // Blur only inside the small glass map controls, never full-screen.
+      expect(_blurOutsideGlass(), findsNothing);
 
-    // Zero BackdropFilter mandate (0-lag over MapLibre Native).
-    expect(find.byType(BackdropFilter), findsNothing);
+      // Short timezone badge & city name in top HUD; symmetric centered insets.
+      expect(find.text('Vilnius'), findsWidgets);
+      expect(find.text('EET +2'), findsWidgets);
+      expect(insets, isNotNull);
+      expect(insets!.value.left, insets!.value.right);
+      expect(insets!.value.top, insets!.value.bottom);
+      expect(tester.takeException(), isNull);
 
-    // Short timezone badge & city name in top HUD; symmetric centered insets.
-    expect(find.text('Vilnius'), findsWidgets);
-    expect(find.text('EET +2'), findsWidgets);
-    expect(insets, isNotNull);
-    expect(insets!.value.left, insets!.value.right);
-    expect(insets!.value.top, insets!.value.bottom);
-    expect(tester.takeException(), isNull);
+      // Details expand & show light phase.
+      await tester.tap(find.byTooltip('Daugiau informacijos'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Auksinė valanda'), findsOneWidget);
 
-    // Details expand & show light phase.
-    await tester.tap(find.byTooltip('Daugiau informacijos'));
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Auksinė valanda'), findsOneWidget);
+      // Compact `i` attribution opens dialog cleanly.
+      await tester.tap(find.byTooltip('Šaltiniai ir licencijos'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Žemėlapio duomenys ir šaltiniai'), findsOneWidget);
+      await tester.tap(find.text('Uždaryti'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
 
-    // Compact `i` attribution opens dialog cleanly.
-    await tester.tap(find.byTooltip('Šaltiniai ir licencijos'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Žemėlapio duomenys ir šaltiniai'), findsOneWidget);
-    await tester.tap(find.text('Uždaryti'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
+      // Hide & restore UI.
+      await tester.tap(find.byTooltip('Slėpti valdiklius'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
 
-    // Hide & restore UI.
-    await tester.tap(find.byTooltip('Slėpti valdiklius'));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
+      container.read(timelineControllerProvider.notifier).setLive(false);
+      await tester.pump();
+    },
+  );
 
-    container.read(timelineControllerProvider.notifier).setLive(false);
-    await tester.pump();
-  });
+  testWidgets(
+    'desktop screen keeps globe dead-center horizontally and vertically',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-  testWidgets('desktop screen keeps globe dead-center horizontally and vertically', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1440, 900);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+      ValueListenable<EdgeInsets>? insets;
+      final container = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 7, 10)),
+          auroraMapLayerProvider.overrideWithValue((ornamentInsets) {
+            insets = ornamentInsets;
+            return const SizedBox.expand();
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
 
-    ValueListenable<EdgeInsets>? insets;
-    final container = ProviderContainer(
-      overrides: [
-        clockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 7, 10)),
-        auroraMapLayerProvider.overrideWithValue((ornamentInsets) {
-          insets = ornamentInsets;
-          return const SizedBox.expand();
-        }),
-      ],
-    );
-    addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const AuroraGlobeApp(),
+        ),
+      );
+      container
+          .read(timelineControllerProvider.notifier)
+          .attachScene(_NoopScene());
+      await tester.pump(const Duration(milliseconds: 900));
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const AuroraGlobeApp(),
-      ),
-    );
-    container
-        .read(timelineControllerProvider.notifier)
-        .attachScene(_NoopScene());
-    await tester.pump(const Duration(milliseconds: 900));
+      expect(_blurOutsideGlass(), findsNothing);
+      expect(insets!.value.left, 0);
+      expect(insets!.value.right, 0);
+      expect(insets!.value.top, insets!.value.bottom);
+      expect(tester.takeException(), isNull);
 
-    expect(find.byType(BackdropFilter), findsNothing);
-    expect(insets!.value.left, 0);
-    expect(insets!.value.right, 0);
-    expect(insets!.value.top, insets!.value.bottom);
-    expect(tester.takeException(), isNull);
-
-    container.read(timelineControllerProvider.notifier).setLive(false);
-    await tester.pump();
-  });
+      container.read(timelineControllerProvider.notifier).setLive(false);
+      await tester.pump();
+    },
+  );
 }
+
+Finder _blurOutsideGlass() =>
+    find
+        .byWidgetPredicate(
+          (widget) => widget is BackdropFilter,
+          description: 'BackdropFilter outside GlassSurface',
+        )
+        .evaluate()
+        .where((e) {
+          var glass = false;
+          e.visitAncestorElements((a) {
+            glass = a.widget is GlassSurface;
+            return !glass;
+          });
+          return !glass;
+        })
+        .isEmpty
+    ? find.byKey(const ValueKey('none'))
+    : find.byType(BackdropFilter);

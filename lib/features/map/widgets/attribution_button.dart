@@ -1,8 +1,7 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
-import '../../../core/ui/surface_panel.dart';
+import '../../../core/ui/glass_controls.dart';
 import '../../home/aurora_strings.dart';
 
 /// Compact `i` attribution trigger button that never overlaps the bottom
@@ -12,21 +11,12 @@ class AttributionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: AuroraStrings.attributionTooltip,
-      child: SurfacePill(
-        semanticLabel: AuroraStrings.attributionTooltip,
-        padding: const EdgeInsets.all(10),
-        onTap: () {
-          HapticFeedback.selectionClick();
-          _showAttributionDialog(context);
-        },
-        child: const Icon(
-          Icons.info_outline_rounded,
-          size: 18,
-          color: AppColors.textSecondary,
-        ),
-      ),
+    return GlassCircleButton(
+      icon: Icons.info_outline_rounded,
+      tooltip: AuroraStrings.attributionTooltip,
+      size: 34,
+      iconSize: 17,
+      onTap: () => _showAttributionDialog(context),
     );
   }
 
