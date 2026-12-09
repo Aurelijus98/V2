@@ -6,18 +6,40 @@ import '../../../core/sun_calculator.dart';
 /// Builds the day/night terminator overlay seen from high zoom levels.
 ///
 /// The night side is rendered as stacked spherical caps centred on the
-/// antisolar point: sun altitude < 0° (night begins), < −6° (civil),
-/// < −12° (nautical) and < −18° (astronomical).
+/// antisolar point, in fine steps from sunset to astronomical night.
 abstract final class NightOverlay {
   static const String sourceId = 'aurora-night-overlay';
   static const String layerId = 'aurora-night-overlay-fill';
 
-  /// (sun altitude °, opacity) of each band, outermost first.
+  /// (sun altitude °, opacity) of each band, outermost first: fine steps
+  /// from sunset (+0.5°) to astronomical night (−18°), so the night deepens
+  /// smoothly with no visible edges (56 % darker in full night).
   static const List<(double, double)> bands = <(double, double)>[
-    (0.0, 0.30),
-    (-6.0, 0.18),
-    (-12.0, 0.14),
-    (-18.0, 0.12),
+    (0.5, 0.038),
+    (-0.28, 0.038),
+    (-1.05, 0.039),
+    (-1.83, 0.039),
+    (-2.6, 0.039),
+    (-3.38, 0.039),
+    (-4.15, 0.039),
+    (-4.92, 0.039),
+    (-5.7, 0.039),
+    (-6.48, 0.039),
+    (-7.25, 0.039),
+    (-8.03, 0.039),
+    (-8.8, 0.038),
+    (-9.58, 0.037),
+    (-10.35, 0.036),
+    (-11.12, 0.035),
+    (-11.9, 0.034),
+    (-12.68, 0.032),
+    (-13.45, 0.03),
+    (-14.22, 0.027),
+    (-15.0, 0.025),
+    (-15.78, 0.021),
+    (-16.55, 0.017),
+    (-17.32, 0.012),
+    (-18.0, 0.005),
   ];
 
   /// Overlay colour (deep space navy).

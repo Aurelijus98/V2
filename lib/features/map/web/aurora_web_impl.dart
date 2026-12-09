@@ -24,6 +24,12 @@ external void _setPaused(bool paused);
 @JS('AuroraMapLibre.setImagery')
 external void _setImagery(String imagery);
 
+@JS('AuroraMapLibre.setSky')
+external void _setSky(JSAny? sky);
+
+@JS('AuroraMapLibre.setPaint')
+external void _setPaint(String layer, String property, JSAny? value);
+
 @JS('AuroraGps.set')
 external void _gpsSet(double lng, double lat, double accuracy, double heading);
 
@@ -100,8 +106,8 @@ bool listenGpsFollow(void Function(bool following) onChange) {
 /// maplibre package uses them (and their tiles can be fetched ahead).
 /// Returns the URLs the style should use instead of the plain ones: 'dem'
 /// (terrain without building bumps), 'satellite' (one colour at every
-/// zoom) and 'glyphs' (with a monospace font); empty when the scripts could
-/// not be loaded.
+/// zoom), 'glyphs' (with a monospace font) and 'lights' (city lights without
+/// their black ground); empty when the scripts could not be loaded.
 Future<Map<String, String>> loadBundledMapLibre(
   Map<String, Object?> config,
 ) async {
@@ -109,7 +115,7 @@ Future<Map<String, String>> loadBundledMapLibre(
   try {
     final result = await _load(config.jsify()).toDart;
     final urls = <String, String>{};
-    for (final key in const <String>['dem', 'satellite', 'glyphs']) {
+    for (final key in const <String>['dem', 'satellite', 'glyphs', 'lights']) {
       final value = result?[key];
       if (value != null && value.isA<JSString>()) {
         urls[key] = (value as JSString).toDart;
@@ -172,6 +178,27 @@ void setMapImagery(String imagery) {
     _setImagery(imagery);
   } catch (_) {
     // Older helpers: the map still switches.
+  }
+}
+
+/// The map's sky, horizon and fog for the app's sun (MapLibre sky spec).
+void setMapSky(Map<String, Object?> sky) {
+  if (!_available) return;
+  try {
+    _setSky(sky.jsify());
+  } catch (_) {
+    // The style's own sky stays.
+  }
+}
+
+/// One paint property of a style layer, for the properties the map
+/// package has no runtime setter for (hillshade and relief colours).
+void setMapPaint(String layer, String property, Object value) {
+  if (!_available) return;
+  try {
+    _setPaint(layer, property, value.jsify());
+  } catch (_) {
+    // The style's own colour stays.
   }
 }
 

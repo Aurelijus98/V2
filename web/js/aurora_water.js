@@ -200,9 +200,9 @@
     '    }',
     '  }',
     '  float glitter = (pow(nh, 260.0) * 2.6 + pow(nh, 36.0) * 0.10) * waterLit;',
-    // Blend from bright satellite-ocean reflection (z11.5–13.5) into deep rich
-    // midnight-blue architectural sheen (#09192b base) at street level (z13.5–15).
-    '  vec3 archSky = mix(vec3(0.05, 0.11, 0.21), vec3(0.11, 0.24, 0.42), u_day);',
+    // Over the vector ground the sheen follows the map's water: a bright
+    // sky-blue reflection by day, deep moonlit blue at night.
+    '  vec3 archSky = mix(vec3(0.07, 0.15, 0.28), vec3(0.62, 0.79, 0.95), u_day);',
     '  vec3 skyCol = mix(u_sky * 0.6, archSky * 0.72, u_dark_arch);',
     '  float glintGain = mix(1.0, 0.48, u_dark_arch);',
     '  vec3 color = skyCol * fresnel * mix(0.78, 1.0, waterLit) + u_sun_color * glitter * sunUp * glintGain;',
@@ -214,8 +214,8 @@
     '    float lines = smoothstep(0.62, 0.95, 0.5 + 0.5 * sin(s * 13.0 + u_time * 1.4 + swell));',
     '    float breaker = 1.0 - smoothstep(0.0, 0.22, s);',
     '    float broken = smoothstep(0.35, 0.8, noise(p * 0.16 + vec2(u_time * 0.35, 0.0)) + 0.35 * (1.0 - s));',
-    '    float foam = clamp((lines * (1.0 - s) * 0.85 + breaker * 0.75) * broken, 0.0, 1.0) * v_shore.y * mix(1.0, 0.24, u_dark_arch);',
-    '    vec3 white = mix(vec3(0.94, 0.97, 1.0), vec3(0.32, 0.56, 0.82), u_dark_arch) * mix(0.18, 1.0, u_day) * mix(0.68, 1.0, waterLit);',
+    '    float foam = clamp((lines * (1.0 - s) * 0.85 + breaker * 0.75) * broken, 0.0, 1.0) * v_shore.y * mix(1.0, mix(0.24, 0.6, u_day), u_dark_arch);',
+    '    vec3 white = mix(vec3(0.94, 0.97, 1.0), vec3(0.32, 0.56, 0.82), u_dark_arch * (1.0 - u_day)) * mix(0.18, 1.0, u_day) * mix(0.68, 1.0, waterLit);',
     '    color = color * (1.0 - foam) + white * foam * 0.9;',
     '    alpha = mix(alpha, 0.9, foam * 0.9);',
     '  }',

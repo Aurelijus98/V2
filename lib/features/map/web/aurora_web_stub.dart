@@ -21,6 +21,12 @@ void setMapPaused(bool paused) {}
 /// MapLibre Native fetches only what its visible layers need.
 void setMapImagery(String imagery) {}
 
+/// MapLibre Native has no sky in its style (no 3D terrain).
+void setMapSky(Map<String, Object?> sky) {}
+
+/// Paint set through the map package's own setters on MapLibre Native.
+void setMapPaint(String layer, String property, Object value) {}
+
 /// The user puck: not drawn by these helpers on MapLibre Native (the
 /// package's own location layer can take over there).
 bool setGpsLocation(double lat, double lng, double accuracy, double? heading) =>

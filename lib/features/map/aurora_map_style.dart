@@ -44,6 +44,7 @@ abstract final class AuroraMapStyle {
   static const String cityLabels = 'city-labels';
   static const String capitalLabels = 'capital-labels';
   static const String terrainHillshade = 'terrain-hillshade';
+  static const String terrainRelief = 'terrain-relief';
   static const String cityLights = 'city-lights';
   static const String nightStreets = 'night-streets';
   static const String countryBorders = 'country-borders';
@@ -63,7 +64,10 @@ abstract final class AuroraMapStyle {
   static const double buildingsStart = 14.0;
   static const double buildingsFull = 14.8;
 
-  /// The stylized ground, bottom up.
+  /// The stylized ground, bottom up: the globe's land colours (bundled
+  /// tiles, tool/ground_tiles.py) under the region view, then OSM land
+  /// cover, land use, parks and water.
+  static const String groundTexture = 'ground-texture';
   static const String landcover = 'landcover';
   static const String landuse = 'landuse';
   static const String parks = 'parks';
@@ -73,7 +77,9 @@ abstract final class AuroraMapStyle {
 
   /// Layers only the vector map shows (the photo replaces them).
   static const List<String> vectorOnlyLayers = <String>[
+    groundTexture,
     landcover,
+    terrainRelief,
     landuse,
     parks,
     water,
@@ -89,19 +95,6 @@ abstract final class AuroraMapStyle {
     satellite,
     clouds,
   ];
-
-  /// The palette: deep midnight ocean, rich navy lakes, rivers and coastal
-  /// waters, matte slate-charcoal land, muted pine forests, warm dark taupe
-  /// sand and rock, cool slate-ice glaciers.
-  static const String oceanColor = '#071322';
-  static const String inlandWaterColor = '#0b1d33';
-  static const String landColor = '#0e131b';
-  static const String forestColor = '#12221c';
-  static const String sandColor = '#181715';
-  static const String iceColor = '#232d3b';
-  static const String meadowColor = '#101a1a';
-  static const String wetlandColor = '#0f1b1e';
-  static const String townColor = '#121823';
 
   /// Lines over the base map (OpenFreeMap / OpenMapTiles schema), bottom up.
   static const String trailCasing = 'trail-casing';
@@ -121,6 +114,13 @@ abstract final class AuroraMapStyle {
   static const String satelliteTiles =
       'https://server.arcgisonline.com/ArcGIS/rest/services/'
       'World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false';
+
+  /// NASA Black Marble city lights (web: their black ground made
+  /// transparent by aurora_maplibre.js).
+  static const String lightsTiles =
+      'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/'
+      'VIIRS_Black_Marble/default/2016-01-01/'
+      'GoogleMapsCompatible_Level8/{z}/{y}/{x}.png';
 
   static const String glyphs =
       'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
@@ -152,9 +152,6 @@ abstract final class AuroraMapStyle {
   /// The dark halo under streets and trails, from the town view.
   static const double casingStart = 12.0;
 
-  /// Soft dark road casing matching the matte charcoal ground.
-  static const String lineHalo = '#0a0f17';
-
   static int imageryTileSize({required bool retina}) => retina ? 128 : 256;
 
   /// Full MapLibre style document JSON.
@@ -176,10 +173,13 @@ abstract final class AuroraMapStyle {
     String demTileUrl = demTiles,
     String satelliteTileUrl = satelliteTiles,
     String glyphsUrl = glyphs,
+    String lightsTileUrl = lightsTiles,
+    String? groundTiles,
   }) {
     final photo = imagery == MapImagery.satellite;
     final photoLayout = <String, Object?>{'visibility': _visibility(photo)};
     final hillshade = hillshadeValues(lighting, imagery);
+    final ground = groundColors(lighting);
     return <String, Object?>{
       'version': 8,
       'glyphs': glyphsUrl,
@@ -194,6 +194,13 @@ abstract final class AuroraMapStyle {
           'tileSize': imageryTileSize(retina: retina),
           'maxzoom': 8,
         },
+        if (groundTiles != null)
+          groundTexture: <String, Object?>{
+            'type': 'raster',
+            'tiles': <String>[groundTiles],
+            'tileSize': 256,
+            'maxzoom': 5,
+          },
         if (cloudTiles != null)
           clouds: <String, Object?>{
             'type': 'raster',
@@ -215,11 +222,7 @@ abstract final class AuroraMapStyle {
         },
         cityLights: <String, Object?>{
           'type': 'raster',
-          'tiles': <String>[
-            'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/'
-                'VIIRS_Black_Marble/default/2016-01-01/'
-                'GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
-          ],
+          'tiles': <String>[lightsTileUrl],
           'tileSize': 256,
           'maxzoom': 8,
         },
@@ -256,7 +259,7 @@ abstract final class AuroraMapStyle {
         <String, Object?>{
           'id': 'space',
           'type': 'background',
-          'paint': <String, Object?>{'background-color': landColor},
+          'paint': <String, Object?>{'background-color': _hex(ground.land)},
         },
         // ---------------------------------------------- satellite (hidden)
         <String, Object?>{
@@ -309,9 +312,42 @@ abstract final class AuroraMapStyle {
           },
         },
         // ---------------------------------------------- the vector ground
-        ..._groundLayers(photo),
-        // Sculptural relief from orbit to the street, lit from the sun's
-        // azimuth; under the water, which stays calm and flat.
+        // The globe's land colours under the region view, until OSM land
+        // cover (from z7) has the detail.
+        if (groundTiles != null)
+          <String, Object?>{
+            'id': groundTexture,
+            'type': 'raster',
+            'source': groundTexture,
+            'maxzoom': 10,
+            'layout': <String, Object?>{'visibility': _visibility(!photo)},
+            'paint': <String, Object?>{
+              ...groundTexturePaint(lighting),
+              'raster-opacity': <Object?>[
+                'interpolate',
+                <Object?>['linear'],
+                <Object?>['zoom'],
+                7,
+                1,
+                9.5,
+                0,
+              ],
+              'raster-fade-duration': 0,
+            },
+          },
+        ..._groundLayers(photo, ground),
+        // Mountains coloured by height, then sculptural relief from orbit
+        // to the street, lit from the sun's azimuth; both under the water,
+        // which stays calm and flat.
+        <String, Object?>{
+          'id': terrainRelief,
+          'type': 'color-relief',
+          'source': demSource,
+          'layout': <String, Object?>{'visibility': _visibility(!photo)},
+          'paint': <String, Object?>{
+            'color-relief-color': reliefColor(lighting),
+          },
+        },
         <String, Object?>{
           'id': terrainHillshade,
           'type': 'hillshade',
@@ -325,7 +361,7 @@ abstract final class AuroraMapStyle {
             'hillshade-accent-color': hillshade.accent,
           },
         },
-        ..._waterLayers(photo),
+        ..._waterLayers(photo, ground),
         // Country borders: a soft cool line from orbit, fainter in town.
         <String, Object?>{
           'id': countryBorders,
@@ -348,7 +384,7 @@ abstract final class AuroraMapStyle {
           ],
           'layout': <String, Object?>{'line-join': 'round'},
           'paint': <String, Object?>{
-            'line-color': '#c3cede',
+            'line-color': _hex(ground.border),
             'line-width': <Object?>[
               'interpolate',
               <Object?>['linear'],
@@ -404,7 +440,9 @@ abstract final class AuroraMapStyle {
           'maxzoom': 7.5,
           'paint': <String, Object?>{
             'fill-color': _hex(const Color(NightOverlay.color)),
-            'fill-opacity': NightOverlay.opacityExpression,
+            'fill-opacity': photo
+                ? NightOverlay.opacityExpression
+                : nightBandsOpacity(lighting),
             'fill-antialias': false,
           },
         },
@@ -566,8 +604,8 @@ abstract final class AuroraMapStyle {
             'text-max-width': 9,
           },
           'paint': <String, Object?>{
-            'text-color': 'rgba(226, 232, 240, 0.8)',
-            'text-halo-color': 'rgba(4, 7, 12, 0.7)',
+            'text-color': _rgba(ground.country),
+            'text-halo-color': _rgba(ground.countryHalo),
             'text-halo-width': 1.4,
             'text-halo-blur': 1.6,
             'text-opacity': <Object?>[
@@ -645,8 +683,8 @@ abstract final class AuroraMapStyle {
             'symbol-sort-key': _rank,
           },
           'paint': <String, Object?>{
-            'text-color': 'rgba(241, 245, 249, 0.82)',
-            'text-halo-color': 'rgba(4, 7, 12, 0.6)',
+            'text-color': _rgba(ground.label),
+            'text-halo-color': _rgba(ground.labelHalo),
             'text-halo-width': 1.1,
             'text-halo-blur': 1.4,
             'text-opacity': <Object?>[
@@ -728,8 +766,8 @@ abstract final class AuroraMapStyle {
             'symbol-sort-key': 0,
           },
           'paint': <String, Object?>{
-            'text-color': '#f8fafc',
-            'text-halo-color': 'rgba(96, 165, 250, 0.32)',
+            'text-color': _rgba(ground.capital),
+            'text-halo-color': _rgba(ground.capitalHalo),
             'text-halo-width': 2.4,
             'text-halo-blur': 2.6,
             'text-opacity': <Object?>[
@@ -767,7 +805,7 @@ abstract final class AuroraMapStyle {
   static String _visibility(bool on) => on ? 'visible' : 'none';
 
   /// Forests, sand, rock and glaciers, towns and parks over the bare land.
-  static List<Object?> _groundLayers(bool photo) {
+  static List<Object?> _groundLayers(bool photo, GroundColors ground) {
     final layout = <String, Object?>{'visibility': _visibility(!photo)};
     return <Object?>[
       <String, Object?>{
@@ -778,26 +816,11 @@ abstract final class AuroraMapStyle {
         'filter': <Object?>[
           'in',
           <Object?>['get', 'class'],
-          <Object?>[
-            'literal',
-            <String>['ice', 'wood', 'sand', 'rock', 'grass', 'wetland'],
-          ],
+          <Object?>['literal', coverTones.keys.toList()],
         ],
         'layout': layout,
         'paint': <String, Object?>{
-          'fill-color': <Object?>[
-            'match',
-            <Object?>['get', 'class'],
-            'ice',
-            iceColor,
-            'wood',
-            forestColor,
-            <String>['sand', 'rock'],
-            sandColor,
-            'wetland',
-            wetlandColor,
-            meadowColor,
-          ],
+          'fill-color': landcoverColor(ground),
           // Glaciers from orbit; the rest arrives with the region view.
           'fill-opacity': <Object?>[
             'interpolate',
@@ -826,31 +849,11 @@ abstract final class AuroraMapStyle {
         'filter': <Object?>[
           'in',
           <Object?>['get', 'class'],
-          <Object?>[
-            'literal',
-            <String>[
-              'residential',
-              'commercial',
-              'industrial',
-              'retail',
-              'park',
-              'cemetery',
-              'grass',
-              'recreation_ground',
-              'pitch',
-              'playground',
-            ],
-          ],
+          <Object?>['literal', useTones.keys.toList()],
         ],
         'layout': layout,
         'paint': <String, Object?>{
-          'fill-color': <Object?>[
-            'match',
-            <Object?>['get', 'class'],
-            <String>['residential', 'commercial', 'industrial', 'retail'],
-            townColor,
-            forestColor,
-          ],
+          'fill-color': landuseColor(ground),
           'fill-opacity': _fadeIn(8, 1),
           'fill-antialias': true,
         },
@@ -865,7 +868,7 @@ abstract final class AuroraMapStyle {
         'minzoom': 6,
         'layout': layout,
         'paint': <String, Object?>{
-          'fill-color': forestColor,
+          'fill-color': _hex(ground.park),
           'fill-opacity': <Object?>[
             'interpolate',
             <Object?>['linear'],
@@ -885,7 +888,7 @@ abstract final class AuroraMapStyle {
 
   /// Deep midnight ocean, navy lakes and rivers, and a soft lighter band
   /// of coastal water along every shore.
-  static List<Object?> _waterLayers(bool photo) {
+  static List<Object?> _waterLayers(bool photo, GroundColors ground) {
     final layout = <String, Object?>{'visibility': _visibility(!photo)};
     const solidWater = <Object?>[
       '!=',
@@ -901,13 +904,7 @@ abstract final class AuroraMapStyle {
         'filter': solidWater,
         'layout': layout,
         'paint': <String, Object?>{
-          'fill-color': <Object?>[
-            'match',
-            <Object?>['get', 'class'],
-            'ocean',
-            oceanColor,
-            inlandWaterColor,
-          ],
+          'fill-color': waterColor(ground),
           'fill-antialias': true,
         },
       },
@@ -929,7 +926,7 @@ abstract final class AuroraMapStyle {
         ],
         'layout': <String, Object?>{...layout, 'line-join': 'round'},
         'paint': <String, Object?>{
-          'line-color': inlandWaterColor,
+          'line-color': _hex(ground.water),
           'line-width': <Object?>[
             'interpolate',
             <Object?>['exponential', 1.4],
@@ -994,7 +991,7 @@ abstract final class AuroraMapStyle {
           'line-join': 'round',
         },
         'paint': <String, Object?>{
-          'line-color': inlandWaterColor,
+          'line-color': _hex(ground.water),
           'line-width': <Object?>[
             'interpolate',
             <Object?>['exponential', 1.5],
@@ -1111,7 +1108,9 @@ abstract final class AuroraMapStyle {
               buildingsFull,
               1,
             ],
-            'fill-extrusion-vertical-gradient': true,
+            // Flat walls lit by the sun's directional light: the
+            // gradient's dark band at the foot looked like a seam.
+            'fill-extrusion-vertical-gradient': false,
           },
         },
     ];
@@ -1199,6 +1198,7 @@ abstract final class AuroraMapStyle {
   /// paths, forest tracks) are dashed in muted warm sand.
   static List<Object?> _lineLayers(SceneLighting lighting) {
     final palette = groundPalette(lighting);
+    final ground = groundColors(lighting);
     const round = <String, Object?>{'line-cap': 'round', 'line-join': 'round'};
     // Real trails only: OSM paths, bridleways and tracks. Sidewalks,
     // crossings, cycle lanes and steps (subclass footway, cycleway, …) are
@@ -1259,7 +1259,7 @@ abstract final class AuroraMapStyle {
     };
     return <Object?>[
       line(trailCasing, trailsStart, trailClasses, round, <String, Object?>{
-        'line-color': lineHalo,
+        'line-color': _hex(ground.casing),
         'line-width': _trailWidth(2.4),
         'line-blur': 1.2,
         'line-opacity': _fadeIn(trailsStart, 0.5),
@@ -1296,7 +1296,7 @@ abstract final class AuroraMapStyle {
         },
       ),
       line(roadCasing, casingStart, roadClasses, round, <String, Object?>{
-        'line-color': lineHalo,
+        'line-color': _hex(ground.casing),
         'line-width': _roadWidth(2.0),
         'line-blur': 0.9,
         'line-opacity': _fadeIn(casingStart, 0.85),
@@ -1352,45 +1352,168 @@ abstract final class AuroraMapStyle {
     return (raw * 25).roundToDouble() / 25;
   }
 
-  /// Dark architectural line & label colours (no harsh bright white strokes).
+  /// Lines and street names over the ground: white roads, brown trails and
+  /// grey rail by day, the same lines lifted out of the dark ground at
+  /// night (never darker than the land they cross).
   static GroundPalette groundPalette(SceneLighting lighting) {
-    final n = nightness(lighting);
-    final g = _golden(lighting);
+    final k = groundKey(lighting);
     Color tone(int day, int dusk, int night) {
-      final warm = Color.lerp(Color(day), Color(dusk), 0.22 * g)!;
-      return Color.lerp(warm, Color(night), n)!;
+      final warm = Color.lerp(Color(day), Color(dusk), 0.22 * k.golden)!;
+      return Color.lerp(warm, Color(night), k.night)!;
     }
 
     return GroundPalette(
-      trail: tone(0xFF7D745F, 0xFF8C7A60, 0xFF4F4C44),
-      rail: tone(0xFF253244, 0xFF2A3446, 0xFF1A2332),
-      roads: tone(0xFF283548, 0xFF2C384B, 0xFF1F2A3A),
-      label: tone(0xFFE2E8F0, 0xFFECE7DF, 0xFFCBD5E1),
+      trail: tone(0xFFA0763F, 0xFFA2703B, 0xFF7A6A52),
+      rail: tone(0xFF9DA1A8, 0xFF9E9A9C, 0xFF434B5C),
+      roads: tone(0xFFFFFFFF, 0xFFFFF1DE, 0xFF363E50),
+      label: tone(0xFF333D4C, 0xFF3A3540, 0xFFD5DDE8),
       labelHalo: Color.lerp(
-        const Color(0xB80F141C),
-        const Color(0xC4090D14),
-        n,
+        const Color(0xE6FFFFFF),
+        const Color(0xC4121826),
+        k.night,
       )!,
     );
   }
 
-  /// Hierarchical dark slate road colours: `#1c2533` local streets, `#283548`
-  /// main roads, `#2f3e54` motorways/trunks (softly deepened at night).
+  /// Every ground class keeps its own colour around the clock, as on a good
+  /// street map; the sun only lights it. Each entry is (day, night): a
+  /// fresh daylight atlas (green woods and grass, pale fields, sand, stone,
+  /// white glaciers) and, after dark, the same hues deeper and moonlit,
+  /// still green, sand and slate, never black.
+  static const Map<String, (int, int)> coverTones = <String, (int, int)>{
+    'wood': (0xFF9AC486, 0xFF1F3F2D),
+    'grass': (0xFFB7D996, 0xFF294833),
+    'farmland': (0xFFE3E2BC, 0xFF343C31),
+    'wetland': (0xFFACD3C0, 0xFF213F3C),
+    'sand': (0xFFF0DEAC, 0xFF4A4231),
+    'rock': (0xFFD3CCC2, 0xFF3C3C45),
+    'ice': (0xFFF3F7FB, 0xFF56647A),
+  };
+
+  /// Town and park land: warm grey homes, rose shops, lilac industry,
+  /// green parks and pitches, sand schools, pink hospitals.
+  static const Map<String, (int, int)> useTones = <String, (int, int)>{
+    'residential': (0xFFDFD9CD, 0xFF2B3142),
+    'commercial': (0xFFEBD5CD, 0xFF392F40),
+    'retail': (0xFFEBD5CD, 0xFF392F40),
+    'industrial': (0xFFDAD2DF, 0xFF312F45),
+    'railway': (0xFFDAD4D8, 0xFF2F3041),
+    'park': (0xFFA8D58A, 0xFF25482F),
+    'grass': (0xFFB7D996, 0xFF294833),
+    'cemetery': (0xFFC2D6B1, 0xFF2A3B30),
+    'recreation_ground': (0xFFAAD891, 0xFF284A30),
+    'pitch': (0xFF98D386, 0xFF285331),
+    'playground': (0xFFB2DC9A, 0xFF2B4D33),
+    'stadium': (0xFFB0D99A, 0xFF2A4A33),
+    'school': (0xFFEEDDC3, 0xFF3B3541),
+    'kindergarten': (0xFFEEDDC3, 0xFF3B3541),
+    'college': (0xFFEEDDC3, 0xFF3B3541),
+    'university': (0xFFEEDDC3, 0xFF3B3541),
+    'hospital': (0xFFF0D3D1, 0xFF3F3043),
+  };
+
+  /// How deep the night ground sits under the table's night hues: as dark
+  /// as the satellite photo after dusk, the hues still there.
+  static const double nightDepth = 0.72;
+
+  static Color _dark(Color c, double k) =>
+      Color.from(alpha: c.a, red: c.r * k, green: c.g * k, blue: c.b * k);
+
+  /// The moment's lighting, quantised (1/40 of the dusk, 1/10 of golden
+  /// hour), so a timelapse does not restyle the map every frame.
+  static ({double night, double golden}) groundKey(SceneLighting lighting) => (
+    night: (nightness(lighting) * 40).roundToDouble() / 40,
+    golden: (_golden(lighting) * 10).roundToDouble() / 10,
+  );
+
+  /// The ground's colours for [lighting]: day hues warmed a little at
+  /// golden hour, eased into their night hues with the ground's darkening
+  /// curve.
+  static GroundColors groundColors(SceneLighting lighting) {
+    final k = groundKey(lighting);
+    Color c(int day, int night, {double warm = 0.12}) => Color.lerp(
+      Color.lerp(Color(day), const Color(0xFFF2C79A), warm * k.golden)!,
+      _dark(Color(night), nightDepth),
+      k.night,
+    )!;
+    Color a(int day, int night) =>
+        Color.lerp(Color(day), Color(night), k.night)!;
+    Map<String, Color> tones(Map<String, (int, int)> table) => <String, Color>{
+      for (final MapEntry(:key, :value) in table.entries)
+        key: c(value.$1, value.$2, warm: key == 'ice' ? 0.05 : 0.12),
+    };
+    return (
+      land: c(0xFFE8E3D7, 0xFF242A38),
+      ocean: c(0xFF7DB5E3, 0xFF13294A, warm: 0.05),
+      water: c(0xFF8DC1EA, 0xFF1B3B61, warm: 0.05),
+      park: c(0xFF9FD283, 0xFF23472E),
+      cover: tones(coverTones),
+      use: tones(useTones),
+      casing: c(0xFFC9C1B2, 0xFF151B27),
+      border: a(0xFF9A8FB3, 0xFF8E9DBB),
+      label: a(0xFF2F3A4A, 0xF0EEF2F7),
+      labelHalo: a(0xDDFFFFFF, 0x99121826),
+      country: a(0xFF55607A, 0xCCE2E8F0),
+      countryHalo: a(0xC8FFFFFF, 0xB30B1018),
+      capital: a(0xFF1B2533, 0xFFF8FAFC),
+      capitalHalo: a(0xE6FFFFFF, 0x5260A5FA),
+    );
+  }
+
+  static List<Object?> _matchClass(Map<String, Color> tones, Color fallback) =>
+      <Object?>[
+        'match',
+        <Object?>['get', 'class'],
+        for (final MapEntry(:key, :value) in tones.entries) ...<Object?>[
+          key,
+          _hex(value),
+        ],
+        _hex(fallback),
+      ];
+
+  static List<Object?> landcoverColor(GroundColors g) =>
+      _matchClass(g.cover, g.cover['grass']!);
+
+  static List<Object?> landuseColor(GroundColors g) =>
+      _matchClass(g.use, g.use['residential']!);
+
+  static List<Object?> waterColor(GroundColors g) => <Object?>[
+    'match',
+    <Object?>['get', 'class'],
+    'ocean',
+    _hex(g.ocean),
+    _hex(g.water),
+  ];
+
+  /// Road colours: white streets and pale amber motorways by day; at night
+  /// a slate-blue hierarchy a step lighter than the land, `#2c3342` local
+  /// streets to `#4e5568` motorways.
   static List<Object?> roadColorExpression(SceneLighting lighting) {
-    final n = nightness(lighting);
+    final n = groundKey(lighting).night;
     String shift(int day, int night) =>
         _hex(Color.lerp(Color(day), Color(night), n)!);
     return <Object?>[
       'match',
       <Object?>['get', 'class'],
       <String>['motorway', 'trunk'],
-      shift(0xFF2F3E54, 0xFF243144),
+      shift(0xFFFFE2A3, 0xFF4E5568),
       <String>['primary', 'secondary'],
-      shift(0xFF283548, 0xFF1F2A3A),
+      shift(0xFFFFFFFF, 0xFF3F475A),
       'tertiary',
-      shift(0xFF222E40, 0xFF1A2433),
-      shift(0xFF1C2533, 0xFF151D29),
+      shift(0xFFFFFFFF, 0xFF363E50),
+      shift(0xFFFCFBF8, 0xFF2C3342),
     ];
+  }
+
+  /// The ground tiles are drawn in the daylight palette: after dusk they
+  /// dim and cool towards the night colours with the rest of the ground.
+  static Map<String, Object?> groundTexturePaint(SceneLighting lighting) {
+    final n = groundKey(lighting).night;
+    return <String, Object?>{
+      'raster-brightness-max': _r(_lerp(1, 0.16, n)),
+      'raster-saturation': _r(_lerp(0, -0.25, n)),
+      'raster-hue-rotate': _r(_lerp(0, 8, n)),
+    };
   }
 
   /// Satellite imagery exposure values matching the synchronized twilight curve.
@@ -1425,7 +1548,8 @@ abstract final class AuroraMapStyle {
 
   /// Hillshade for [imagery]: over the vector ground a sculptural relief
   /// from orbit to the street (the 3D terrain and its cast shadows take
-  /// over close in), softer at night; over the photo a light touch from the
+  /// over close in): soft lilac-grey shade and warm white light by day, ink
+  /// shade and a moonlit rim at night; over the photo a light touch from the
   /// region view, gone before the close-up, where the photo has its own.
   static ({
     List<Object?> exaggeration,
@@ -1434,9 +1558,7 @@ abstract final class AuroraMapStyle {
     String accent,
   })
   hillshadeValues(SceneLighting lighting, MapImagery imagery) {
-    final n = nightness(lighting);
-    // Shared by both grounds (changed with the ground is the strength only).
-    final highlight = 'rgba(170, 190, 220, ${_r(_lerp(0.2, 0.1, n))})';
+    final n = groundKey(lighting).night;
     if (imagery == MapImagery.satellite) {
       final e = _r(_lerp(0.36, 0.10, n));
       return (
@@ -1453,12 +1575,13 @@ abstract final class AuroraMapStyle {
           12.5,
           0,
         ],
-        shadow: _hillShadow,
-        highlight: highlight,
-        accent: _hillAccent,
+        shadow: '#03060b',
+        highlight: 'rgba(170, 190, 220, ${_r(_lerp(0.2, 0.1, n))})',
+        accent: '#0a0f17',
       );
     }
-    final e = _lerp(1.0, 0.7, n);
+    final e = _lerp(1.0, 0.8, n);
+    Color mix(int day, int night) => Color.lerp(Color(day), Color(night), n)!;
     return (
       exaggeration: <Object?>[
         'interpolate',
@@ -1475,14 +1598,66 @@ abstract final class AuroraMapStyle {
         16,
         _r(0.12 * e),
       ],
-      shadow: _hillShadow,
-      highlight: highlight,
-      accent: _hillAccent,
+      shadow: _rgba(mix(0xD9465072, 0xF203060B)),
+      highlight: _rgba(mix(0x8CFFFCF2, 0x249AB4DC)),
+      accent: _rgba(mix(0x996E7390, 0xCC0A0F17)),
     );
   }
 
-  static const String _hillShadow = '#03060b';
-  static const String _hillAccent = '#0a0f17';
+  /// Mountains by height, under the hillshade: tan uplands, brown and grey
+  /// rock, snow on the highest peaks (glaciers are their own land class),
+  /// deeper and moonlit at night; transparent in the lowlands.
+  static List<Object?> reliefColor(SceneLighting lighting) {
+    final n = groundKey(lighting).night;
+    String stop(int day, int night, double alpha) => _rgba(
+      Color.lerp(Color(day), Color(night), n)!.withValues(alpha: alpha),
+    );
+    return <Object?>[
+      'interpolate',
+      <Object?>['linear'],
+      <Object?>['elevation'],
+      500,
+      stop(0xFFC4B48A, 0xFF2B261C, 0),
+      1400,
+      stop(0xFFC4B286, 0xFF2B261C, 0.24),
+      2400,
+      stop(0xFFA8977F, 0xFF262321, 0.38),
+      3600,
+      stop(0xFFA29A90, 0xFF29282C, 0.44),
+      5400,
+      stop(0xFFB4AFAC, 0xFF2C2D33, 0.5),
+      6400,
+      stop(0xFFF6F8FB, 0xFF3F4856, 0.7),
+      7600,
+      stop(0xFFFFFFFF, 0xFF465064, 0.85),
+    ];
+  }
+
+  /// The night bands over the region view: full strength over the day map
+  /// (they are its night), lighter once the map itself is in its night
+  /// colours, so the dark side keeps its hues.
+  static List<Object?> nightBandsOpacity(SceneLighting lighting) {
+    final k = _r(1 - 0.5 * groundKey(lighting).night);
+    return <Object?>[
+      'interpolate',
+      <Object?>['linear'],
+      <Object?>['zoom'],
+      0,
+      <Object?>[
+        '*',
+        <Object?>['get', 'alpha'],
+        k,
+      ],
+      NightOverlay.fadeStartZoom,
+      <Object?>[
+        '*',
+        <Object?>['get', 'alpha'],
+        k,
+      ],
+      NightOverlay.fadeEndZoom,
+      0,
+    ];
+  }
 
   /// City lights are drawn (and their tiles fetched) only after sunset.
   static bool cityLightsOn(SceneLighting lighting) =>
@@ -1496,8 +1671,10 @@ abstract final class AuroraMapStyle {
       <Object?>['zoom'],
       3,
       n,
-      9,
-      _r(n * 0.78),
+      7,
+      _r(n * 0.85),
+      10,
+      _r(n * 0.4),
       12,
       0,
     ];
@@ -1520,15 +1697,15 @@ abstract final class AuroraMapStyle {
     ];
   }
 
-  /// Dark architectural 3D building palette: cool dark slate/blue-grey
-  /// (`#1e293b` for lower buildings transitioning smoothly to `#334155` for
-  /// taller roofs/towers), subtly warmed at golden hour and deepened at night.
+  /// 3D buildings: warm light stone by day (a little warmer at golden
+  /// hour), slate-blue after dark, a step lighter than the night ground;
+  /// taller ones a touch lighter, lit by the sun's directional light.
   static List<Object?> buildingColorExpression(SceneLighting lighting) {
     final g = _golden(lighting);
-    final light = facadeLight(lighting);
+    final dark = buildingNightness(lighting);
     String tone(int day, int golden, int night) {
-      final sunlit = Color.lerp(Color(day), Color(golden), g * 0.18)!;
-      return _hex(Color.lerp(Color(night), sunlit, light)!);
+      final sunlit = Color.lerp(Color(day), Color(golden), g * 0.3)!;
+      return _hex(Color.lerp(sunlit, Color(night), dark)!);
     }
 
     return <Object?>[
@@ -1536,11 +1713,11 @@ abstract final class AuroraMapStyle {
       <Object?>['linear'],
       _height,
       8,
-      tone(0xFF1E293B, 0xFF2A3242, 0xFF151E2E),
+      tone(0xFFE2DBCF, 0xFFE8CDAE, 0xFF2A2F3F),
       26,
-      tone(0xFF283548, 0xFF343D4F, 0xFF1D283B),
+      tone(0xFFE8E2D8, 0xFFEDD3B6, 0xFF323848),
       65,
-      tone(0xFF334155, 0xFF404A5E, 0xFF263449),
+      tone(0xFFF0ECE5, 0xFFF2DABF, 0xFF3B4254),
     ];
   }
 
@@ -1596,15 +1773,15 @@ abstract final class AuroraMapStyle {
 
   /// Web-only dark architectural atmosphere & horizon blend.
   static Map<String, Object?> skyJson(SceneLighting lighting) {
-    final (skyColor, horizon, fog) = switch (lighting.phase) {
-      SolarPhase.day => ('#0c1320', '#182438', '#0f141c'),
-      SolarPhase.golden => ('#131726', '#2d2534', '#141722'),
-      SolarPhase.night => ('#050812', '#0d1526', '#0a0f18'),
-    };
+    final n = nightness(lighting);
+    final g = _golden(lighting);
+    String tone(int day, int golden, int night) => _hex(
+      Color.lerp(Color.lerp(Color(day), Color(golden), g)!, Color(night), n)!,
+    );
     return <String, Object?>{
-      'sky-color': skyColor,
-      'horizon-color': horizon,
-      'fog-color': fog,
+      'sky-color': tone(0xFF7FA9D6, 0xFF5B6FA0, 0xFF050812),
+      'horizon-color': tone(0xFFD9E6F2, 0xFFF0B98C, 0xFF0D1526),
+      'fog-color': tone(0xFFDCE3E8, 0xFFE2C6AE, 0xFF0A0F18),
       'sky-horizon-blend': 0.55,
       'horizon-fog-blend': 0.55,
       'fog-ground-blend': 0.85,
@@ -1664,6 +1841,24 @@ abstract final class AuroraMapStyle {
     return x * x * (3 - 2 * x);
   }
 }
+
+/// The vector ground's colours for one moment of the day.
+typedef GroundColors = ({
+  Color land,
+  Color ocean,
+  Color water,
+  Color park,
+  Map<String, Color> cover,
+  Map<String, Color> use,
+  Color casing,
+  Color border,
+  Color label,
+  Color labelHalo,
+  Color country,
+  Color countryHalo,
+  Color capital,
+  Color capitalHalo,
+});
 
 /// Typed colour palette for the lines and labels over the ground.
 class GroundPalette {

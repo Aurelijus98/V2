@@ -80,6 +80,8 @@ class MapLibreCloseupController {
   /// The ground the map draws: the vector map unless the photo is chosen.
   MapImagery _imagery = MapImagery.vector;
   MapImagery? _appliedImagery;
+  ({double night, double golden})? _appliedGround;
+  String? _appliedSky;
   bool? _appliedCityLights;
 
   /// Web: the bundled MapLibre GL JS is in place (the style waits for it).
@@ -90,6 +92,9 @@ class MapLibreCloseupController {
 
   /// Web: the photo in one colour at every zoom (aurora_imagery.js).
   String _satelliteTileUrl = AuroraMapStyle.satelliteTiles;
+
+  /// Web: city lights without their black ground (aurora_maplibre.js).
+  String _lightsTileUrl = AuroraMapStyle.lightsTiles;
 
   /// Web: glyphs with a monospace font for depth labels (aurora_glyphs.js).
   String _glyphsUrl = AuroraMapStyle.glyphs;
@@ -114,6 +119,7 @@ class MapLibreCloseupController {
               // No photo tile is fetched ahead unless the photo is shown.
               'imagery': _imagery.name,
               'glyphs': AuroraMapStyle.glyphs,
+              'lights': AuroraMapStyle.lightsTiles,
               // Water surface and depth lines go under the roads and trails.
               'linesBelow': AuroraMapStyle.trailCasing,
               'dem': AuroraMapStyle.demTiles,
@@ -156,6 +162,7 @@ class MapLibreCloseupController {
               _demTileUrl = urls['dem'] ?? _demTileUrl;
               _satelliteTileUrl = urls['satellite'] ?? _satelliteTileUrl;
               _glyphsUrl = urls['glyphs'] ?? _glyphsUrl;
+              _lightsTileUrl = urls['lights'] ?? _lightsTileUrl;
             })
             .whenComplete(() {
               _engineLoaded = true;
@@ -254,9 +261,15 @@ class MapLibreCloseupController {
       demTileUrl: _demTileUrl,
       satelliteTileUrl: _satelliteTileUrl,
       glyphsUrl: _glyphsUrl,
+      lightsTileUrl: _lightsTileUrl,
+      groundTiles: kIsWeb
+          ? '${Uri.base.resolve('tiles/ground/')}{z}/{x}/{y}.webp'
+          : null,
     );
     _facadeLight = AuroraMapStyle.facadeLight(lighting);
     _appliedImagery = _imagery;
+    _appliedGround = AuroraMapStyle.groundKey(lighting);
+    _appliedSky = jsonEncode(AuroraMapStyle.skyJson(lighting));
     _appliedCityLights = AuroraMapStyle.cityLightsOn(lighting);
     _styleJson.value = jsonEncode(doc);
   }
@@ -584,6 +597,8 @@ class MapLibreCloseupController {
       final nextNightness =
           (AuroraMapStyle.nightness(lighting) * 200).roundToDouble() / 200;
       final nextHillshadeAz = (lighting.azimuth % 360).roundToDouble();
+      final groundKey = AuroraMapStyle.groundKey(lighting);
+      final groundChanged = groundKey != _appliedGround;
 
       final satChanged = sat != _appliedSat;
       final paletteChanged =
@@ -611,12 +626,14 @@ class MapLibreCloseupController {
       // sat/palette/nightness/facades are constant, so zooming or panning does
       // not trigger style.batch() and invalidate 3D terrain RTT textures.
       if (satChanged ||
+          groundChanged ||
           paletteChanged ||
           hillshadeDirChanged ||
           nightnessChanged ||
           facadeChanged ||
           lightChanged) {
         if (satChanged) _appliedSat = sat;
+        if (groundChanged) _appliedGround = groundKey;
         if (paletteChanged) _appliedPalette = palette;
         if (hillshadeDirChanged) _appliedHillshadeAz = nextHillshadeAz;
         if (nightnessChanged) _appliedNightness = nextNightness;
@@ -629,6 +646,14 @@ class MapLibreCloseupController {
         }
 
         style.batch(() {
+          if (groundChanged) {
+            _paintGround(
+              style,
+              AuroraMapStyle.groundColors(lighting),
+              lighting,
+            );
+            _paintRelief(style, lighting);
+          }
           if (satChanged) {
             for (final id in const <String>[
               AuroraMapStyle.blueMarble,
@@ -721,6 +746,14 @@ class MapLibreCloseupController {
         });
       }
 
+      // Sky, horizon and fog follow the same day and night (web).
+      final sky = AuroraMapStyle.skyJson(lighting);
+      final skyKey = jsonEncode(sky);
+      if (skyKey != _appliedSky) {
+        _appliedSky = skyKey;
+        setMapSky(sky);
+      }
+
       final shadow = AuroraMapStyle.shadow(lighting);
       setShadowSun(
         lighting.azimuth,
@@ -767,7 +800,91 @@ class MapLibreCloseupController {
       if (hillshade is HillshadeStyleLayer && lighting != null) {
         _paintHillshade(hillshade, lighting);
       }
+      if (lighting != null) _paintRelief(style, lighting);
     });
+  }
+
+  /// Hillshade and mountain colours and the night bands' strength, which
+  /// follow the sun and the ground shown.
+  void _paintRelief(StyleController style, SceneLighting lighting) {
+    final hill = AuroraMapStyle.hillshadeValues(lighting, _imagery);
+    const id = AuroraMapStyle.terrainHillshade;
+    setMapPaint(id, 'hillshade-shadow-color', hill.shadow);
+    setMapPaint(id, 'hillshade-highlight-color', hill.highlight);
+    setMapPaint(id, 'hillshade-accent-color', hill.accent);
+    setMapPaint(
+      AuroraMapStyle.terrainRelief,
+      'color-relief-color',
+      AuroraMapStyle.reliefColor(lighting),
+    );
+    final bands = style.layers[AuroraMapStyle.nightBandsLayer];
+    if (bands is FillStyleLayer) {
+      bands.opacity = Expression<num>.raw(
+        _imagery == MapImagery.satellite
+            ? NightOverlay.opacityExpression
+            : AuroraMapStyle.nightBandsOpacity(lighting),
+      );
+    }
+  }
+
+  /// The vector ground in its colours for this moment of the day.
+  static void _paintGround(
+    StyleController style,
+    GroundColors ground,
+    SceneLighting lighting,
+  ) {
+    final background = style.layers['space'];
+    if (background is BackgroundStyleLayer) {
+      background.color = Literal<Color>(ground.land);
+    }
+    void fill(String id, Expression<Color> color) {
+      final layer = style.layers[id];
+      if (layer is FillStyleLayer) layer.color = color;
+    }
+
+    void line(String id, Color color) {
+      final layer = style.layers[id];
+      if (layer is LineStyleLayer) layer.color = Literal<Color>(color);
+    }
+
+    void label(String id, Color color, Color halo) {
+      final layer = style.layers[id];
+      if (layer is SymbolStyleLayer) {
+        layer
+          ..textColor = Literal<Color>(color)
+          ..textHaloColor = Literal<Color>(halo);
+      }
+    }
+
+    final texture = style.layers[AuroraMapStyle.groundTexture];
+    if (texture is RasterStyleLayer) {
+      final paint = AuroraMapStyle.groundTexturePaint(lighting);
+      texture
+        ..brightnessMax = Literal<num>(paint['raster-brightness-max']! as num)
+        ..saturation = Literal<num>(paint['raster-saturation']! as num)
+        ..hueRotate = Literal<num>(paint['raster-hue-rotate']! as num);
+    }
+    fill(
+      AuroraMapStyle.landcover,
+      Expression<Color>.raw(AuroraMapStyle.landcoverColor(ground)),
+    );
+    fill(
+      AuroraMapStyle.landuse,
+      Expression<Color>.raw(AuroraMapStyle.landuseColor(ground)),
+    );
+    fill(AuroraMapStyle.parks, Literal<Color>(ground.park));
+    fill(
+      AuroraMapStyle.water,
+      Expression<Color>.raw(AuroraMapStyle.waterColor(ground)),
+    );
+    line(AuroraMapStyle.coast, ground.water);
+    line(AuroraMapStyle.waterways, ground.water);
+    line(AuroraMapStyle.roadCasing, ground.casing);
+    line(AuroraMapStyle.trailCasing, ground.casing);
+    line(AuroraMapStyle.countryBorders, ground.border);
+    label(AuroraMapStyle.cityLabels, ground.label, ground.labelHalo);
+    label(AuroraMapStyle.countryLabels, ground.country, ground.countryHalo);
+    label(AuroraMapStyle.capitalLabels, ground.capital, ground.capitalHalo);
   }
 
   /// Relief strength for the ground shown (the colours are shared).

@@ -30,6 +30,7 @@
   var INSTANCES = 'aurora-instances';
   var sun = null; // [azimuth, elevation, strength, tint]
   var paused = false;
+  var sky = null; // the latest setSky() value
 
   /// The photo is shown ('satellite') or not ('vector', the default): no
   /// photo tile is fetched ahead for a map that does not show it.
@@ -91,6 +92,8 @@
       }
     }
     smoothGestures(map);
+    // The sky of the app's latest moment, once the style can take it.
+    map.once('load', function () { if (sky) { try { map.setSky(sky); } catch (e) { /* style sky */ } } });
     // Keep up to 24 recycled 3D-terrain RTT textures alive across brief wheel
     // pauses instead of gl.deleteTexture-ing the entire pool every 200 ms.
     try {
@@ -435,7 +438,15 @@
           glyphs = AuroraGlyphs.url(glyphs);
         } catch (e) { glyphs = config.glyphs; }
       }
-      return { dem: dem, satellite: satellite, glyphs: glyphs };
+      // City lights over the night map, not black squares (see lightsProtocol).
+      var lights = config.lights || null;
+      if (lights && typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap !== 'undefined') {
+        try {
+          globalThis.maplibregl.addProtocol('aurora-lights', lightsProtocol);
+          lights = lights.replace(/^https:\/\//, LIGHTS);
+        } catch (e) { lights = config.lights; }
+      }
+      return { dem: dem, satellite: satellite, glyphs: glyphs, lights: lights };
     }).catch(function (e) {
       console.warn('[Aurora] bundled MapLibre GL JS not loaded', e);
       loading = null;
@@ -514,6 +525,61 @@
     });
   }
 
+  /// NASA Black Marble tiles are warm lights on a dark bluish ground: that
+  /// ground becomes transparent and each light keeps its colour with
+  /// its brightness as alpha, so the lights glow over the night map instead
+  /// of covering it with black tiles.
+  var LIGHTS = 'aurora-lights://';
+  function lightsProtocol(params, abortController) {
+    var url = 'https://' + params.url.slice(LIGHTS.length);
+    var signal = abortController && abortController.signal;
+    return fetch(url, { signal: signal }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.blob();
+    }).then(function (blob) {
+      return createImageBitmap(blob);
+    }).then(function (bmp) {
+      var w = bmp.width, h = bmp.height;
+      var canvas = new OffscreenCanvas(w, h);
+      var g = canvas.getContext('2d', { willReadFrequently: true });
+      g.drawImage(bmp, 0, 0);
+      if (bmp.close) bmp.close();
+      var img = g.getImageData(0, 0, w, h), d = img.data;
+      for (var i = 0; i < d.length; i += 4) {
+        // The ground is bluish (red under ~35), the lamps warm: red alone
+        // tells them apart.
+        // Faint sodium-orange glow for dim lights, warm white city cores.
+        var r = d[i];
+        var a = (r - 30) / 225;
+        if (a <= 0) { d[i + 3] = 0; continue; }
+        var t = Math.min(1, Math.max(0, (r - 60) / 170));
+        d[i] = 255;
+        d[i + 1] = 150 + 78 * t;
+        d[i + 2] = 60 + 112 * t;
+        d[i + 3] = 175 * Math.pow(Math.min(1, a), 1.6);
+      }
+      return createImageBitmap(img, { premultiplyAlpha: 'none' });
+    }).then(function (image) { return { data: image }; });
+  }
+
+  /// Sky, horizon and fog colours for the app's sun (MapLibre sky spec).
+  function setSky(value) {
+    sky = value || null;
+    if (!sky) return;
+    maps.forEach(function (map) {
+      try { if (map.isStyleLoaded()) map.setSky(sky); } catch (e) { /* removed map */ }
+    });
+  }
+
+  /// One paint property on every map that has the layer.
+  function setPaint(layer, property, value) {
+    maps.forEach(function (map) {
+      try {
+        if (map.getLayer(layer)) map.setPaintProperty(layer, property, value);
+      } catch (e) { /* removed map */ }
+    });
+  }
+
   /// 'vector' or 'satellite' (see photo()); the water surface follows.
   function setImagery(mode) {
     config.imagery = mode === 'satellite' ? 'satellite' : 'vector';
@@ -523,7 +589,7 @@
 
   globalThis.AuroraMapLibre = {
     load: load, settled: settled, prefetch: prefetch, setSun: setSun, setPaused: setPaused,
-    setImagery: setImagery,
+    setImagery: setImagery, setSky: setSky, setPaint: setPaint,
     get tier() { return tier; },
     get imagery() { return photo() ? 'satellite' : 'vector'; },
   };

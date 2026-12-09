@@ -2,9 +2,10 @@
 //
 // Surface (uStyle 0): NASA Blue Marble NG albedo, VIIRS Black Marble city
 // lights, Mapterhorn relief normals, MODIS water mask (GGX sun glint), 8K
-// clouds with cast shadows. uStyle 1: the street map's stylized dark vector
-// palette (classes read from the same albedo, water mask and relief) with
-// sculptural hillshade, the map's night bands, no clouds. Sky: single-scattering Rayleigh + Mie + ozone
+// clouds with cast shadows. uStyle 1: the street map's stylized vector
+// palette, lit per pixel by the sun (light by day, the same hues deeper at
+// night; classes read from the same albedo, water mask and relief), with
+// mountains tinted by height, sculptural hillshade, no clouds. Sky: single-scattering Rayleigh + Mie + ozone
 // atmosphere (Chapman-function transmittance), so the twilight band,
 // red limb sunsets and the blue rim come from the physics rather than
 // hand-picked colours. Background: Milky Way in galactic coordinates,
@@ -256,6 +257,26 @@ vec3 invAces(vec3 y) {
   return (-b + sqrt(b * b + 0.56 * a * y)) / (2.0 * a);
 }
 
+// The map's mountain tint (AuroraMapStyle.reliefColor): tan uplands, brown
+// and grey rock, snow on the highest peaks; nk = 1 for the night colours.
+vec4 reliefTint(float h, float nk) {
+  vec3 c0 = mix(vec3(196.0, 180.0, 138.0), vec3(43.0, 38.0, 28.0), nk) / 255.0;
+  vec3 c1 = mix(vec3(196.0, 178.0, 134.0), vec3(43.0, 38.0, 28.0), nk) / 255.0;
+  vec3 c2 = mix(vec3(168.0, 151.0, 127.0), vec3(38.0, 35.0, 33.0), nk) / 255.0;
+  vec3 c3 = mix(vec3(162.0, 154.0, 144.0), vec3(41.0, 40.0, 44.0), nk) / 255.0;
+  vec3 c4 = mix(vec3(180.0, 175.0, 172.0), vec3(44.0, 45.0, 51.0), nk) / 255.0;
+  vec3 c5 = mix(vec3(246.0, 248.0, 251.0), vec3(63.0, 72.0, 86.0), nk) / 255.0;
+  vec3 c6 = mix(vec3(255.0, 255.0, 255.0), vec3(70.0, 80.0, 100.0), nk) / 255.0;
+  if (h < 500.0) return vec4(0.0);
+  if (h < 1400.0) { float t = (h - 500.0) / 900.0; return vec4(mix(c0, c1, t), 0.24 * t); }
+  if (h < 2400.0) { float t = (h - 1400.0) / 1000.0; return vec4(mix(c1, c2, t), mix(0.24, 0.38, t)); }
+  if (h < 3600.0) { float t = (h - 2400.0) / 1200.0; return vec4(mix(c2, c3, t), mix(0.38, 0.44, t)); }
+  if (h < 5400.0) { float t = (h - 3600.0) / 1800.0; return vec4(mix(c3, c4, t), mix(0.44, 0.5, t)); }
+  if (h < 6400.0) { float t = (h - 5400.0) / 1000.0; return vec4(mix(c4, c5, t), mix(0.5, 0.7, t)); }
+  float t = clamp((h - 6400.0) / 1200.0, 0.0, 1.0);
+  return vec4(mix(c5, c6, t), mix(0.7, 0.85, t));
+}
+
 void main() {
   vec2 frag = FlutterFragCoord().xy;
   vec2 p = frag - uCenterPx;
@@ -431,10 +452,13 @@ void main() {
         surface = mix(ground, cloudCol, cloud);
       }
 
-      // The stylized vector palette, as the street map draws it: midnight
-      // ocean, navy lakes and coastal water, slate-charcoal land, pine
-      // forests, taupe sand and rock, slate-ice glaciers, sculptural relief
-      // lit from the sun's azimuth, the map's night bands and warm lights.
+      // The stylized vector palette, as the street map draws it, lit by the
+      // same sun as the photo: the map's daylight atlas (stone land, green
+      // woods and grass, sand deserts, white glaciers, sky-blue water) under
+      // real sunlight, reddened and fading to the terminator, and on the
+      // night side the map's night hues, dark as the photo's night but
+      // never black; tan, rock and snow on the mountains by height,
+      // sculptural relief lit from the sun's azimuth, warm city lights.
       if (uStyle > 0.0) {
         float bl = dot(photo, vec3(0.299, 0.587, 0.114));
         float bmax = max(photo.r, max(photo.g, photo.b));
@@ -443,20 +467,37 @@ void main() {
         float hgt = heightAt(uv, lod - 1.0);
         float iceW = smoothstep(0.52, 0.76, bl) * (1.0 - smoothstep(0.14, 0.34, bsat)) *
                      (1.0 - smoothstep(0.04, 0.12, warm));
-        iceW = max(iceW, smoothstep(4300.0, 5800.0, hgt) * smoothstep(0.32, 0.5, bl));
+        iceW = max(iceW, smoothstep(6200.0, 7400.0, hgt) * smoothstep(0.32, 0.5, bl));
         float sandW = smoothstep(0.28, 0.46, bl) * smoothstep(0.05, 0.15, warm) * (1.0 - iceW);
         float forestW = smoothstep(0.0, 0.05, photo.g - photo.r) *
                         (1.0 - smoothstep(0.2, 0.36, bl)) * (1.0 - iceW);
         float meadowW = smoothstep(-0.03, 0.02, photo.g - photo.r) *
-                        (1.0 - forestW) * (1.0 - sandW) * (1.0 - iceW) * 0.6;
-        vec3 pal = vec3(14.0, 19.0, 27.0) / 255.0;                // land   #0e131b
-        pal = mix(pal, vec3(16.0, 26.0, 26.0) / 255.0, meadowW);  // meadow #101a1a
-        pal = mix(pal, vec3(18.0, 34.0, 28.0) / 255.0, forestW);  // forest #12221c
-        pal = mix(pal, vec3(24.0, 23.0, 21.0) / 255.0, sandW);    // sand   #181715
-        pal = mix(pal, vec3(35.0, 45.0, 59.0) / 255.0, iceW);     // ice    #232d3b
+                        (1.0 - forestW) * (1.0 - sandW) * (1.0 - iceW) * 0.75;
+
+        // Day (d) and night (n) colours, 0–255 sRGB, as the map's tables
+        // (AuroraMapStyle.groundColors; night hues at its nightDepth).
+        vec3 pd = vec3(232.0, 227.0, 215.0);
+        vec3 pn = vec3(36.0, 42.0, 56.0);
+        pd = mix(pd, vec3(183.0, 217.0, 150.0), meadowW); pn = mix(pn, vec3(41.0, 72.0, 51.0), meadowW);
+        pd = mix(pd, vec3(154.0, 196.0, 134.0), forestW); pn = mix(pn, vec3(31.0, 63.0, 45.0), forestW);
+        pd = mix(pd, vec3(240.0, 222.0, 172.0), sandW);   pn = mix(pn, vec3(74.0, 66.0, 49.0), sandW);
+        pd = mix(pd, vec3(243.0, 247.0, 251.0), iceW);    pn = mix(pn, vec3(86.0, 100.0, 122.0), iceW);
+        pd /= 255.0;
+        pn *= 0.72 / 255.0;
+        // The albedo's own variation as a light texture (tool/ground_tiles.py
+        // draws the region view's tiles the same way).
+        float mean = mix(mix(mix(mix(0.30, 0.22, meadowW), 0.12, forestW), 0.50, sandW), 0.80, iceW);
+        float tex = mix(1.0, clamp(bl / max(mean, 0.05), 0.7, 1.3), 0.25);
+        pd *= tex;
+        pn *= tex;
+        vec4 rd0 = reliefTint(hgt, 0.0);
+        vec4 rn0 = reliefTint(hgt, 1.0);
+        pd = mix(pd, rd0.rgb, rd0.a * (1.0 - iceW));
+        pn = mix(pn, rn0.rgb, rn0.a * (1.0 - iceW));
 
         // Hillshade: the relief normal, steeper still, lit from the sun's
-        // azimuth 45° up (north-west where the sun stands overhead).
+        // azimuth 45° up (north-west where the sun stands overhead): lilac
+        // shade and warm light by day, ink shade and a moonlit rim at night.
         vec3 ns = normalize(w - (slope.x * east + slope.y * north) * 2.0);
         vec3 sunH = uSun - w * cs;
         float sunHL = length(sunH);
@@ -464,23 +505,30 @@ void main() {
         vec3 az = normalize(mix(nw, sunH / max(sunHL, 1e-4), smoothstep(0.03, 0.2, sunHL)));
         vec3 L = normalize(w + az);
         float shade = dot(ns, L) / dot(w, L);
-        pal = mix(pal, vec3(3.0, 6.0, 11.0) / 255.0, clamp((1.0 - shade) * 1.6, 0.0, 1.0) * 0.85);
-        pal += vec3(170.0, 190.0, 220.0) / 255.0 * clamp((shade - 1.0) * 1.6, 0.0, 1.0) * 0.2;
+        float dark = clamp((1.0 - shade) * 1.6, 0.0, 1.0);
+        float lift = clamp((shade - 1.0) * 1.6, 0.0, 1.0);
+        pd = mix(pd, vec3(70.0, 80.0, 114.0) / 255.0, dark * 0.45);
+        pd = mix(pd, vec3(1.0, 0.99, 0.95), lift * 0.35);
+        pn = mix(pn, vec3(3.0, 6.0, 11.0) / 255.0, dark * 0.6);
+        pn = mix(pn, vec3(0.42, 0.5, 0.64), lift * 0.12);
 
-        // Water: deep ocean, lighter navy within a few pixels of land.
-        float coastal = 1.0 - lightsAt(uv, lod + 2.5).y;
-        vec3 sea = mix(vec3(7.0, 19.0, 34.0), vec3(11.0, 29.0, 51.0),
-                       smoothstep(0.02, 0.45, coastal)) / 255.0;
-        vec3 col = mix(pal, sea, water);
-        col = mix(col, vec3(0.765, 0.808, 0.871), border * 1.15);
+        // Water: open sea, lighter within a few pixels of land.
+        float coastal = smoothstep(0.02, 0.45, 1.0 - lightsAt(uv, lod + 2.5).y);
+        pd = mix(pd, mix(vec3(125.0, 181.0, 227.0), vec3(141.0, 193.0, 234.0), coastal) / 255.0, water);
+        pn = mix(pn, mix(vec3(19.0, 41.0, 74.0), vec3(27.0, 59.0, 97.0), coastal) * (0.72 / 255.0), water);
+        pd = mix(pd, vec3(154.0, 143.0, 179.0) / 255.0, border * 1.15);
+        pn = mix(pn, vec3(110.0, 122.0, 146.0) / 255.0, border * 0.8);
 
-        // Night: the street map's bands (0°, −6°, −12°, −18°) of #02040a.
-        float alt = degrees(asin(clamp(cs, -1.0, 1.0)));
-        float keep = (1.0 - 0.30 * smoothstep(0.5, -0.5, alt)) *
-                     (1.0 - 0.18 * smoothstep(-5.5, -6.5, alt)) *
-                     (1.0 - 0.14 * smoothstep(-11.5, -12.5, alt)) *
-                     (1.0 - 0.12 * smoothstep(-17.5, -18.5, alt));
-        col = mix(vec3(2.0, 4.0, 10.0) / 255.0, col, keep * mix(0.45, 1.0, ecl));
+        // Sunlight as the photo gets it (normalised to a high sun): the
+        // atmosphere's reddening and the cosine fall-off to the terminator,
+        // a little sky light into twilight; the night colours beyond.
+        vec3 tS = sunTransmit(1.0, cs) * ecl / sunTransmit(1.0, 1.0);
+        vec3 sunLit = tS * clamp(cs * 1.8, 0.0, 1.0) +
+                      vec3(0.06, 0.08, 0.12) * smoothstep(-0.1, 0.3, cs) * eclView;
+        float nightSide = smoothstep(0.06, -0.14, cs);
+        nightSide = max(nightSide, 0.85 * smoothstep(0.75, 0.995, 1.0 - ecl));
+        vec3 lin = pow(pd, vec3(2.2)) * sunLit + pow(pn, vec3(2.2)) * nightSide;
+        vec3 col = pow(lin, vec3(1.0 / 2.2));
 
         // A soft sun glint on open water, warm city lights after dusk.
         vec3 hv = normalize(uSun - rd);

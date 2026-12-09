@@ -7,6 +7,7 @@ import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
 import 'package:aurora_globe/features/map/map_scene_port.dart';
 import 'package:aurora_globe/features/timeline/timeline_controller.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
+import 'package:flutter/painting.dart' show Color;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -239,7 +240,11 @@ void main() {
     }
 
     const sun = SubsolarPoint(latitude: 0, longitude: 0);
-    final vector = AuroraMapStyle.document(at(20), sun);
+    final vector = AuroraMapStyle.document(
+      at(20),
+      sun,
+      groundTiles: 'tiles/ground/{z}/{x}/{y}.webp',
+    );
     for (final id in <String>[
       AuroraMapStyle.blueMarble,
       AuroraMapStyle.satelliteLow,
@@ -269,6 +274,48 @@ void main() {
     for (final id in AuroraMapStyle.buildingLayers) {
       expect(visibility(photo, id), 'none', reason: id);
     }
+  });
+
+  test('the ground keeps its colours: the sun only lights it', () {
+    SceneLighting at(double elevation) => SceneLighting.fromSun(
+      SunPosition(
+        azimuth: 180,
+        elevation: elevation,
+        geometricElevation: elevation,
+      ),
+    );
+    double luma(Color c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    final day = AuroraMapStyle.groundColors(at(40));
+    final night = AuroraMapStyle.groundColors(at(-20));
+    for (final g in <GroundColors>[day, night]) {
+      final grass = g.cover['grass']!;
+      final wood = g.cover['wood']!;
+      expect(grass.g, greaterThan(grass.r), reason: 'grass stays green');
+      expect(grass.g, greaterThan(grass.b), reason: 'grass stays green');
+      expect(wood.g, greaterThan(wood.r), reason: 'woods stay green');
+      expect(g.water.b, greaterThan(g.water.r), reason: 'water stays blue');
+      expect(g.ocean.b, greaterThan(g.ocean.g), reason: 'sea stays blue');
+      expect(g.cover['sand']!.r, greaterThan(g.cover['sand']!.b));
+    }
+    // Light by day, never white; dark at night, never black.
+    expect(luma(day.land), inInclusiveRange(0.75, 0.93));
+    expect(luma(night.land), inInclusiveRange(0.1, 0.25));
+    expect(luma(night.cover['grass']!), greaterThan(0.15));
+    expect(luma(night.water), greaterThan(0.15));
+    // Different land, different colours.
+    final tones = <Color>{
+      day.land,
+      day.water,
+      day.park,
+      ...day.cover.values,
+      ...<String>[
+        'residential',
+        'commercial',
+        'industrial',
+        'hospital',
+      ].map((k) => day.use[k]!),
+    };
+    expect(tones.length, greaterThanOrEqualTo(12));
   });
 
   test('flyTo delegates target coordinates to the attached scene', () async {
