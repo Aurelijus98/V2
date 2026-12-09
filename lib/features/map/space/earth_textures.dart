@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show ByteData, rootBundle;
 
 import 'gpu_caps.dart';
 
@@ -41,16 +42,23 @@ class EarthTextures {
     ui.Image? stars,
   }) async {
     String path(String name) => 'assets/earth/$name.webp';
-    // Boot (`low`) decodes in parallel for fastest first frame; 4K/8K upgrades
-    // yield a frame between each large WebP decode so PC Skwasm stays smooth.
+    // Boot (`low`): download all 5 compressed WebPs in parallel, then decode
+    // with tiny yields on Web so single-threaded Skwasm never freezes the boot
+    // spinner while decompressing 40 MB of RGBA pixels.
     if (tier == EarthTextureTier.low) {
-      final images = await Future.wait(<Future<ui.Image>>[
-        _decode(path('${tier.prefix}_color')),
-        _decode(path('${tier.prefix}_clouds')),
-        _decode(path('${tier.prefix}_lights')),
-        _decode(path('${tier.prefix}_relief')),
-        if (stars == null) _decode(path(tier.stars)),
-      ]);
+      final assetPaths = <String>[
+        path('${tier.prefix}_color'),
+        path('${tier.prefix}_clouds'),
+        path('${tier.prefix}_lights'),
+        path('${tier.prefix}_relief'),
+        if (stars == null) path(tier.stars),
+      ];
+      final bytes = await Future.wait(assetPaths.map(_loadBytes));
+      final images = <ui.Image>[];
+      for (final data in bytes) {
+        images.add(await _decodeBytes(data));
+        if (kIsWeb) await Future<void>.delayed(const Duration(milliseconds: 8));
+      }
       return EarthTextures._(
         tier,
         images[0],
@@ -61,7 +69,7 @@ class EarthTextures {
       );
     }
 
-    const yieldFrame = Duration(milliseconds: 24);
+    const yieldFrame = Duration(milliseconds: 48);
     final color = await _decode(path('${tier.prefix}_color'));
     await Future<void>.delayed(yieldFrame);
     final clouds = await _decode(path('${tier.prefix}_clouds'));
@@ -107,8 +115,17 @@ class EarthTextures {
   /// GL context on Web, so it must never re-run on camera frames.
   static final bool ultraAllowed = supportsUltraTextures();
 
-  static Future<ui.Image> _decode(String asset) async {
-    final data = await rootBundle.load(asset);
+  static Future<ByteData> _loadBytes(String asset) async {
+    try {
+      return await rootBundle
+          .load(asset)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      return rootBundle.load(asset).timeout(const Duration(seconds: 15));
+    }
+  }
+
+  static Future<ui.Image> _decodeBytes(ByteData data) async {
     final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
     try {
       return (await codec.getNextFrame()).image;
@@ -116,6 +133,9 @@ class EarthTextures {
       codec.dispose();
     }
   }
+
+  static Future<ui.Image> _decode(String asset) async =>
+      _decodeBytes(await _loadBytes(asset));
 
   void dispose({bool keepStars = false}) {
     color.dispose();

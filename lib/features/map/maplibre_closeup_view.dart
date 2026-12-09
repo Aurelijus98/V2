@@ -114,10 +114,12 @@ class MapLibreCloseupController {
                 <String, Object?>{
                   'id': AuroraMapStyle.satellite,
                   'layer': AuroraMapStyle.satellite,
+                  'maxZoom': 14.5,
                   'limit': 3,
                 },
                 <String, Object?>{
                   'id': AuroraMapStyle.satelliteLow,
+                  'maxZoom': 14.5,
                   'limit': 1,
                 },
                 <String, Object?>{
@@ -634,7 +636,12 @@ class MapLibreCloseupController {
             }
             setLineColor(AuroraMapStyle.trails, palette.trail);
             setLineColor(AuroraMapStyle.railLines, palette.rail);
-            setLineColor(AuroraMapStyle.roads, palette.roads);
+            final roadsLayer = style.layers[AuroraMapStyle.roads];
+            if (roadsLayer is LineStyleLayer) {
+              roadsLayer.color = Expression<Color>.raw(
+                AuroraMapStyle.roadColorExpression(lighting),
+              );
+            }
           }
 
           if (nightnessChanged) {

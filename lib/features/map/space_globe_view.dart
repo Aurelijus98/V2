@@ -310,7 +310,9 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
   Future<void> _load() async {
     try {
-      final program = await ui.FragmentProgram.fromAsset('shaders/earth.frag');
+      final program = await ui.FragmentProgram.fromAsset(
+        'shaders/earth.frag',
+      ).timeout(const Duration(seconds: 15));
       final low = await EarthTextures.load(EarthTextureTier.low);
       if (!mounted) {
         low.dispose();
@@ -322,6 +324,11 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
         _borders = EarthTextures.noBorders();
       });
       _timeline.attachScene(_scene);
+
+      // Let the 500 ms loading veil fade out smoothly at 60 FPS before
+      // single-threaded Skwasm starts decoding 160 MB of 4K upgrade textures.
+      await Future<void>.delayed(const Duration(milliseconds: 650));
+      if (!mounted) return;
       unawaited(_loadBordersAndLabels());
 
       final high = await EarthTextures.load(EarthTextureTier.high);

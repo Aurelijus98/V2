@@ -46,10 +46,19 @@ abstract final class AuroraMapStyle {
     'building-parts',
   ];
 
-  /// Lines over the photo (OpenFreeMap / OpenMapTiles schema), bottom up.
-  /// Each has a dark halo under it, so it reads over forest, fields and
-  /// snow alike. Water has no fill: the photo's own water, shallows and
-  /// reefs show (the water layer adds its surface on the web).
+  /// Smooth satellite-to-dark-vector crossfade band.
+  static const double vectorCrossfadeStart = 13.5;
+  static const double vectorCrossfadeEnd = 15.0;
+
+  /// Dark architectural vector base layers (zoomed-in Mapbox / Apple Dark look).
+  static const String archLandcover = 'arch-landcover';
+  static const String archLanduse = 'arch-landuse';
+  static const String archPark = 'arch-park';
+  static const String archWater = 'arch-water';
+  static const String archWaterway = 'arch-waterway';
+  static const String archWaterShore = 'arch-water-shore';
+
+  /// Lines over the base map (OpenFreeMap / OpenMapTiles schema), bottom up.
   static const String trailCasing = 'trail-casing';
   static const String trails = 'trails';
   static const String railLines = 'rail-lines';
@@ -93,8 +102,8 @@ abstract final class AuroraMapStyle {
   static const double roadsStart = 11.5;
   static const double trailsStart = 13.0;
 
-  /// The dark halo under roads and trails (opacity carries its strength).
-  static const String lineHalo = '#0a0e16';
+  /// Soft dark road casing matching the matte charcoal `#0f141c` ground.
+  static const String lineHalo = '#0a0f17';
 
   static int imageryTileSize({required bool retina}) => retina ? 128 : 256;
 
@@ -189,7 +198,19 @@ abstract final class AuroraMapStyle {
       <String, Object?>{
         'id': 'space',
         'type': 'background',
-        'paint': <String, Object?>{'background-color': '#0b0e14'},
+        'paint': <String, Object?>{
+          // Transitions smoothly from deep space black into deep matte
+          // charcoal/navy (#0f141c) as satellite fades out into vector street level.
+          'background-color': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            vectorCrossfadeStart,
+            '#0b0e14',
+            vectorCrossfadeEnd,
+            '#0f141c',
+          ],
+        },
       },
       <String, Object?>{
         'id': blueMarble,
@@ -204,16 +225,24 @@ abstract final class AuroraMapStyle {
         },
       },
       // Above the underlay's own zoom only: below it both would load the
-      // same tiles.
+      // same tiles. Fades out cleanly with the z13.5–15 vector crossfade.
       <String, Object?>{
         'id': satelliteLow,
         'type': 'raster',
         'source': satelliteLow,
         'minzoom': satelliteLowMaxZoom + 0.5,
-        // Kept loaded at street level too (a handful of z9 tiles): zooming
-        // back out, the sharp photo always comes in over the same picture.
+        'maxzoom': 15.2,
         'paint': <String, Object?>{
           ...satellitePaintJson(lighting),
+          'raster-opacity': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            vectorCrossfadeStart,
+            1,
+            vectorCrossfadeEnd,
+            0,
+          ],
           'raster-fade-duration': 0,
         },
       },
@@ -222,6 +251,7 @@ abstract final class AuroraMapStyle {
         'type': 'raster',
         'source': satellite,
         'minzoom': 4,
+        'maxzoom': 15.2,
         'paint': <String, Object?>{
           ...satellitePaintJson(lighting),
           'raster-opacity': <Object?>[
@@ -232,6 +262,10 @@ abstract final class AuroraMapStyle {
             0,
             5.8,
             1,
+            vectorCrossfadeStart,
+            1,
+            vectorCrossfadeEnd,
+            0,
           ],
           // Zero fade on Web 3D terrain RTT: avoids re-rendering 1024×1024
           // terrain FBOs every frame for 350 ms per arriving tile (satelliteLow
@@ -322,6 +356,7 @@ abstract final class AuroraMapStyle {
             'raster-fade-duration': 0,
           },
         },
+      ..._architecturalBaseLayers(),
       ..._lineLayers(lighting),
       <String, Object?>{
         'id': nightBandsLayer,
@@ -424,6 +459,7 @@ abstract final class AuroraMapStyle {
           'symbol-placement': 'line',
           'text-field': <Object?>['get', 'name'],
           'text-font': <String>['Noto Sans Regular'],
+          'text-letter-spacing': 0.03,
           'text-size': <Object?>[
             'interpolate',
             <Object?>['linear'],
@@ -431,18 +467,19 @@ abstract final class AuroraMapStyle {
             15,
             10.5,
             18,
-            13.5,
+            13,
           ],
           'text-pitch-alignment': 'viewport',
           'text-rotation-alignment': 'map',
           'text-max-angle': 30,
           'symbol-spacing': 420,
-          'text-padding': 4,
+          'text-padding': 6,
         },
         'paint': <String, Object?>{
           'text-color': _hex(groundPalette(lighting).label),
-          'text-halo-color': _hex(groundPalette(lighting).labelHalo),
-          'text-halo-width': 1.4,
+          'text-halo-color': _rgba(groundPalette(lighting).labelHalo),
+          'text-halo-width': 0.95,
+          'text-halo-blur': 1.15,
           'text-opacity': <Object?>[
             'interpolate',
             <Object?>['linear'],
@@ -450,7 +487,7 @@ abstract final class AuroraMapStyle {
             15,
             0,
             15.6,
-            1,
+            0.92,
           ],
         },
       },
@@ -652,7 +689,7 @@ abstract final class AuroraMapStyle {
           'type': 'fill-extrusion',
           'source': overture,
           'source-layer': sources[k].$1,
-          'minzoom': 13,
+          'minzoom': vectorCrossfadeStart,
           'filter': ?sources[k].$2,
           'paint': <String, Object?>{
             'fill-extrusion-color': buildingColorExpression(lighting),
@@ -662,9 +699,9 @@ abstract final class AuroraMapStyle {
               'interpolate',
               <Object?>['linear'],
               <Object?>['zoom'],
-              13,
+              vectorCrossfadeStart,
               0,
-              14.5,
+              14.7,
               1,
             ],
             'fill-extrusion-vertical-gradient': true,
@@ -673,36 +710,196 @@ abstract final class AuroraMapStyle {
     ];
   }
 
-  /// Thin road lines (px), [extra] wider for the halo under them.
+  /// Cohesive dark architectural vector base map fading in from z13.5 → z15.0
+  /// as satellite imagery fades out: muted emerald parks/forests (#13241d),
+  /// deep midnight water (#09192b) with subtle shoreline glow, over #0f141c land.
+  static List<Object?> _architecturalBaseLayers() {
+    List<Object?> vectorFade(double target) => <Object?>[
+      'interpolate',
+      <Object?>['linear'],
+      <Object?>['zoom'],
+      vectorCrossfadeStart,
+      0,
+      vectorCrossfadeEnd,
+      target,
+    ];
+    const solidWater = <Object?>[
+      '!=',
+      <Object?>['get', 'intermittent'],
+      1,
+    ];
+    return <Object?>[
+      <String, Object?>{
+        'id': archLandcover,
+        'type': 'fill',
+        'source': 'osm',
+        'source-layer': 'landcover',
+        'minzoom': 13.2,
+        'filter': <Object?>[
+          'in',
+          <Object?>['get', 'class'],
+          <Object?>[
+            'literal',
+            <String>['wood', 'grass', 'wetland'],
+          ],
+        ],
+        'paint': <String, Object?>{
+          'fill-color': '#13241d',
+          'fill-opacity': vectorFade(1.0),
+          'fill-antialias': true,
+        },
+      },
+      <String, Object?>{
+        'id': archPark,
+        'type': 'fill',
+        'source': 'osm',
+        'source-layer': 'park',
+        'minzoom': 13.2,
+        'paint': <String, Object?>{
+          'fill-color': '#13241d',
+          'fill-opacity': vectorFade(0.85),
+          'fill-antialias': true,
+        },
+      },
+      <String, Object?>{
+        'id': archLanduse,
+        'type': 'fill',
+        'source': 'osm',
+        'source-layer': 'landuse',
+        'minzoom': 13.2,
+        'filter': <Object?>[
+          'in',
+          <Object?>['get', 'class'],
+          <Object?>[
+            'literal',
+            <String>[
+              'park',
+              'forest',
+              'grass',
+              'cemetery',
+              'recreation_ground',
+              'meadow',
+              'orchard',
+              'pitch',
+              'playground',
+            ],
+          ],
+        ],
+        'paint': <String, Object?>{
+          'fill-color': '#152820',
+          'fill-opacity': vectorFade(1.0),
+          'fill-antialias': true,
+        },
+      },
+      <String, Object?>{
+        'id': archWater,
+        'type': 'fill',
+        'source': 'osm',
+        'source-layer': 'water',
+        'minzoom': 13.2,
+        'filter': solidWater,
+        'paint': <String, Object?>{
+          'fill-color': '#09192b',
+          'fill-opacity': vectorFade(1.0),
+          'fill-antialias': true,
+        },
+      },
+      <String, Object?>{
+        'id': archWaterway,
+        'type': 'line',
+        'source': 'osm',
+        'source-layer': 'waterway',
+        'minzoom': 13.2,
+        'filter': <Object?>[
+          'all',
+          solidWater,
+          <Object?>[
+            'in',
+            <Object?>['get', 'class'],
+            <Object?>[
+              'literal',
+              <String>['river', 'canal', 'stream'],
+            ],
+          ],
+        ],
+        'layout': const <String, Object?>{
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        'paint': <String, Object?>{
+          'line-color': '#09192b',
+          'line-width': <Object?>[
+            'interpolate',
+            <Object?>['exponential', 1.5],
+            <Object?>['zoom'],
+            13.5,
+            1.4,
+            18,
+            7.0,
+          ],
+          'line-opacity': vectorFade(1.0),
+        },
+      },
+      // Subtle luminous shoreline border separating dark midnight water from
+      // matte charcoal land and parks.
+      <String, Object?>{
+        'id': archWaterShore,
+        'type': 'line',
+        'source': 'osm',
+        'source-layer': 'water',
+        'minzoom': 13.4,
+        'filter': solidWater,
+        'layout': const <String, Object?>{
+          'line-join': 'round',
+        },
+        'paint': <String, Object?>{
+          'line-color': '#234c78',
+          'line-width': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            13.5,
+            1.2,
+            18,
+            2.4,
+          ],
+          'line-blur': 1.5,
+          'line-opacity': vectorFade(0.42),
+        },
+      },
+    ];
+  }
+
+  /// Architectural road widths (px), [extra] wider for soft dark casing.
   static List<Object?> _roadWidth(double extra) => <Object?>[
     'interpolate',
-    <Object?>['exponential', 1.5],
+    <Object?>['exponential', 1.55],
     <Object?>['zoom'],
     roadsStart,
     <Object?>[
       'match',
       <Object?>['get', 'class'],
       <String>['motorway', 'trunk'],
-      1.1 + extra,
+      1.5 + extra,
       <String>['primary', 'secondary'],
-      0.9 + extra,
+      1.15 + extra,
       'tertiary',
-      0.7 + extra,
-      0.45 + extra,
+      0.85 + extra,
+      0.55 + extra,
     ],
     18,
     <Object?>[
       'match',
       <Object?>['get', 'class'],
       <String>['motorway', 'trunk'],
-      9 + extra * 1.6,
+      14.5 + extra * 1.6,
       <String>['primary', 'secondary'],
-      7 + extra * 1.6,
+      11.0 + extra * 1.5,
       'tertiary',
-      5.5 + extra * 1.6,
+      8.5 + extra * 1.4,
       'service',
-      2.6 + extra * 1.6,
-      4 + extra * 1.6,
+      4.2 + extra * 1.2,
+      6.4 + extra * 1.3,
     ],
   ];
 
@@ -847,14 +1044,14 @@ abstract final class AuroraMapStyle {
       ),
       line(roadCasing, roadsStart, roadClasses, round, <String, Object?>{
         'line-color': lineHalo,
-        'line-width': _roadWidth(1.6),
-        'line-blur': 0.8,
-        'line-opacity': _fadeIn(roadsStart, 0.55),
+        'line-width': _roadWidth(2.0),
+        'line-blur': 0.9,
+        'line-opacity': _fadeIn(roadsStart, 0.85),
       }),
       line(roads, roadsStart, roadClasses, round, <String, Object?>{
-        'line-color': _hex(palette.roads),
+        'line-color': roadColorExpression(lighting),
         'line-width': _roadWidth(0),
-        'line-opacity': _fadeIn(roadsStart, 0.9),
+        'line-opacity': _fadeIn(roadsStart, 0.96),
       }),
     ];
   }
@@ -890,24 +1087,45 @@ abstract final class AuroraMapStyle {
     return (raw * 25).roundToDouble() / 25;
   }
 
-  /// Line and label colours over the photo, synchronized with [nightness].
+  /// Dark architectural line & label colours (no harsh bright white strokes).
   static GroundPalette groundPalette(SceneLighting lighting) {
     final n = nightness(lighting);
     final g = _golden(lighting);
     Color tone(int day, int dusk, int night) {
-      final warm = Color.lerp(Color(day), Color(dusk), 0.28 * g)!;
+      final warm = Color.lerp(Color(day), Color(dusk), 0.22 * g)!;
       return Color.lerp(warm, Color(night), n)!;
     }
 
-    // Day: soft white roads, amber trails, light labels on a dark halo;
-    // night: dimmed (the glowing night streets take over), never black.
     return GroundPalette(
-      trail: tone(0xFFFFC46B, 0xFFFFD39A, 0xFF8E7A58),
-      rail: tone(0xFFD6D2CA, 0xFFE0CDB8, 0xFF59637C),
-      roads: tone(0xFFF7F3EA, 0xFFFFE5CA, 0xFF5A6480),
-      label: tone(0xFFF7F4EE, 0xFFFFF0DE, 0xFFC4CBD9),
-      labelHalo: tone(0xFF141924, 0xFF2A1E18, 0xFF0B0F18),
+      trail: tone(0xFF7D745F, 0xFF8C7A60, 0xFF4F4C44),
+      rail: tone(0xFF253244, 0xFF2A3446, 0xFF1A2332),
+      roads: tone(0xFF283548, 0xFF2C384B, 0xFF1F2A3A),
+      label: tone(0xFFE2E8F0, 0xFFECE7DF, 0xFFCBD5E1),
+      labelHalo: Color.lerp(
+        const Color(0xB80F141C),
+        const Color(0xC4090D14),
+        n,
+      )!,
     );
+  }
+
+  /// Hierarchical dark slate road colours: `#1c2533` local streets, `#283548`
+  /// main roads, `#2f3e54` motorways/trunks (softly deepened at night).
+  static List<Object?> roadColorExpression(SceneLighting lighting) {
+    final n = nightness(lighting);
+    String shift(int day, int night) =>
+        _hex(Color.lerp(Color(day), Color(night), n)!);
+    return <Object?>[
+      'match',
+      <Object?>['get', 'class'],
+      <String>['motorway', 'trunk'],
+      shift(0xFF2F3E54, 0xFF243144),
+      <String>['primary', 'secondary'],
+      shift(0xFF283548, 0xFF1F2A3A),
+      'tertiary',
+      shift(0xFF222E40, 0xFF1A2433),
+      shift(0xFF1C2533, 0xFF151D29),
+    ];
   }
 
   /// Satellite imagery exposure values matching the synchronized twilight curve.
@@ -979,24 +1197,36 @@ abstract final class AuroraMapStyle {
       9,
       0,
       11,
-      _r(n * 0.88),
+      _r(n * 0.72),
+      vectorCrossfadeStart,
+      _r(n * 0.52),
+      vectorCrossfadeEnd,
+      _r(n * 0.24),
     ];
   }
 
-  /// Facade colour expression: OSM/Overture `facade_color`, else material, else
-  /// natural stone/glass palette, gently tinted toward warm golden at dusk and
-  /// subtle moonlit slate-indigo `#263147` at night (never pitch black!).
+  /// Dark architectural 3D building palette: cool dark slate/blue-grey
+  /// (`#1e293b` for lower buildings transitioning smoothly to `#334155` for
+  /// taller roofs/towers), subtly warmed at golden hour and deepened at night.
   static List<Object?> buildingColorExpression(SceneLighting lighting) {
-    // One colour for every building, as in the first web version: Overture
-    // facade colours and materials (brick, glass…) made a patchwork, and
-    // at night their warm tones turned purple next to the blue ones. Light
-    // and shadows give the facades their depth.
-    const day = Color(0xFFE4DFD6);
-    const golden = Color(0xFFF4BE8C);
-    const night = Color(0xFF263147);
-    final lit = Color.lerp(day, golden, _golden(lighting) * 0.24)!;
-    final c = Color.lerp(night, lit, facadeLight(lighting))!;
-    return <Object?>['to-color', _hex(c)];
+    final g = _golden(lighting);
+    final light = facadeLight(lighting);
+    String tone(int day, int golden, int night) {
+      final sunlit = Color.lerp(Color(day), Color(golden), g * 0.18)!;
+      return _hex(Color.lerp(Color(night), sunlit, light)!);
+    }
+
+    return <Object?>[
+      'interpolate',
+      <Object?>['linear'],
+      _height,
+      8,
+      tone(0xFF1E293B, 0xFF2A3242, 0xFF151E2E),
+      26,
+      tone(0xFF283548, 0xFF343D4F, 0xFF1D283B),
+      65,
+      tone(0xFF334155, 0xFF404A5E, 0xFF263449),
+    ];
   }
 
   static const List<Object?> _height = <Object?>[
@@ -1013,25 +1243,24 @@ abstract final class AuroraMapStyle {
     ],
   ];
 
-  /// Typed directional light for 3D extrusions (works identically on MapLibre
-  /// Native C++ and Web). Smoothly transitions from golden dusk into subtle
-  /// moonlit night glow so 3D faces keep depth after sunset.
+  /// Strong directional lighting for 3D extrusions with warm/cool contrast
+  /// (warm sunlit key contrasting against cool dark slate shadowed walls).
   static ({List<double> position, Color color, double intensity}) lightValues(
     SceneLighting lighting,
   ) {
     final n = buildingNightness(lighting);
     final g = _golden(lighting);
     final dayTint = Color.lerp(
-      const Color(0xFFFFFFFF),
-      lighting.directionalColor,
-      0.45 + 0.25 * g,
+      const Color(0xFFFFEBD2),
+      const Color(0xFFFFC88A),
+      0.25 + 0.65 * g,
     )!;
-    final nightTint = const Color(0xFFB5C7EE);
+    const nightTint = Color(0xFFA4BFF0);
     final color = Color.lerp(dayTint, nightTint, n)!;
-    final polar = _r((90.0 - lighting.elevation).clamp(22.0, 68.0));
-    final intensity = _r(_lerp(0.62, 0.42, n));
+    final polar = _r((90.0 - lighting.elevation).clamp(28.0, 68.0));
+    final intensity = _r(_lerp(0.82 + 0.06 * g, 0.48, n));
     return (
-      position: <double>[1.15, _r(lighting.azimuth), polar],
+      position: <double>[1.35, _r(lighting.azimuth), polar],
       color: color,
       intensity: intensity,
     );
@@ -1047,21 +1276,20 @@ abstract final class AuroraMapStyle {
     };
   }
 
-  /// Web-only atmosphere & sky colours.
+  /// Web-only dark architectural atmosphere & horizon blend.
   static Map<String, Object?> skyJson(SceneLighting lighting) {
     final (skyColor, horizon, fog) = switch (lighting.phase) {
-      SolarPhase.day => ('#7fb0ff', '#cfe0f7', '#b4c9e2'),
-      SolarPhase.golden => ('#5a74b8', '#ffb27a', '#f2c9a4'),
-      SolarPhase.night => ('#050812', '#10182e', '#090e1c'),
+      SolarPhase.day => ('#0c1320', '#182438', '#0f141c'),
+      SolarPhase.golden => ('#131726', '#2d2534', '#141722'),
+      SolarPhase.night => ('#050812', '#0d1526', '#0a0f18'),
     };
     return <String, Object?>{
       'sky-color': skyColor,
       'horizon-color': horizon,
       'fog-color': fog,
-      // Only a thin haze at the far horizon: the photo stays clear.
-      'sky-horizon-blend': 0.6,
-      'horizon-fog-blend': 0.5,
-      'fog-ground-blend': 0.9,
+      'sky-horizon-blend': 0.55,
+      'horizon-fog-blend': 0.55,
+      'fog-ground-blend': 0.85,
       'atmosphere-blend': <Object?>[
         'interpolate',
         <Object?>['linear'],
@@ -1069,7 +1297,7 @@ abstract final class AuroraMapStyle {
         0,
         1,
         7,
-        0.8,
+        0.7,
         11,
         0,
       ],
@@ -1092,16 +1320,21 @@ abstract final class AuroraMapStyle {
     return '#${h(c.r)}${h(c.g)}${h(c.b)}';
   }
 
-  /// Cast shadows (web): strength follows the sun's height, and a fully
-  /// shaded surface keeps a cool skylight tint (warmer at golden hour).
+  static String _rgba(Color c) {
+    int ch(double v) => (v * 255).round().clamp(0, 255);
+    return 'rgba(${ch(c.r)}, ${ch(c.g)}, ${ch(c.b)}, ${_r(c.a)})';
+  }
+
+  /// Cast shadows (web): deep cool architectural navy-indigo shadows that give
+  /// strong sculptural contrast on `#0f141c` ground and `#1e293b–#334155` roofs.
   static ({double strength, List<double> tint}) shadow(SceneLighting lighting) {
     final g = _golden(lighting);
     return (
-      strength: _r(_smooth((lighting.elevation + 0.5) / 4.5) * 0.92),
+      strength: _r(_smooth((lighting.elevation + 0.5) / 4.5) * 0.90),
       tint: <double>[
-        _r(_lerp(0.56, 0.62, g)),
-        _r(_lerp(0.61, 0.58, g)),
-        _r(_lerp(0.73, 0.74, g)),
+        _r(_lerp(0.40, 0.46, g)),
+        _r(_lerp(0.46, 0.45, g)),
+        _r(_lerp(0.60, 0.62, g)),
       ],
     );
   }
