@@ -426,6 +426,17 @@ class MapLibreCloseupController {
     }
   }
 
+  /// Auto-tilt for the app's own zoom (buttons, hold, keys): towards the
+  /// street the camera tips forward a little (up to 38° between z11.5 and
+  /// z16.5), back out it levels. Relative, so a tilt the user chose stays.
+  static double _autoTilt(double zoom) {
+    final t = ((zoom - 11.5) / 5).clamp(0.0, 1.0);
+    return 38 * t * t * (3 - 2 * t);
+  }
+
+  double _tiltFor(double pitch, double fromZoom, double toZoom) =>
+      (pitch + _autoTilt(toZoom) - _autoTilt(fromZoom)).clamp(0.0, maxPitch);
+
   void zoomBy(double delta) {
     final controller = _controller;
     if (controller == null || !active.value || _settling || _disposed) return;
@@ -456,9 +467,13 @@ class MapLibreCloseupController {
     }
     unawaited(
       controller.animateCamera(
-        CameraUpdate.position(zoom: target),
+        CameraUpdate.position(
+          zoom: target,
+          pitch: _tiltFor(cam.pitch, cam.zoom, target),
+        ),
         animation: const CameraAnimation.ease(
-          duration: Duration(milliseconds: 340),
+          duration: Duration(milliseconds: 380),
+          curve: Cubic(0.22, 1, 0.36, 1),
         ),
       ),
     );
@@ -474,10 +489,13 @@ class MapLibreCloseupController {
     if (_stepZoom == null ||
         now.difference(_stepAt) > const Duration(milliseconds: 150)) {
       _stepZoom = cam.zoom;
+      _stepPitch = cam.pitch;
     }
     _stepAt = now;
-    final target = (_stepZoom! + delta).clamp(1.0, 19.0);
+    final from = _stepZoom!;
+    final target = (from + delta).clamp(1.0, 19.0);
     _stepZoom = target;
+    _stepPitch = _tiltFor(_stepPitch, from, target);
     if (delta < 0 &&
         AuroraMapStyle.toSpaceZoom(target, cam.center.lat) <
             _handoverZoom - 0.08) {
@@ -485,10 +503,15 @@ class MapLibreCloseupController {
       unawaited(_settleAndExit());
       return;
     }
-    unawaited(controller.moveCamera(CameraUpdate.position(zoom: target)));
+    unawaited(
+      controller.moveCamera(
+        CameraUpdate.position(zoom: target, pitch: _stepPitch),
+      ),
+    );
   }
 
   double? _stepZoom;
+  double _stepPitch = 0;
   DateTime _stepAt = DateTime(0);
 
   void panBy(Offset delta) {

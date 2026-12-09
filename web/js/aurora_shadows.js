@@ -1574,37 +1574,12 @@
       return map.getMaxPitch() * smoothstep(4.5, 9.5, zoom);
     }
 
-    /// Auto-tilt: zooming in towards the street tips the camera forward a
-    /// little (up to [AUTO_TILT] degrees from z11.5 to z16.5), zooming out
-    /// levels it again. Relative, so a tilt the user chose is kept.
-    var AUTO_TILT = o.autoTilt === undefined ? 38 : o.autoTilt;
-    function autoTilt(zoom) {
-      return AUTO_TILT * smoothstep(11.5, 16.5, zoom);
-    }
-
     /// The fix for camera [next] ({center, zoom, pitch, bearing, elevation}),
     /// or {} when it is fine.
     function fix(next) {
       if (!next || !isFinite(next.zoom)) return {};
-      var tilted = null;
-      if (AUTO_TILT > 0 && !guardCamera.followTilt) {
-        // Only for a pure zoom (wheel, pinch, buttons): a flight or a
-        // two-finger tilt sets the pitch itself.
-        var z0 = map.getZoom(), p0 = map.getPitch();
-        if (Math.abs(next.zoom - z0) > 1e-5 && Math.abs(next.pitch - p0) < 1e-3) {
-          var p = Math.max(0, Math.min(map.getMaxPitch(), next.pitch + autoTilt(next.zoom) - autoTilt(z0)));
-          if (Math.abs(p - next.pitch) > 1e-4) {
-            next = { center: next.center, zoom: next.zoom, pitch: p, bearing: next.bearing, elevation: next.elevation };
-            tilted = p;
-          }
-        }
-      }
       var cap = pitchCap(next.zoom);
-      if (!(next.pitch > cap + 0.01)) {
-        var out = clear(next);
-        if (tilted !== null && out.pitch === undefined) out.pitch = tilted;
-        return out;
-      }
+      if (!(next.pitch > cap + 0.01)) return clear(next);
       var level = clear({ center: next.center, zoom: next.zoom, pitch: cap, bearing: next.bearing, elevation: next.elevation });
       return level.pitch !== undefined ? level : { pitch: cap };
     }
