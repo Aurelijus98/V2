@@ -30,7 +30,7 @@ jobs:
       # browser has WasmGC (about a second sooner to the first frame), else
       # JavaScript with CanvasKit. web/index.html has no <base>, so it works
       # from /<repo>/ as-is.
-      - run: flutter build web --wasm --release --no-web-resources-cdn
+      - run: flutter build web --wasm --release --no-web-resources-cdn --dart-define=KRATOS_URL=${{ vars.KRATOS_URL }} --dart-define=GOOGLE_SERVER_CLIENT_ID=${{ vars.GOOGLE_SERVER_CLIENT_ID }}
       # Version our scripts and the coupled Dart Wasm/JS runtime by commit so a
       # browser never mixes main.dart.mjs and main.dart.wasm across two deploys
       # (GitHub Pages serves static files with Cache-Control: max-age=600).
