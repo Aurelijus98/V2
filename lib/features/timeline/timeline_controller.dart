@@ -6,6 +6,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../core/geo/geo_point.dart';
 import '../../core/sun_calculator.dart';
 import '../../core/timezone_service.dart';
+import '../map/gps/user_location.dart';
 import '../map/lighting/scene_lighting.dart';
 import '../map/map_scene_port.dart';
 import 'timeline_state.dart';
@@ -205,6 +206,17 @@ class TimelineController extends Notifier<TimelineState> {
 
   /// Eased zoom in (positive) or out by [delta] levels.
   void zoomBy(double delta) => _scene?.zoomBy(delta);
+
+  /// The user's live position for the puck; null hides it.
+  void updateUserLocation(UserLocation? location) =>
+      _scene?.setUserLocation(location);
+
+  /// Follow Mode: the camera tracks the user (and their heading).
+  void followUser(bool follow, {bool withHeading = false}) =>
+      _scene?.setFollowUser(follow, withHeading: withHeading);
+
+  /// Back on the user, Follow Mode on.
+  Future<void> recenter() => _scene?.recenter() ?? Future<void>.value();
 
   /// Press-and-hold zoom at [levelsPerSecond]; 0 lets go (it glides out).
   void zoomVelocity(double levelsPerSecond) =>

@@ -18,6 +18,7 @@ import '../../core/sun_calculator.dart';
 import '../../core/theme/app_theme.dart';
 import '../moon/moon_panel.dart';
 import '../timeline/timeline_controller.dart';
+import 'gps/user_location.dart';
 import 'lighting/scene_lighting.dart';
 import 'map_scene_port.dart';
 import 'maplibre_closeup_view.dart';
@@ -25,6 +26,7 @@ import 'space/celestial.dart';
 import 'space/country_labels.dart';
 import 'space/earth_textures.dart';
 import 'space/globe_camera.dart';
+import 'web/aurora_web.dart';
 
 /// Imperative scene receiver owned by [AuroraMapView] so lighting ticks never
 /// rebuild the Flutter widget tree.
@@ -42,6 +44,34 @@ class AuroraMapScene extends ChangeNotifier implements MapScenePort {
   void Function(double delta)? zoomHandler;
   void Function(double levelsPerSecond)? zoomVelocityHandler;
   Future<void> Function()? globeHandler;
+  void Function(UserLocation? location)? userLocationHandler;
+  void Function(bool follow, bool withHeading)? followHandler;
+  Future<void> Function()? recenterHandler;
+
+  final ValueNotifier<bool> _following = ValueNotifier<bool>(false);
+
+  @override
+  ValueListenable<bool> get followingUser => _following;
+
+  /// The map reports Follow Mode turning on or off.
+  void reportFollowing(bool following) => _following.value = following;
+
+  @override
+  void setUserLocation(UserLocation? location) =>
+      userLocationHandler?.call(location);
+
+  @override
+  void setFollowUser(bool follow, {bool withHeading = false}) =>
+      followHandler?.call(follow, withHeading);
+
+  @override
+  Future<void> recenter() => recenterHandler?.call() ?? Future<void>.value();
+
+  @override
+  void dispose() {
+    _following.dispose();
+    super.dispose();
+  }
 
   SceneLighting? get lighting => _lighting;
   SubsolarPoint? get subsolar => _subsolar;
@@ -193,7 +223,10 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       ..flightHandler = _flyTo
       ..zoomHandler = _zoomBy
       ..zoomVelocityHandler = _setZoomRate
-      ..globeHandler = _returnToGlobe;
+      ..globeHandler = _returnToGlobe
+      ..userLocationHandler = _setUserLocation
+      ..followHandler = _setFollow
+      ..recenterHandler = _recenter;
 
     _closeup = MapLibreCloseupController(
       camera: _camera,
@@ -388,6 +421,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   }
 
   void _onCloseupActive() {
+    if (_closeup.active.value) _pushUserLocation();
     _velocity = Offset.zero;
     _zoomTarget = null;
     _interact();
@@ -794,6 +828,64 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       bearing: bearing,
       continuing: true,
     );
+  }
+
+  // ------------------------------------------------------------------ GPS
+
+  UserLocation? _userLocation;
+  bool _followHeading = false;
+  bool _gpsListening = false;
+
+  void _setUserLocation(UserLocation? location) {
+    _userLocation = location;
+    _pushUserLocation();
+    if (location == null) _scene.reportFollowing(false);
+  }
+
+  /// Sends the newest fix to the street map's puck (it glides there).
+  void _pushUserLocation() {
+    final location = _userLocation;
+    if (location == null) {
+      clearGpsLocation();
+      return;
+    }
+    setGpsLocation(
+      location.position.latitude,
+      location.position.longitude,
+      location.accuracy,
+      location.heading,
+    );
+    if (!_gpsListening) {
+      _gpsListening = listenGpsFollow(_scene.reportFollowing);
+    }
+  }
+
+  void _setFollow(bool follow, bool withHeading) {
+    _followHeading = withHeading;
+    final on = follow && _userLocation != null;
+    _pushUserLocation();
+    setGpsFollow(on, withHeading: withHeading);
+    _scene.reportFollowing(on);
+  }
+
+  /// Follow Mode on and back to the user: from the globe a flight down to
+  /// the street, then the map glides onto the puck and stays on it.
+  Future<void> _recenter() async {
+    final location = _userLocation;
+    if (location == null) return;
+    if (!_closeup.active.value) {
+      await _flyTo(
+        location.position,
+        zoom: 16.5,
+        pitch: 50,
+        bearing: _followHeading ? location.heading ?? 0 : 0,
+      );
+      if (!mounted || !_closeup.active.value) return;
+    }
+    _pushUserLocation();
+    setGpsFollow(true, withHeading: _followHeading);
+    gpsRecenter();
+    _scene.reportFollowing(true);
   }
 
   /// The globe button (or Home): level the street view, hand back to the

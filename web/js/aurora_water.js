@@ -23,10 +23,12 @@
 (function () {
   'use strict';
 
-  var START = 11.0; // map zoom where the surface starts…
-  var FULL = 12.0; // …and where it is complete
+  var START = 11.5; // map zoom where the surface starts…
+  var FULL = 12.5; // …and where it is complete
+  var REACH = 9000; // metres from the view centre with a surface (calm beyond)
+  var BUDGET = 24; // ms per rebuild at most (nearest water first)
   var TEX = 256;
-  var LIFT = 1.5; // metres above the ground model
+  var LIFT = 0.8; // metres above the ground model
 
   function smoothstep(a, b, x) {
     var t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -299,11 +301,19 @@
     this.mesh = null;
   };
 
+  /// Rebuilds at most every 0.9 s and never mid-gesture or mid-flight
+  /// (the mesh is in world metres, so the last one stays right meanwhile);
+  /// moveend asks again.
   Water.prototype._schedule = function () {
     if (this._timer) return;
     var self = this;
-    var wait = Math.max(0, 450 - (Date.now() - (this._built || 0)));
-    this._timer = setTimeout(function () { self._timer = null; self._rebuild(); }, wait);
+    var wait = Math.max(0, 900 - (Date.now() - (this._built || 0)));
+    this._timer = setTimeout(function () {
+      self._timer = null;
+      var map = self.map;
+      if (map && map.isMoving && map.isMoving()) return;
+      self._rebuild();
+    }, wait);
   };
 
   Water.prototype.setSun = function (azimuth, elevation) {
@@ -331,21 +341,20 @@
     var ox = origin.x, oy = origin.y;
     var metersPerPixel = 40075016.686 * Math.cos(center.lat * Math.PI / 180) / (512 * Math.pow(2, map.getZoom()));
     var band = Math.max(6, Math.min(60, metersPerPixel * 7));
-    var terrain = map.terrain, dem = globalThis.AuroraTerrain;
+    var terrain = map.terrain;
     var zoom = map.getZoom();
     var LngLat = maplibregl.LngLat;
 
+    // The drawn ground's height (NaN where its tile is not in yet: that
+    // water waits for it rather than guess and float above the ground).
+    var hasTerrain = !!(terrain && terrain.exaggeration > 0);
     function ground(x, y) {
-      if (!terrain || !(terrain.exaggeration > 0)) return 0;
+      if (!hasTerrain) return 0;
       var mx = ox + x * scale, my = oy + y * scale;
       var lng = mx * 360 - 180;
       var lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * my))) * 180 / Math.PI;
       var e = terrain.getElevationForLngLatZoom(new LngLat(lng, lat), zoom);
-      if (e === 0 && dem) {
-        var d = dem.sample(lng, lat, 12);
-        if (isFinite(d)) e = d * terrain.exaggeration;
-      }
-      return e;
+      return e === 0 || !isFinite(e) ? NaN : e;
     }
 
     // Tiles with a finer tile of theirs on screen: their surf is left to
@@ -365,17 +374,38 @@
     }
     var coveredCache = new Map();
 
+    // Nearest tiles first, and stop at the time budget: in water-rich
+    // country (the Netherlands: thousands of ditches) a full build would
+    // hold the page for 100 ms and more.
+    var t0 = performance.now();
+    var near = [];
+    for (var fd = 0; fd < features.length; fd++) {
+      var ff = features[fd];
+      if (!ff._vectorTileFeature) continue;
+      var tn0 = Math.pow(2, ff._z);
+      var cx0 = Math.max(ff._x / tn0, Math.min((ff._x + 1) / tn0, ox));
+      var cy0 = Math.max(ff._y / tn0, Math.min((ff._y + 1) / tn0, oy));
+      var dist = Math.hypot(cx0 - ox, cy0 - oy) / scale;
+      if (dist <= REACH) near.push([dist, ff]);
+    }
+    near.sort(function (a, b) { return a[0] - b[0]; });
+    features = near.map(function (p) { return p[1]; });
+
     var surf = [];
     var fill = [];
     var seen = new Set();
     for (var fi = 0; fi < features.length; fi++) {
+      if ((fi & 15) === 0 && performance.now() - t0 > BUDGET) break;
       var f = features[fi], vt = f._vectorTileFeature;
       if (!vt || vt.type !== 3) continue;
-      var cls = f.properties && f.properties.class;
-      if (cls === 'swimming_pool') continue;
+      var props = f.properties || {};
+      var cls = props.class;
+      // Pools, culverts and dry ditches show no water from above.
+      if (cls === 'swimming_pool' || props.brunnel === 'tunnel' || +props.intermittent === 1) continue;
+      var tz = f._z, tx = f._x, ty = f._y;
       var rings = vt.loadGeometry();
       if (!rings.length || !rings[0].length) continue;
-      var tz = f._z, tx = f._x, ty = f._y, E = vt.extent || 4096;
+      var E = vt.extent || 4096;
       var key = tz + '/' + tx + '/' + ty + '/' + rings.length + '/' + rings[0].length + '/' + rings[0][0].x + ',' + rings[0][0].y;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -417,25 +447,18 @@
           if (k) holes.push(coords.length / 2);
           for (var v = 0; v < poly.rings[k].length; v++) coords.push(poly.rings[k][v]);
         }
-        // Surface height: 0 m for the sea, a lake's lowest shore, a river
-        // its own shore at each point.
-        var level = 0, perVertex = false;
-        if (cls !== 'ocean') {
-          if (cls === 'river') perVertex = true;
-          else {
-            level = Infinity;
-            var stepV = Math.max(1, Math.floor(coords.length / 2 / 12));
-            for (var sv = 0; sv < coords.length / 2; sv += stepV) {
-              var gz = ground(coords[sv * 2], coords[sv * 2 + 1]);
-              if (gz < level) level = gz;
-            }
-            if (!isFinite(level)) level = 0;
-          }
-        }
+        // Surface height: 0 m for the sea; lakes, ponds, ditches and
+        // rivers lie on the drawn ground at each shore point.
+        var level = 0;
         var heights = null;
-        if (perVertex) {
+        if (cls !== 'ocean' && hasTerrain) {
           heights = new Float32Array(coords.length / 2);
-          for (var hv = 0; hv < heights.length; hv++) heights[hv] = ground(coords[hv * 2], coords[hv * 2 + 1]);
+          var known = true;
+          for (var hv = 0; hv < heights.length && known; hv++) {
+            heights[hv] = ground(coords[hv * 2], coords[hv * 2 + 1]);
+            known = isFinite(heights[hv]);
+          }
+          if (!known) continue;
         }
         var tri = triangulate(coords, holes, 2);
         for (var t = 0; t < tri.length; t++) {
@@ -444,8 +467,11 @@
         }
         if (!foam) continue;
         // Surf band along each real shore edge, into the water.
+        var base = 0;
         for (var rk = 0; rk < poly.rings.length; rk++) {
           var ring = poly.rings[rk], meta = poly.meta[rk];
+          var ringBase = base;
+          base += ring.length / 2;
           var cnt = ring.length / 2;
           for (var e = 0; e < cnt; e++) {
             var e2 = (e + 1) % cnt;
@@ -456,10 +482,11 @@
             if (len < 0.5) continue;
             var nx = -dy / len * band, ny = dx / len * band;
             if (!meta.right) { nx = -nx; ny = -ny; }
-            var z0 = level + LIFT;
+            var z0 = (heights ? heights[ringBase + e] : level) + LIFT;
+            var z1 = (heights ? heights[ringBase + e2] : level) + LIFT;
             surf.push(
-              x0, y0, z0, 0, foam, x1, y1, z0, 0, foam, x1 + nx, y1 + ny, z0, 1, foam,
-              x0, y0, z0, 0, foam, x1 + nx, y1 + ny, z0, 1, foam, x0 + nx, y0 + ny, z0, 1, foam);
+              x0, y0, z0, 0, foam, x1, y1, z1, 0, foam, x1 + nx, y1 + ny, z1, 1, foam,
+              x0, y0, z0, 0, foam, x1 + nx, y1 + ny, z1, 1, foam, x0 + nx, y0 + ny, z0, 1, foam);
           }
         }
       }

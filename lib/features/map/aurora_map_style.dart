@@ -737,13 +737,52 @@ abstract final class AuroraMapStyle {
   ];
 
   /// Roads, rail and trails over the photo, for finding the way with GPS:
-  /// thin and clean, each on a soft dark halo. Trails (OSM path and track:
-  /// footways, hiking paths, forest tracks) are dashed in warm amber, which
+  /// thin and clean, each on a soft dark halo. Trails (OSM paths, bridleways
+  /// and tracks: hiking paths, forest tracks) are dashed in warm amber, which
   /// stands out from green forest, fields and rock.
   static List<Object?> _lineLayers(SceneLighting lighting) {
     final palette = groundPalette(lighting);
     const round = <String, Object?>{'line-cap': 'round', 'line-join': 'round'};
-    final trailClasses = _classes(const <String>['path', 'track']);
+    // Real trails only: OSM paths, bridleways and tracks. Sidewalks,
+    // crossings, cycle lanes and steps (subclass footway, cycleway, …) are
+    // left out: in towns they wove dashed lines along and across every
+    // street, which read like a strange route.
+    const trailClasses = <Object?>[
+      'all',
+      <Object?>[
+        '!=',
+        <Object?>['get', 'brunnel'],
+        'tunnel',
+      ],
+      <Object?>[
+        'any',
+        <Object?>[
+          '==',
+          <Object?>['get', 'class'],
+          'track',
+        ],
+        <Object?>[
+          'all',
+          <Object?>[
+            '==',
+            <Object?>['get', 'class'],
+            'path',
+          ],
+          <Object?>[
+            'in',
+            <Object?>[
+              'coalesce',
+              <Object?>['get', 'subclass'],
+              'path',
+            ],
+            <Object?>[
+              'literal',
+              <String>['path', 'bridleway', 'track'],
+            ],
+          ],
+        ],
+      ],
+    ];
     final roadClasses = _classes(_roadClasses);
     Map<String, Object?> line(
       String id,

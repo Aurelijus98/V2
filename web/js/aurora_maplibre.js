@@ -46,9 +46,9 @@
   /// costs 2–3× the pixels for little visible gain), shadow map and its
   /// reach, trees, photo requests in flight.
   var LIMITS = {
-    high: { pixelRatio: 2, shadowMap: 4096, shadowRadius: 1600, trees: 9000, treeNear: 360, images: 32, waterFps: 60 },
-    mid: { pixelRatio: 2, shadowMap: 2048, shadowRadius: 1000, trees: 3500, treeNear: 200, images: 20, waterFps: 30 },
-    low: { pixelRatio: 1.5, shadowMap: 1024, shadowRadius: 700, trees: 1200, treeNear: 120, images: 12, waterFps: 20 },
+    high: { pixelRatio: 2, shadowMap: 4096, shadowRadius: 1600, trees: 9000, treeNear: 360, images: 32, waterFps: 30 },
+    mid: { pixelRatio: 2, shadowMap: 2048, shadowRadius: 1000, trees: 3500, treeNear: 200, images: 20, waterFps: 24 },
+    low: { pixelRatio: 1.5, shadowMap: 1024, shadowRadius: 700, trees: 1200, treeNear: 120, images: 12, waterFps: 15 },
   };
   var limits = LIMITS[tier];
 
@@ -84,6 +84,9 @@
       AuroraTiles.watch(map, { sources: config.watch, desktop: desktop });
     }
     smoothGestures(map);
+    if (globalThis.AuroraGps) {
+      try { AuroraGps.attach(map); } catch (e) { /* no puck */ }
+    }
     if (globalThis.AuroraShadows) {
       try {
         AuroraShadows.guardCamera(map, { demSource: config.demSource || 'terrain', layerId: SHADOWS });
@@ -258,6 +261,7 @@
       optional('js/aurora_water.js' + BUILD, 'AuroraWater'),
       optional('js/aurora_bathymetry.js' + BUILD, 'AuroraBathymetry'),
       optional('js/aurora_glyphs.js' + BUILD, 'AuroraGlyphs'),
+      optional('js/aurora_gps.js' + BUILD, 'AuroraGps'),
     ]).then(function (loaded) {
       var module = loaded[0];
       try {

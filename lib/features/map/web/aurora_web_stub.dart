@@ -18,5 +18,18 @@ bool mapTilesSettled() => true;
 /// MapLibre Native pauses through the package's `paused`.
 void setMapPaused(bool paused) {}
 
+/// The user puck: not drawn by these helpers on MapLibre Native (the
+/// package's own location layer can take over there).
+bool setGpsLocation(double lat, double lng, double accuracy, double? heading) =>
+    false;
+
+void clearGpsLocation() {}
+
+void setGpsFollow(bool on, {bool withHeading = false}) {}
+
+bool gpsRecenter() => false;
+
+bool listenGpsFollow(void Function(bool following) onChange) => false;
+
 /// Tiles of a flight's destination: MapLibre Native fetches them itself.
 void prefetchDestination(Map<String, Object?> destination) {}

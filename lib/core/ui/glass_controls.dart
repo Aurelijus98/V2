@@ -1,12 +1,11 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Dark frosted glass for the small map controls: a blur of what is behind
-/// (where the renderer can read it back), a translucent dark fill, a hairline
-/// rim and a soft drop shadow. Kept to a few small areas.
+/// Dark glass for the small map controls: a translucent dark gradient, a
+/// hairline rim and a soft drop shadow. No backdrop blur: over the web's
+/// map and HTML overlays it costs whole frames (the app stopped answering).
 class GlassSurface extends StatelessWidget {
   const GlassSurface({super.key, required this.child, required this.radius});
 
@@ -30,20 +29,17 @@ class GlassSurface extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: shape,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: shape,
-              gradient: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xA61A202B), Color(0xB80A0D13)],
-              ),
-              border: Border.all(color: const Color(0x30FFFFFF), width: 0.8),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: shape,
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xCC1B212C), Color(0xDB0A0D13)],
             ),
-            child: child,
+            border: Border.all(color: const Color(0x30FFFFFF), width: 0.8),
           ),
+          child: child,
         ),
       ),
     );

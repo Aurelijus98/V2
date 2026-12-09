@@ -3,6 +3,7 @@ import 'package:aurora_globe/core/geo/geo_point.dart';
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
 import 'package:aurora_globe/features/home/aurora_home_screen.dart';
+import 'package:aurora_globe/features/map/gps/user_location.dart';
 import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
 import 'package:aurora_globe/features/map/map_scene_port.dart';
 import 'package:aurora_globe/features/timeline/timeline_controller.dart';
@@ -32,6 +33,18 @@ class _NoopScene implements MapScenePort {
 
   @override
   void zoomVelocity(double levelsPerSecond) {}
+
+  @override
+  void setUserLocation(UserLocation? location) {}
+
+  @override
+  void setFollowUser(bool follow, {bool withHeading = false}) {}
+
+  @override
+  Future<void> recenter() async {}
+
+  @override
+  ValueListenable<bool> get followingUser => ValueNotifier<bool>(false);
 
   @override
   Future<void> returnToGlobe() async {}

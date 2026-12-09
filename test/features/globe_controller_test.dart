@@ -1,10 +1,12 @@
 import 'package:aurora_globe/core/geo/geo_point.dart';
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
+import 'package:aurora_globe/features/map/gps/user_location.dart';
 import 'package:aurora_globe/features/map/aurora_map_style.dart';
 import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
 import 'package:aurora_globe/features/map/map_scene_port.dart';
 import 'package:aurora_globe/features/timeline/timeline_controller.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -33,6 +35,18 @@ class FakeScene implements MapScenePort {
 
   @override
   void zoomVelocity(double levelsPerSecond) {}
+
+  @override
+  void setUserLocation(UserLocation? location) {}
+
+  @override
+  void setFollowUser(bool follow, {bool withHeading = false}) {}
+
+  @override
+  Future<void> recenter() async {}
+
+  @override
+  ValueListenable<bool> get followingUser => ValueNotifier<bool>(false);
 
   int globeReturns = 0;
 
