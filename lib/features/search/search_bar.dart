@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
+import '../../core/analytics/analytics.dart';
 import '../../../core/async/latest_only_runner.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/aurora_snack.dart';
@@ -125,6 +126,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
   void _onFocusChanged() {
     if (!mounted) return;
     if (!_focus.hasFocus) _keyboardSeen = false;
+    if (_focus.hasFocus) searchAnalytics.focus();
     setState(() {});
     _syncOverlay();
   }
@@ -213,6 +215,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
         client: ref.read(photonClientProvider),
       );
       if (!mounted || query != _controller.text.trim()) return;
+      searchAnalytics.results(query, results.length);
       final autoPick = _pickFirstOnLoad && results.isNotEmpty;
       // Submitted with the field closed: say so when nothing was found (the
       // dropdown that would say it is closed).
@@ -237,6 +240,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
         _snack(AuroraStrings.searchError, icon: Icons.wifi_off_rounded);
       }
       _pickFirstOnLoad = false;
+      searchAnalytics.failed(query);
       setState(() {
         _results = const [];
         _setLoading(false);
@@ -246,6 +250,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
   }
 
   void _pick(PhotonResult result) {
+    searchAnalytics.select(result.name, _results.indexOf(result));
     _debounceTimer?.cancel();
     _pickFirstOnLoad = false;
     _controller.text = result.name;

@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/analytics/runtime.dart';
 import 'core/platform/platform_bootstrap.dart';
 import 'core/theme/app_theme.dart';
 import 'core/timezone_service.dart';
+import 'features/analytics/analytics_scope.dart';
+import 'features/analytics/route_observer.dart';
 import 'features/home/aurora_home_screen.dart';
 import 'features/home/aurora_strings.dart';
 
@@ -19,6 +24,10 @@ Future<void> main() async {
   TimezoneService.initialize();
 
   await bootstrapPlatform();
+
+  // First-party analytics: loads in the background, consent-gated, no-op in
+  // debug builds and tests (see core/analytics).
+  unawaited(AnalyticsRuntime.start());
 
   runApp(const ProviderScope(child: AuroraGlobeApp()));
 }
@@ -39,6 +48,8 @@ class AuroraGlobeApp extends StatelessWidget {
         locale: const Locale('en'),
         supportedLocales: const [Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        navigatorObservers: [AnalyticsRouteObserver()],
+        builder: (context, child) => AnalyticsScope(child: child!),
         home: const AuroraHomeScreen(),
       ),
     );
