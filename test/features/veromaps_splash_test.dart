@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets(
-    'standalone VeroMapsMinimalSplash fires light haptic and calls onComplete after 2.6 s',
+    'standalone VeroMapsMinimalSplash fires light haptic and calls onComplete after 1.4 s',
     (tester) async {
       final haptics = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -36,20 +36,20 @@ void main() {
       expect(find.text('CARTOGRAPHY OF TRUTH'), findsOneWidget);
       expect(completed, isFalse);
 
-      // Mid-way through animation (past 0.38): haptic triggered once, not done yet.
-      await tester.pump(const Duration(milliseconds: 1200));
+      // Mid-way through fast 1.4 s animation (past 0.28): haptic fired once, not done yet.
+      await tester.pump(const Duration(milliseconds: 600));
       expect(haptics, <String>['HapticFeedbackType.lightImpact']);
       expect(completed, isFalse);
 
-      // Finish 2.6 s timeline cleanly.
-      await tester.pump(const Duration(milliseconds: 1500));
+      // Finish 1.4 s timeline cleanly.
+      await tester.pump(const Duration(milliseconds: 900));
       expect(completed, isTrue);
       expect(tester.takeException(), isNull);
     },
   );
 
   testWidgets(
-    'holds cleanly at assembled state while ready == false, then finishes when ready flips true',
+    'holds cleanly while ready == false with live pulse, then finishes swiftly when ready flips true',
     (tester) async {
       var completed = false;
       final readyNotifier = ValueNotifier<bool>(false);
@@ -68,16 +68,16 @@ void main() {
       );
 
       // Run across multiple ambient pulse cycles while globe is still loading:
-      // entrance stays held at 0.86 while the pulsing optical bar stays alive.
-      await tester.pump(const Duration(milliseconds: 2400));
-      await tester.pump(const Duration(milliseconds: 1200));
-      await tester.pump(const Duration(milliseconds: 1200));
+      // entrance stays held at 0.80 while the pulsing optical bar stays alive.
+      await tester.pump(const Duration(milliseconds: 1400));
+      await tester.pump(const Duration(milliseconds: 1150));
+      await tester.pump(const Duration(milliseconds: 1150));
       expect(completed, isFalse);
 
-      // Globe becomes ready: runs exit surge & fade (0.86 -> 1.0 ≈ 364 ms).
+      // Globe becomes ready: runs crisp 280 ms exit surge & dissolve (0.80 -> 1.0).
       readyNotifier.value = true;
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 350));
       expect(completed, isTrue);
       expect(tester.takeException(), isNull);
     },
@@ -95,7 +95,7 @@ void main() {
         ),
       );
 
-      await tester.pump(const Duration(milliseconds: 1800));
+      await tester.pump(const Duration(milliseconds: 1200));
       expect(find.text('WebGL context unavailable'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

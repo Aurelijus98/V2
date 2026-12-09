@@ -8,7 +8,7 @@
     var boot = document.getElementById('boot');
     if (boot) {
       boot.classList.add('gone');
-      setTimeout(function () { boot.remove(); }, 280);
+      setTimeout(function () { boot.remove(); }, 160);
     }
   }
   function showBootError(err) {

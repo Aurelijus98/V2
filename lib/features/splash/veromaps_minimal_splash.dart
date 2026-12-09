@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show BlurStyle, ImageFilter, MaskFilter;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -7,23 +7,25 @@ import 'package:material_ui/material_ui.dart';
 
 /// Full-screen OLED splash & loading screen for VeroMaps (2026 flagship craft).
 ///
-/// Combines Grok / minimal dark spatial physics with rich procedural GPU canvas
-/// lighting (zero extra bitmap assets, 60–120 FPS):
-///  * Living volumetric emerald aurora mist & floating telemetry stardust motes
-///    breathing over pure OLED black.
+/// Zero offscreen `MaskFilter.blur` passes — every volumetric mist wisp, laser
+/// bloom, and pulsing optical plasma wave is synthesized with single-pass GPU
+/// gradients so the boot sequence stays locked at 60–120 FPS on both mobile
+/// Impeller and desktop WebAssembly:
+///  * Fast 1.4 s entrance/lock choreography so launch feels instant & silky.
+///  * Living volumetric emerald aurora mist & floating telemetry motes over
+///    pure OLED black.
 ///  * Precision laser-drawn cartographic grid + magnetic-north compass ticks +
 ///    radar sweep illuminating the 4 corner marks (leaf, sun, 8-point star, snowflake).
 ///  * 3D perspective pitch-in of the two-tone brushed metallic "V" chevron with
-///    bevel highlights, specular light sweep, and breathing emerald bounce light
-///    from the laser apex dot.
+///    bevel highlights, specular light sweep, and breathing emerald bounce light.
 ///  * Continuous dual-ring emerald apex ignition (persistent fine halo +
 ///    living sonar pulse + anamorphic optical streak) paired with native haptic.
 ///  * Optical blur-to-sharp wordmark ("VeroMaps" / "CARTOGRAPHY OF TRUTH") and a
-///    continuous, center-outward pulsing optical plasma loading bar at the bottom.
+///    brisk, center-outward pulsing optical plasma loading bar at the bottom.
 ///
-/// When [ready] is false, the entrance holds gracefully at `0.86` while the
+/// When [ready] is false, the entrance holds gracefully at `0.80` while the
 /// ambient pulse, mist, sonar halo, and bottom plasma bar stay fluidly alive
-/// until the 3D globe finishes loading underneath.
+/// until the 3D globe finishes loading underneath, then dissolves in 280 ms.
 class VeroMapsMinimalSplash extends StatefulWidget {
   const VeroMapsMinimalSplash({
     super.key,
@@ -46,7 +48,7 @@ class VeroMapsMinimalSplash extends StatefulWidget {
 
 class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
     with TickerProviderStateMixin {
-  static const double _holdStop = 0.86;
+  static const double _holdStop = 0.80;
   static const Cubic _expoOut = Cubic(0.16, 1.0, 0.3, 1.0);
 
   late final AnimationController _controller;
@@ -70,18 +72,17 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
   void initState() {
     super.initState();
 
-    // 2.6 s crisp, intentional entrance & exit choreography.
+    // Snappy 1.4 s choreography: instant flagship feel with zero artificial drag.
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2600),
+      duration: const Duration(milliseconds: 1400),
     );
 
-    // Continuous 1.85 s optical heartbeat driving the pulsing loading bar,
-    // breathing aurora mist, sonar apex halo, and floating motes — stays alive
-    // smoothly even while waiting on slow networks or cold WebGL shaders.
+    // Brisk 1.15 s continuous optical heartbeat driving the center-outward
+    // pulsing loading bar, breathing aurora mist, sonar apex halo, and motes.
     _ambientController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1850),
+      duration: const Duration(milliseconds: 1150),
     )..repeat();
 
     _repaintListenable = Listenable.merge(<Listenable>[
@@ -89,55 +90,55 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
       _ambientController,
     ]);
 
-    // 1. Volumetric emerald mist & laser-etched coordinate grid (0.0 -> 0.45)
+    // 1. Volumetric emerald mist & laser-etched coordinate grid (0.0 -> 0.38)
     _gridReveal = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.0, 0.45, curve: Curves.easeOut),
+      curve: const Interval(0.0, 0.38, curve: Curves.easeOut),
     );
 
-    // 1b. Subtle magnetic-north radar sweep illuminating corner emblems (0.04 -> 0.56)
+    // 1b. Magnetic-north radar sweep illuminating corner emblems (0.02 -> 0.48)
     _radarSweep = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.04, 0.56, curve: Curves.easeOutCubic),
+      curve: const Interval(0.02, 0.48, curve: Curves.easeOutCubic),
     );
 
-    // 2. Two brushed-metal "V" facets converge & unfold in 3D perspective (0.05 -> 0.45)
+    // 2. Two brushed-metal "V" facets converge & unfold in 3D perspective (0.03 -> 0.38)
     _vAssemble = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.05, 0.45, curve: _expoOut),
+      curve: const Interval(0.03, 0.38, curve: _expoOut),
     );
 
-    // 3. Emerald laser point ignites at apex with subtle overshoot (0.36 -> 0.58)
-    _dotIgnite = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.36, 0.58, curve: Curves.easeOutBack),
-    );
-
-    // 4. Signature emerald halo ring expands into lock (0.38 -> 0.86)
-    _haloExpand = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.38, 0.86, curve: Curves.easeOutCubic),
-    );
-
-    // 5. Crisp diagonal specular sweep across the metallic "V" (0.40 -> 0.72)
-    _lightSweep = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.40, 0.72, curve: Curves.easeInOutCubic),
-    );
-
-    // 6. Optical blur-to-sharp reveal for "VeroMaps" & tagline (0.35 -> 0.72)
-    _textReveal = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.35, 0.72, curve: _expoOut),
-    );
-
-    // 7. Bottom optical plasma beam unfolds briskly from center (0.08 -> 0.54)
+    // 3. Bottom optical plasma beam opens swiftly from center (0.04 -> 0.36)
     _barReveal = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.08, 0.54, curve: _expoOut),
+      curve: const Interval(0.04, 0.36, curve: _expoOut),
     );
 
-    // 8. Spatial scale-through exit into the live 3D globe (0.86 -> 1.0)
+    // 4. Emerald laser point ignites at apex with subtle overshoot (0.26 -> 0.48)
+    _dotIgnite = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.26, 0.48, curve: Curves.easeOutBack),
+    );
+
+    // 5. Signature emerald halo ring expands into lock (0.28 -> 0.78)
+    _haloExpand = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.28, 0.78, curve: Curves.easeOutCubic),
+    );
+
+    // 6. Crisp diagonal specular sweep across the metallic "V" (0.32 -> 0.64)
+    _lightSweep = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.32, 0.64, curve: Curves.easeInOutCubic),
+    );
+
+    // 7. Optical blur-to-sharp reveal for "VeroMaps" & tagline (0.24 -> 0.58)
+    _textReveal = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.24, 0.58, curve: _expoOut),
+    );
+
+    // 8. Silky 280 ms spatial zoom-through exit into live 3D Earth (0.80 -> 1.0)
     _exitFade = CurvedAnimation(
       parent: _controller,
       curve: const Interval(_holdStop, 1.0, curve: Curves.easeInCubic),
@@ -162,7 +163,7 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
   }
 
   void _onTick() {
-    if (!_hapticFired && _controller.value >= 0.38) {
+    if (!_hapticFired && _controller.value >= 0.28) {
       _hapticFired = true;
       if (!kIsWeb) {
         HapticFeedback.lightImpact();
@@ -200,9 +201,9 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
           final breath = 0.5 + 0.5 * math.sin(pulse * math.pi * 2 - math.pi / 2);
           final exitProgress = _exitFade.value.clamp(0.0, 1.0);
           final exitOpacity = (1.0 - exitProgress).clamp(0.0, 1.0);
-          final exitScale = 1.0 + (exitProgress * 0.07);
+          final exitScale = 1.0 + (exitProgress * 0.06);
           final textProgress = _textReveal.value.clamp(0.0, 1.0);
-          final blurSigma = ((1.0 - textProgress) * 7.5).clamp(0.0, 7.5);
+          final blurSigma = ((1.0 - textProgress) * 4.5).clamp(0.0, 4.5);
           final gridProgress = _gridReveal.value.clamp(0.0, 1.0);
           final assemble = _vAssemble.value.clamp(0.0, 1.0);
           final dotEnergy = _dotIgnite.value.clamp(0.0, 1.0);
@@ -210,7 +211,7 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
           // Subtle 3D spatial pitch-in as the emblem locks into place.
           final logoTransform = Matrix4.identity()
             ..setEntry(3, 2, 0.0014)
-            ..rotateX((1.0 - assemble) * 0.26);
+            ..rotateX((1.0 - assemble) * 0.24);
 
           final glowInnerAlpha = (0.64 + 0.16 * breath).clamp(0.0, 1.0);
           final glowOuterAlpha = (0.44 + 0.18 * breath).clamp(0.0, 1.0);
@@ -218,7 +219,7 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
           final wordmark = Opacity(
             opacity: textProgress,
             child: Transform.translate(
-              offset: Offset(0, (1.0 - textProgress) * 14),
+              offset: Offset(0, (1.0 - textProgress) * 12),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -257,7 +258,7 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
                               Shadow(
                                 color: const Color(0xFF19B86B)
                                     .withValues(alpha: glowOuterAlpha),
-                                blurRadius: 28 + 6 * breath,
+                                blurRadius: 26 + 5 * breath,
                               ),
                             ],
                           ),
@@ -272,7 +273,7 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
                       color: const Color(0xFFA8B5AD).withValues(alpha: 0.84),
                       fontSize: 11.2,
                       fontWeight: FontWeight.w400,
-                      letterSpacing: 3.4 + (1.0 - textProgress) * 3.0,
+                      letterSpacing: 3.4 + (1.0 - textProgress) * 2.6,
                     ),
                   ),
                   if (error != null) ...[
@@ -313,7 +314,7 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
           return Opacity(
             opacity: exitOpacity,
             child: IgnorePointer(
-              ignoring: exitProgress > 0.3,
+              ignoring: exitProgress > 0.25,
               child: Transform.scale(
                 scale: exitScale,
                 child: Material(
@@ -321,46 +322,50 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      // 1. Pure OLED black + living volumetric emerald mist & motes.
-                      CustomPaint(
-                        painter: _EmeraldMistPainter(
-                          progress: gridProgress,
-                          pulse: pulse,
-                          dotEnergy: dotEnergy,
+                      // 1. Pure OLED black + single-pass GPU emerald mist & motes.
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _EmeraldMistPainter(
+                            progress: gridProgress,
+                            pulse: pulse,
+                            dotEnergy: dotEnergy,
+                          ),
                         ),
                       ),
 
-                      // 2. Centered emblem (with subtle 3D spatial pitch) + wordmark.
+                      // 2. Centered emblem (subtle 3D spatial pitch) + wordmark.
                       Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Transform(
-                              alignment: Alignment.center,
-                              transform: logoTransform,
-                              child: SizedBox(
-                                width: 300,
-                                height: 300,
-                                child: CustomPaint(
-                                  painter: _VeroMapsExactLogoPainter(
-                                    gridProgress: gridProgress,
-                                    radarProgress:
-                                        _radarSweep.value.clamp(0.0, 1.0),
-                                    assembleProgress: assemble,
-                                    sweepProgress:
-                                        _lightSweep.value.clamp(0.0, 1.0),
-                                    dotProgress: _dotIgnite.value,
-                                    haloProgress:
-                                        _haloExpand.value.clamp(0.0, 1.0),
-                                    ambientPulse: pulse,
-                                    holding:
-                                        !widget.ready && _controller.value >= _holdStop - 0.01,
+                            RepaintBoundary(
+                              child: Transform(
+                                alignment: Alignment.center,
+                                transform: logoTransform,
+                                child: SizedBox(
+                                  width: 300,
+                                  height: 300,
+                                  child: CustomPaint(
+                                    painter: _VeroMapsExactLogoPainter(
+                                      gridProgress: gridProgress,
+                                      radarProgress:
+                                          _radarSweep.value.clamp(0.0, 1.0),
+                                      assembleProgress: assemble,
+                                      sweepProgress:
+                                          _lightSweep.value.clamp(0.0, 1.0),
+                                      dotProgress: _dotIgnite.value,
+                                      haloProgress:
+                                          _haloExpand.value.clamp(0.0, 1.0),
+                                      ambientPulse: pulse,
+                                      holding: !widget.ready &&
+                                          _controller.value >= _holdStop - 0.01,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                             const SizedBox(height: 6),
-                            if (blurSigma > 0.05)
+                            if (blurSigma > 0.1)
                               ImageFiltered(
                                 imageFilter: ImageFilter.blur(
                                   sigmaX: blurSigma,
@@ -374,7 +379,7 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
                         ),
                       ),
 
-                      // 3. Living optical emerald plasma loading bar at the bottom.
+                      // 3. Zero-blur pulsing optical emerald plasma loading bar.
                       Positioned(
                         left: 32,
                         right: 32,
@@ -382,15 +387,17 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
                         child: Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 340),
-                            child: SizedBox(
-                              width: double.infinity,
-                              height: 44,
-                              child: CustomPaint(
-                                painter: _OpticalEnergyBarPainter(
-                                  reveal: _barReveal.value.clamp(0.0, 1.0),
-                                  pulse: pulse,
-                                  exitSurge: exitProgress,
-                                  hasError: error != null,
+                            child: RepaintBoundary(
+                              child: SizedBox(
+                                width: double.infinity,
+                                height: 44,
+                                child: CustomPaint(
+                                  painter: _OpticalEnergyBarPainter(
+                                    reveal: _barReveal.value.clamp(0.0, 1.0),
+                                    pulse: pulse,
+                                    exitSurge: exitProgress,
+                                    hasError: error != null,
+                                  ),
                                 ),
                               ),
                             ),
@@ -409,8 +416,8 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
   }
 }
 
-/// Volumetric emerald aurora mist + subtle floating telemetry dust motes
-/// breathing over pure OLED black (edges always remain pure #000000).
+/// Pure single-pass GPU volumetric emerald aurora mist + floating telemetry
+/// dust motes over pure OLED black (zero offscreen Gaussian blur passes).
 class _EmeraldMistPainter extends CustomPainter {
   const _EmeraldMistPainter({
     required this.progress,
@@ -453,15 +460,16 @@ class _EmeraldMistPainter extends CustomPainter {
       ..shader = RadialGradient(
         colors: [
           const Color(0xFF0E4728)
-              .withValues(alpha: (0.48 + 0.10 * breath) * progress),
-          const Color(0xFF062313).withValues(alpha: 0.26 * progress),
-          Colors.black.withValues(alpha: 0.0),
+              .withValues(alpha: ((0.46 + 0.10 * breath) * progress).clamp(0.0, 1.0)),
+          const Color(0xFF062313)
+              .withValues(alpha: (0.24 * progress).clamp(0.0, 1.0)),
+          Colors.transparent,
         ],
         stops: const [0.0, 0.54, 1.0],
       ).createShader(coreRect);
     canvas.drawCircle(Offset(cx, cy), coreR, corePaint);
 
-    // 4 layered organic smoky aurora wisps drifting smoothly around the emblem.
+    // 4 smooth Gaussian-bell RadialGradient aurora wisps (0 offscreen blurs).
     void drawEllipticalWisp({
       required double dx,
       required double dy,
@@ -471,53 +479,62 @@ class _EmeraldMistPainter extends CustomPainter {
       required Color color,
       required double alpha,
     }) {
+      if (rx <= 1.0) return;
+      final a = (alpha * progress).clamp(0.0, 1.0);
       canvas
         ..save()
         ..translate(cx + dx, cy + dy)
         ..rotate(tilt)
         ..scale(1.0, ry / rx);
       final paint = Paint()
-        ..color = color.withValues(alpha: (alpha * progress).clamp(0.0, 1.0))
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, rx * 0.55);
-      canvas.drawCircle(Offset.zero, rx * 0.55, paint);
+        ..shader = RadialGradient(
+          colors: [
+            color.withValues(alpha: a),
+            color.withValues(alpha: a * 0.54),
+            color.withValues(alpha: a * 0.14),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.32, 0.66, 1.0],
+        ).createShader(Rect.fromCircle(center: Offset.zero, radius: rx));
+      canvas.drawCircle(Offset.zero, rx, paint);
       canvas.restore();
     }
 
     drawEllipticalWisp(
       dx: -rBase * 0.28 + math.cos(angle) * 12,
       dy: rBase * 0.10 + math.sin(angle) * 8,
-      rx: rBase * 0.46,
-      ry: rBase * 0.30,
+      rx: rBase * 0.52,
+      ry: rBase * 0.34,
       tilt: -0.45,
       color: const Color(0xFF156B3E),
-      alpha: 0.24 + 0.05 * breath,
+      alpha: 0.28 + 0.06 * breath,
     );
     drawEllipticalWisp(
       dx: rBase * 0.28 + math.sin(angle) * 12,
       dy: -rBase * 0.12 + math.cos(angle) * 8,
-      rx: rBase * 0.42,
-      ry: rBase * 0.28,
+      rx: rBase * 0.48,
+      ry: rBase * 0.31,
       tilt: 0.52,
       color: const Color(0xFF115834),
-      alpha: 0.22 + 0.05 * breath,
+      alpha: 0.26 + 0.06 * breath,
     );
     drawEllipticalWisp(
       dx: -rBase * 0.10 + math.sin(angle) * 8,
       dy: -rBase * 0.26 + math.cos(angle) * 6,
-      rx: rBase * 0.34,
-      ry: rBase * 0.22,
+      rx: rBase * 0.40,
+      ry: rBase * 0.26,
       tilt: 0.18,
       color: const Color(0xFF0F4D2D),
-      alpha: 0.18,
+      alpha: 0.20,
     );
     drawEllipticalWisp(
       dx: math.sin(angle) * 7,
       dy: rBase * 0.25 - dotEnergy * 8,
-      rx: rBase * (0.34 + 0.06 * breath),
-      ry: rBase * (0.24 + 0.04 * breath),
+      rx: rBase * (0.40 + 0.06 * breath),
+      ry: rBase * (0.28 + 0.04 * breath),
       tilt: 0.0,
       color: const Color(0xFF19C872),
-      alpha: 0.10 + (0.09 + 0.04 * breath) * dotEnergy,
+      alpha: 0.12 + (0.10 + 0.05 * breath) * dotEnergy,
     );
 
     // Subtle rising coordinate dust motes inside the nebula field.
@@ -551,16 +568,8 @@ class _StardustMote {
   final double alpha;
 }
 
-/// Continuous, center-outward pulsing optical plasma loading bar.
-///
-/// Drawn entirely on a custom GPU canvas with elliptical feathered glows
-/// (never a boxy rectangular Container/BoxShadow):
-///  1. Breathing elliptical atmospheric floor aura.
-///  2. Hairline precision cartographic track + faint coordinate end-ticks.
-///  3. Needle-tapered emerald plasma core filament.
-///  4. Twin staggered energy waves launching symmetrically center -> left/right.
-///  5. Synced anamorphic lens-flare heartbeat core at exact center.
-///  6. Confirmation light surge as the splash dissolves into the 3D globe.
+/// Pure single-pass GPU optical plasma loading bar with continuous, silky
+/// center-outward heartbeat waves (zero `MaskFilter.blur`, zero box edges).
 class _OpticalEnergyBarPainter extends CustomPainter {
   const _OpticalEnergyBarPainter({
     required this.reveal,
@@ -596,23 +605,23 @@ class _OpticalEnergyBarPainter extends CustomPainter {
     final breath = 0.5 + 0.5 * math.sin(pulse * math.pi * 2 - math.pi / 2);
     final surge = math.sin(exitSurge * math.pi).clamp(0.0, 1.0);
     final intensity =
-        (reveal * (0.78 + 0.22 * breath + 0.36 * surge)).clamp(0.0, 1.3);
+        (reveal * (0.78 + 0.22 * breath + 0.38 * surge)).clamp(0.0, 1.3);
 
-    // --- 1. WIDE ELLIPTICAL VOLUMETRIC FLOOR AURA (ZERO BOX EDGES) ---
-    final auraRx = halfSpan * (0.88 + 0.14 * breath + 0.12 * surge);
+    // --- 1. WIDE ELLIPTICAL VOLUMETRIC FLOOR AURA ---
+    final auraRx = halfSpan * (0.90 + 0.14 * breath + 0.14 * surge);
     if (auraRx > 1.0) {
       canvas
         ..save()
         ..translate(cx, cy)
-        ..scale(1.0, 0.18);
+        ..scale(1.0, 0.17);
       final auraPaint = Paint()
         ..shader = RadialGradient(
           colors: [
-            primaryGlow.withValues(alpha: (0.36 * intensity).clamp(0.0, 0.55)),
-            midGlow.withValues(alpha: (0.14 * intensity).clamp(0.0, 0.30)),
+            primaryGlow.withValues(alpha: (0.38 * intensity).clamp(0.0, 0.58)),
+            midGlow.withValues(alpha: (0.16 * intensity).clamp(0.0, 0.34)),
             Colors.transparent,
           ],
-          stops: const [0.0, 0.45, 1.0],
+          stops: const [0.0, 0.46, 1.0],
         ).createShader(Rect.fromCircle(center: Offset.zero, radius: auraRx));
       canvas.drawCircle(Offset.zero, auraRx, auraPaint);
       canvas.restore();
@@ -624,9 +633,9 @@ class _OpticalEnergyBarPainter extends CustomPainter {
       ..shader = LinearGradient(
         colors: [
           Colors.transparent,
-          trackColor.withValues(alpha: 0.42 * reveal),
-          midGlow.withValues(alpha: 0.48 * reveal),
-          trackColor.withValues(alpha: 0.42 * reveal),
+          trackColor.withValues(alpha: (0.42 * reveal).clamp(0.0, 1.0)),
+          midGlow.withValues(alpha: (0.50 * reveal).clamp(0.0, 1.0)),
+          trackColor.withValues(alpha: (0.42 * reveal).clamp(0.0, 1.0)),
           Colors.transparent,
         ],
         stops: const [0.0, 0.18, 0.5, 0.82, 1.0],
@@ -654,8 +663,26 @@ class _OpticalEnergyBarPainter extends CustomPainter {
       tickPaint,
     );
 
-    // --- 3. TAPERED NEEDLE-TIPPED PLASMA FILAMENT ---
-    final coreHalfH = 1.15 + 0.40 * breath + 0.45 * surge;
+    // --- 3. TAPERED NEEDLE-TIPPED PLASMA FILAMENT + TIGHT SHEATH ---
+    if (halfSpan > 1.0) {
+      canvas
+        ..save()
+        ..translate(cx, cy)
+        ..scale(1.0, 0.055);
+      final sheathPaint = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            primaryGlow.withValues(alpha: (0.62 * intensity).clamp(0.0, 0.85)),
+            midGlow.withValues(alpha: (0.28 * intensity).clamp(0.0, 0.50)),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.45, 1.0],
+        ).createShader(Rect.fromCircle(center: Offset.zero, radius: halfSpan));
+      canvas.drawCircle(Offset.zero, halfSpan, sheathPaint);
+      canvas.restore();
+    }
+
+    final coreHalfH = 1.15 + 0.42 * breath + 0.48 * surge;
     final filament = Path()
       ..moveTo(cx - halfSpan, cy)
       ..quadraticBezierTo(cx, cy - coreHalfH, cx + halfSpan, cy)
@@ -669,32 +696,16 @@ class _OpticalEnergyBarPainter extends CustomPainter {
       cy + coreHalfH * 2,
     );
 
-    // Soft glowing emerald sheath hugging the tapered filament.
-    final sheathPaint = Paint()
-      ..shader = LinearGradient(
-        colors: [
-          Colors.transparent,
-          midGlow.withValues(alpha: (0.34 * intensity).clamp(0.0, 1.0)),
-          primaryGlow.withValues(alpha: (0.64 * intensity).clamp(0.0, 1.0)),
-          midGlow.withValues(alpha: (0.34 * intensity).clamp(0.0, 1.0)),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.20, 0.5, 0.80, 1.0],
-      ).createShader(beamRect)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6.0);
-    canvas.drawPath(filament, sheathPaint);
-
-    // Sleek resting plasma filament (leaves headroom for the bright pulse waves).
     final corePaint = Paint()
       ..shader = LinearGradient(
         colors: [
           Colors.transparent,
           midGlow.withValues(alpha: (0.28 * intensity).clamp(0.0, 1.0)),
-          primaryGlow.withValues(alpha: (0.64 * intensity).clamp(0.0, 1.0)),
+          primaryGlow.withValues(alpha: (0.62 * intensity).clamp(0.0, 1.0)),
           hotMint.withValues(alpha: (0.76 * intensity).clamp(0.0, 1.0)),
-          Colors.white.withValues(alpha: (0.82 * intensity).clamp(0.0, 1.0)),
+          Colors.white.withValues(alpha: (0.84 * intensity).clamp(0.0, 1.0)),
           hotMint.withValues(alpha: (0.76 * intensity).clamp(0.0, 1.0)),
-          primaryGlow.withValues(alpha: (0.64 * intensity).clamp(0.0, 1.0)),
+          primaryGlow.withValues(alpha: (0.62 * intensity).clamp(0.0, 1.0)),
           midGlow.withValues(alpha: (0.28 * intensity).clamp(0.0, 1.0)),
           Colors.transparent,
         ],
@@ -713,30 +724,28 @@ class _OpticalEnergyBarPainter extends CustomPainter {
         if (env <= 0.01) continue;
 
         final dist = eased * halfSpan * 0.94;
-        final packetHalfW = 18.0 + eased * 24.0;
+        final packetHalfW = 19.0 + eased * 25.0;
 
         for (final sign in const <double>[-1.0, 1.0]) {
           final px = cx + sign * dist;
-          final pRect = Rect.fromCenter(
-            center: Offset(px, cy),
-            width: packetHalfW * 2,
-            height: 6.2,
-          );
 
-          // Velvety emerald plasma wake.
+          // Elliptical GPU plasma halo wake (zero blur passes).
+          final haloR = packetHalfW * 1.15;
+          canvas
+            ..save()
+            ..translate(px, cy)
+            ..scale(1.0, 0.24);
           final wakePaint = Paint()
-            ..shader = LinearGradient(
+            ..shader = RadialGradient(
               colors: [
-                Colors.transparent,
-                primaryGlow.withValues(alpha: (0.86 * env).clamp(0.0, 1.0)),
+                primaryGlow.withValues(alpha: (0.80 * env).clamp(0.0, 1.0)),
+                midGlow.withValues(alpha: (0.34 * env).clamp(0.0, 1.0)),
                 Colors.transparent,
               ],
-            ).createShader(pRect)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6.5);
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(pRect, const Radius.circular(3.5)),
-            wakePaint,
-          );
+              stops: const [0.0, 0.42, 1.0],
+            ).createShader(Rect.fromCircle(center: Offset.zero, radius: haloR));
+          canvas.drawCircle(Offset.zero, haloR, wakePaint);
+          canvas.restore();
 
           // Crisp white-mint photon ridge inside the pulse wave.
           final ridgeRect = Rect.fromCenter(
@@ -764,31 +773,38 @@ class _OpticalEnergyBarPainter extends CustomPainter {
     }
 
     // --- 5. CENTRAL OPTICAL HEARTBEAT NODE (ANAMORPHIC FLARE CORE) ---
-    // Peaks smoothly right as each twin energy wave launches from center (2x/cycle).
     final beat = 0.5 + 0.5 * math.cos((pulse * 2.0 - 0.08) * math.pi * 2);
     final flareEnergy =
         ((0.46 + 0.54 * beat + 0.45 * surge) * reveal).clamp(0.0, 1.25);
 
-    // Tight emerald optical halo around focal point.
+    // Optical emerald focal bloom (single-pass RadialGradient).
+    final bloomR = 14.0 + 7.0 * beat + 7.0 * surge;
     final centerBloom = Paint()
-      ..color = primaryGlow.withValues(alpha: (0.65 * flareEnergy).clamp(0.0, 1.0))
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8.0);
-    canvas.drawCircle(Offset(cx, cy), 4.6 + 2.6 * beat + 2.5 * surge, centerBloom);
+      ..shader = RadialGradient(
+        colors: [
+          Colors.white.withValues(alpha: (0.85 * flareEnergy).clamp(0.0, 1.0)),
+          hotMint.withValues(alpha: (0.62 * flareEnergy).clamp(0.0, 1.0)),
+          primaryGlow.withValues(alpha: (0.34 * flareEnergy).clamp(0.0, 1.0)),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.22, 0.52, 1.0],
+      ).createShader(Rect.fromCircle(center: Offset(cx, cy), radius: bloomR));
+    canvas.drawCircle(Offset(cx, cy), bloomR, centerBloom);
 
     // Razor-sharp horizontal hot-white anamorphic streak at center.
-    final streakHalfW = 20.0 + 20.0 * beat + 26.0 * surge;
+    final streakHalfW = 20.0 + 22.0 * beat + 28.0 * surge;
     final streakRect = Rect.fromCenter(
       center: Offset(cx, cy),
       width: streakHalfW * 2,
-      height: 2.0 + 0.6 * beat,
+      height: 2.0 + 0.65 * beat,
     );
     final streakPaint = Paint()
       ..shader = LinearGradient(
         colors: [
           Colors.transparent,
-          hotMint.withValues(alpha: (0.75 * flareEnergy).clamp(0.0, 1.0)),
+          hotMint.withValues(alpha: (0.76 * flareEnergy).clamp(0.0, 1.0)),
           Colors.white.withValues(alpha: (0.98 * flareEnergy).clamp(0.0, 1.0)),
-          hotMint.withValues(alpha: (0.75 * flareEnergy).clamp(0.0, 1.0)),
+          hotMint.withValues(alpha: (0.76 * flareEnergy).clamp(0.0, 1.0)),
           Colors.transparent,
         ],
         stops: const [0.0, 0.25, 0.5, 0.75, 1.0],
@@ -799,7 +815,7 @@ class _OpticalEnergyBarPainter extends CustomPainter {
     );
 
     // Whisper-subtle vertical star-glint hairline through exact optical center.
-    final vGlintHalf = 4.5 + 3.2 * beat + 2.0 * surge;
+    final vGlintHalf = 4.5 + 3.4 * beat + 2.0 * surge;
     final vGlintRect = Rect.fromLTRB(
       cx - 0.6,
       cy - vGlintHalf,
@@ -836,7 +852,7 @@ class _OpticalEnergyBarPainter extends CustomPainter {
 /// north compass ticks & dial lock, 4 corner emblems (leaf, sun, 8-point star,
 /// snowflake), two-tone brushed metallic "V" chevron with specular edge bevels
 /// & breathing emerald bounce light, light sweep, and living dual-ring emerald
-/// laser apex point with anamorphic streak.
+/// laser apex point with pure GPU radial optics.
 class _VeroMapsExactLogoPainter extends CustomPainter {
   const _VeroMapsExactLogoPainter({
     required this.gridProgress,
@@ -988,13 +1004,14 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
         if (a <= 0.01) return;
         final stroke = Paint()
           ..color = const Color(0xFF2E8B5C)
-              .withValues(alpha: (0.48 + 0.08 * breath) * a)
+              .withValues(alpha: ((0.48 + 0.08 * breath) * a).clamp(0.0, 1.0))
           ..style = PaintingStyle.stroke
           ..strokeWidth = 0.95
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round;
         final fill = Paint()
-          ..color = const Color(0xFF2E8B5C).withValues(alpha: 0.18 * a)
+          ..color = const Color(0xFF2E8B5C)
+              .withValues(alpha: (0.18 * a).clamp(0.0, 1.0))
           ..style = PaintingStyle.fill;
         draw(stroke, fill);
       }
@@ -1038,17 +1055,20 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
       ..lineTo(bottomTip.dx + 1.2, bottomTip.dy)
       ..close();
 
-    // Soft elevation drop shadow beneath the chevron.
+    // Soft zero-blur radial ambient occlusion shadow beneath the chevron.
     if (assembleProgress > 0.05) {
+      final shadowCenter = Offset(w * 0.5, h * 0.55 + yOffset);
+      final shadowR = w * 0.34;
       final shadowPaint = Paint()
-        ..color = Colors.black.withValues(alpha: 0.64 * assembleProgress)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14);
-      canvas
-        ..save()
-        ..translate(0, 7)
-        ..drawPath(leftPath, shadowPaint)
-        ..drawPath(rightPath, shadowPaint)
-        ..restore();
+        ..shader = RadialGradient(
+          colors: [
+            Colors.black.withValues(alpha: (0.52 * assembleProgress).clamp(0.0, 1.0)),
+            Colors.black.withValues(alpha: (0.20 * assembleProgress).clamp(0.0, 1.0)),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ).createShader(Rect.fromCircle(center: shadowCenter, radius: shadowR));
+      canvas.drawCircle(shadowCenter, shadowR, shadowPaint);
     }
 
     // Left facet (sage brushed titanium).
@@ -1159,7 +1179,7 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
     // --- 3. METALLIC SPECULAR LIGHT SWEEP (ENTRY + GENTLE HOLD SHIMMER) ---
     final activeSweep = sweepProgress > 0.0 && sweepProgress < 1.0
         ? sweepProgress
-        : (holding && ambientPulse < 0.42 ? ambientPulse / 0.42 : 0.0);
+        : (holding && ambientPulse < 0.46 ? ambientPulse / 0.46 : 0.0);
     if (activeSweep > 0.0 && activeSweep < 1.0) {
       final isInitial = sweepProgress > 0.0 && sweepProgress < 1.0;
       final peakAlpha = isInitial ? 0.54 : 0.24;
@@ -1182,23 +1202,23 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
       canvas.restore();
     }
 
-    // --- 4. LIVING DUAL-RING EMERALD LASER APEX + ANAMORPHIC STREAK ---
+    // --- 4. LIVING DUAL-RING EMERALD LASER APEX + PURE GPU OPTICS ---
     if (dotProgress > 0.0) {
       final dotScale = dotProgress.clamp(0.0, 1.25);
       final dotAlpha = dotProgress.clamp(0.0, 1.0);
 
-      // Persistent signature fine emerald halo circle around the apex (gently breathing).
+      // Persistent signature fine emerald halo circle around the apex.
       final settledHaloR =
-          11.0 + math.min(1.0, haloProgress * 1.6) * 14.0 + breath * 1.2;
+          11.0 + math.min(1.0, haloProgress * 1.6) * 14.0 + breath * 1.3;
       final settledHaloPaint = Paint()
         ..color = const Color(0xFF19E67A)
-            .withValues(alpha: ((0.30 + 0.12 * breath) * dotAlpha).clamp(0.0, 1.0))
+            .withValues(alpha: ((0.30 + 0.14 * breath) * dotAlpha).clamp(0.0, 1.0))
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.1;
       canvas.drawCircle(bottomTip, settledHaloR, settledHaloPaint);
 
       // Continuous subtle sonar pulse ring synced to the bottom bar heartbeat.
-      if (haloProgress > 0.15) {
+      if (haloProgress > 0.12) {
         final sonarP = 1.0 - math.pow(1.0 - ambientPulse, 2.2).toDouble();
         final sonarR = 11.0 + sonarP * 38.0;
         final sonarFadeIn = (ambientPulse / 0.12).clamp(0.0, 1.0);
@@ -1213,29 +1233,29 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
         }
       }
 
-      // Wide atmospheric emerald bloom + tight laser glow (breathing).
-      final wideGlow = Paint()
-        ..color = const Color(0xFF19B86B)
-            .withValues(alpha: ((0.42 + 0.14 * breath) * dotAlpha).clamp(0.0, 1.0))
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 20);
-      canvas.drawCircle(
-        bottomTip,
-        (13.0 + 2.2 * breath) * dotScale,
-        wideGlow,
-      );
-
-      final tightGlow = Paint()
-        ..color = const Color(0xFF19E67A)
-            .withValues(alpha: ((0.82 + 0.14 * breath) * dotAlpha).clamp(0.0, 1.0))
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
-      canvas.drawCircle(
-        bottomTip,
-        (6.8 + 1.0 * breath) * dotScale,
-        tightGlow,
-      );
+      // Single-pass inverse-square optical laser bloom (zero blur passes).
+      final opticalBloomR = (34.0 + 7.0 * breath) * dotScale;
+      if (opticalBloomR > 1.0) {
+        final bloomPaint = Paint()
+          ..shader = RadialGradient(
+            colors: [
+              const Color(0xFF86EFAC)
+                  .withValues(alpha: ((0.88 + 0.10 * breath) * dotAlpha).clamp(0.0, 1.0)),
+              const Color(0xFF19E67A)
+                  .withValues(alpha: ((0.64 + 0.14 * breath) * dotAlpha).clamp(0.0, 1.0)),
+              const Color(0xFF19B86B)
+                  .withValues(alpha: ((0.24 + 0.08 * breath) * dotAlpha).clamp(0.0, 1.0)),
+              Colors.transparent,
+            ],
+            stops: const [0.0, 0.22, 0.54, 1.0],
+          ).createShader(
+            Rect.fromCircle(center: bottomTip, radius: opticalBloomR),
+          );
+        canvas.drawCircle(bottomTip, opticalBloomR, bloomPaint);
+      }
 
       // Razor-thin horizontal anamorphic optical streak across the laser point.
-      final flareW = (44.0 + 16.0 * breath) * dotScale;
+      final flareW = (44.0 + 18.0 * breath) * dotScale;
       final flareRect = Rect.fromCenter(
         center: bottomTip,
         width: flareW,
@@ -1245,9 +1265,9 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
         ..shader = LinearGradient(
           colors: [
             Colors.transparent,
-            const Color(0xFF19E67A).withValues(alpha: 0.55 * dotAlpha),
-            Colors.white.withValues(alpha: 0.90 * dotAlpha),
-            const Color(0xFF19E67A).withValues(alpha: 0.55 * dotAlpha),
+            const Color(0xFF19E67A).withValues(alpha: 0.58 * dotAlpha),
+            Colors.white.withValues(alpha: 0.92 * dotAlpha),
+            const Color(0xFF19E67A).withValues(alpha: 0.58 * dotAlpha),
             Colors.transparent,
           ],
           stops: const [0.0, 0.28, 0.5, 0.72, 1.0],
