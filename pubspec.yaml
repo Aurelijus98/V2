@@ -45,6 +45,9 @@ dependencies:
 
   # The user's own pins and parked car, kept on the device (web: localStorage).
   shared_preferences: ^2.5.6
+  dio: ^5.11.1
+  flutter_secure_storage: ^11.2.0
+  google_sign_in: ^7.2.0
 
 dev_dependencies:
   flutter_test:

@@ -13,6 +13,7 @@ import '../../core/ui/aurora_snack.dart';
 import '../../core/ui/swipe_dismiss_sheet.dart';
 import '../timeline/timeline_controller.dart';
 import 'my_places.dart';
+import '../auth/state/auth_controller.dart';
 
 /// Tile colours of the menus.
 abstract final class MenuColors {
@@ -348,7 +349,14 @@ Future<void> showAddMenu(BuildContext context, WidgetRef ref) {
             title: 'Add Spot',
             subtitle: 'Discover a public place with photos',
             badge: 'Soon',
-            onTap: () => then(() => AuroraSnack.show(messenger, _soonSpot)),
+            // Protected action: guests get the sign-in sheet first.
+            onTap: () => then(
+              () => requireAuth(
+                messenger,
+                () => AuroraSnack.show(messenger, _soonSpot),
+                reason: 'Sign in to add spots to the map.',
+              ),
+            ),
           ),
           MenuTile(
             icon: Icons.push_pin_rounded,
