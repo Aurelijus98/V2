@@ -9,10 +9,13 @@ import 'package:maplibre/maplibre.dart';
 
 import '../../core/geo/geo_point.dart';
 import '../../core/sun_calculator.dart';
+import '../places/my_places.dart';
+import '../search/search_pin.dart';
 import 'aurora_map_style.dart';
 import 'lighting/night_overlay.dart';
 import 'lighting/scene_lighting.dart';
 import 'space/globe_camera.dart';
+import 'two_finger_tilt.dart';
 import 'web/aurora_web.dart';
 
 /// Unified street-level & 3D city renderer powered by the official `maplibre`
@@ -51,6 +54,22 @@ class MapLibreCloseupController {
 
   MapController? _controller;
   StyleController? _style;
+
+  /// True while two fingers tilt (or are being judged): the map then holds
+  /// its own two-finger pan and zoom (see [TwoFingerTilt]).
+  final ValueNotifier<bool> twoFingerHold = ValueNotifier<bool>(false);
+
+  /// Two-finger tilt: pitch by [degrees] at once.
+  void pitchBy(double degrees) {
+    final controller = _controller;
+    if (controller == null || _disposed) return;
+    final cam = controller.camera ?? controller.getCamera();
+    final cap = math.max(pitchCap(cam.zoom), math.min(cam.pitch, maxPitch));
+    final pitch = (cam.pitch + degrees).clamp(0.0, cap).toDouble();
+    if (pitch == cam.pitch) return;
+    unawaited(controller.moveCamera(CameraUpdate.position(pitch: pitch)));
+  }
+
   Timer? _coverTimer;
   Timer? _lightingTimer;
 
@@ -436,6 +455,9 @@ class MapLibreCloseupController {
     final controller = _controller;
     if (controller == null || !active.value || _disposed) return;
     _flying = true;
+    final duration = continuing
+        ? null
+        : _flightDuration(controller, target, zoom);
     try {
       await controller.animateCamera(
         CameraUpdate.position(
@@ -452,9 +474,9 @@ class MapLibreCloseupController {
                 duration: Duration(milliseconds: 3200),
                 curve: Cubic(0.22, 1, 0.36, 1),
               )
-            : const CameraAnimation.fly(
-                speed: 1.0,
-                curve: Cubic(0.45, 0.05, 0.12, 1),
+            : CameraAnimation.fly(
+                duration: duration,
+                curve: const Cubic(0.42, 0, 0.18, 1),
               ),
       );
     } finally {
@@ -462,16 +484,53 @@ class MapLibreCloseupController {
     }
   }
 
-  /// Auto-tilt for the app's own zoom (buttons, hold, keys): towards the
-  /// street the camera tips forward a little (up to 38° between z11.5 and
-  /// z16.5), back out it levels. Relative, so a tilt the user chose stays.
+  /// City to city: a flight timed by how far it goes (MapLibre's fly
+  /// arcs out and back in on its own), about 1.1 s next door, 2 s across a
+  /// city, 3 s to the next region and at most 4.2 s.
+  static Duration flightDuration(double km, double zoomChange) {
+    final ms = 800 + 340 * math.log(1 + km) / math.ln2 + 60 * zoomChange.abs();
+    return Duration(milliseconds: ms.clamp(700, 4200).round());
+  }
+
+  Duration _flightDuration(
+    MapController controller,
+    GeoPoint target,
+    double zoom,
+  ) {
+    try {
+      final cam = controller.camera ?? controller.getCamera();
+      final from = GeoPoint(cam.center.lat, cam.center.lon);
+      return flightDuration(searchDistanceKm(from, target), zoom - cam.zoom);
+    } catch (_) {
+      return const Duration(milliseconds: 2200);
+    }
+  }
+
+  /// The most tilt allowed at MapLibre [zoom]: all of [maxPitch] from z15,
+  /// easing to flat by z8 (web/js/aurora_maplibre.js clamps every camera
+  /// write to the same curve, so zooming out levels the view smoothly).
+  static double pitchCap(double zoom) {
+    final t = ((zoom - 8) / 7).clamp(0.0, 1.0);
+    return maxPitch * t * t * (3 - 2 * t);
+  }
+
+  /// Auto-level for the app's own zoom (buttons, hold, keys): back out the
+  /// camera levels (down from 38° between z16.5 and z11.5, and never above
+  /// [pitchCap]); zooming in keeps the tilt the user chose and never adds
+  /// any.
   static double _autoTilt(double zoom) {
     final t = ((zoom - 11.5) / 5).clamp(0.0, 1.0);
     return 38 * t * t * (3 - 2 * t);
   }
 
+  @visibleForTesting
+  static double tiltFor(double pitch, double fromZoom, double toZoom) {
+    final level = math.min(0.0, _autoTilt(toZoom) - _autoTilt(fromZoom));
+    return (pitch + level).clamp(0.0, pitchCap(toZoom)).toDouble();
+  }
+
   double _tiltFor(double pitch, double fromZoom, double toZoom) =>
-      (pitch + _autoTilt(toZoom) - _autoTilt(fromZoom)).clamp(0.0, maxPitch);
+      tiltFor(pitch, fromZoom, toZoom);
 
   void zoomBy(double delta) {
     final controller = _controller;
@@ -699,6 +758,7 @@ class MapLibreCloseupController {
             for (final id in const <String>[
               AuroraMapStyle.streetNames,
               AuroraMapStyle.roadNamesMid,
+              AuroraMapStyle.houseNumbers,
             ]) {
               final names = style.layers[id];
               if (names is SymbolStyleLayer) {
@@ -826,6 +886,7 @@ class MapLibreCloseupController {
         for (final id in const <String>[
           AuroraMapStyle.streetNames,
           AuroraMapStyle.roadNamesMid,
+          AuroraMapStyle.houseNumbers,
         ]) {
           final names = style.layers[id];
           if (names is SymbolStyleLayer) {
@@ -950,6 +1011,7 @@ class MapLibreCloseupController {
     active.dispose();
     covered.dispose();
     paused.dispose();
+    twoFingerHold.dispose();
     _styleJson.dispose();
   }
 }
@@ -988,38 +1050,116 @@ class MapLibreCloseupView extends StatelessWidget {
               ),
             );
           },
-          child: ValueListenableBuilder<bool>(
-            valueListenable: controller.paused,
-            builder: (context, isPaused, _) => MapLibreMap(
-              paused: isPaused,
-              options: MapOptions(
-                style: MapStyle.json(styleJson),
-                initCamera: CameraUpdate.position(
-                  center: Geographic(
-                    lon: initialCamera.center.longitude,
-                    lat: lat,
+          child: _withTilt(
+            ValueListenableBuilder<bool>(
+              valueListenable: controller.paused,
+              builder: (context, isPaused, _) => ValueListenableBuilder<bool>(
+                valueListenable: controller.twoFingerHold,
+                builder: (context, hold, _) => MapLibreMap(
+                  paused: isPaused,
+                  options: MapOptions(
+                    style: MapStyle.json(styleJson),
+                    initCamera: CameraUpdate.position(
+                      center: Geographic(
+                        lon: initialCamera.center.longitude,
+                        lat: lat,
+                      ),
+                      zoom: AuroraMapStyle.toMapLibreZoom(
+                        initialCamera.zoom,
+                        lat,
+                      ),
+                      pitch: 0,
+                      bearing: 0,
+                      padding: insets,
+                    ),
+                    minZoom: 1,
+                    maxZoom: 19,
+                    minPitch: 0,
+                    maxPitch: MapLibreCloseupController.maxPitch,
+                    // On the web Flutter recognizes the map's gestures; its
+                    // two-finger tilt is replaced by TwoFingerTilt, which also
+                    // holds the pinch while a tilt is judged or running.
+                    gestures: kIsWeb
+                        ? MapGestures(twoFingerDrag: false, pinch: !hold)
+                        : const MapGestures(),
                   ),
-                  zoom: AuroraMapStyle.toMapLibreZoom(initialCamera.zoom, lat),
-                  pitch: 0,
-                  bearing: 0,
-                  padding: insets,
+                  onMapCreated: controller.handleMapCreated,
+                  onStyleLoaded: controller.handleStyleLoaded,
+                  onCameraMove: controller.handleCameraMove,
+                  // A long press anywhere on the street map: its coordinates.
+                  onLongClick: (event) => MapLongPress.report(
+                    GeoPoint(event.point.lat, event.point.lon),
+                  ),
+                  onError: (error) {
+                    // Expected missing high-zoom tiles (404): stay quiet in release.
+                    if (kDebugMode) debugPrint('[MapLibre] $error');
+                  },
+                  // The search pin: MapLibre Native draws it in the widget layer
+                  // (projected every camera frame); the web has DOM markers in
+                  // aurora_pin.js instead (no Flutter widgets over the map).
+                  children: kIsWeb
+                      ? const <Widget>[]
+                      : const <Widget>[_SearchPinLayer()],
                 ),
-                minZoom: 1,
-                maxZoom: 19,
-                minPitch: 0,
-                maxPitch: MapLibreCloseupController.maxPitch,
               ),
-              onMapCreated: controller.handleMapCreated,
-              onStyleLoaded: controller.handleStyleLoaded,
-              onCameraMove: controller.handleCameraMove,
-              onError: (error) {
-                // Expected missing high-zoom tiles (404): stay quiet in release.
-                if (kDebugMode) debugPrint('[MapLibre] $error');
-              },
             ),
           ),
         );
       },
+    );
+  }
+
+  /// Web only: MapLibre Native keeps its own two-finger tilt.
+  Widget _withTilt(Widget map) => kIsWeb
+      ? TwoFingerTilt(
+          onPitchBy: controller.pitchBy,
+          holding: controller.twoFingerHold,
+          child: map,
+        )
+      : map;
+}
+
+/// The search pin and the user's saved places on MapLibre Native, each on
+/// its exact coordinate.
+class _SearchPinLayer extends StatelessWidget {
+  const _SearchPinLayer();
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<List<MyPlace>>(
+      valueListenable: MyPlaces.places,
+      builder: (context, saved, _) => ValueListenableBuilder<SearchPinState?>(
+        valueListenable: SearchPin.state,
+        builder: (context, pin, _) {
+          if (pin == null && saved.isEmpty) return const SizedBox.shrink();
+          Geographic at(GeoPoint p) =>
+              Geographic(lon: p.longitude, lat: p.latitude);
+          return WidgetLayer(
+            markers: <Marker>[
+              for (final place in saved)
+                Marker(
+                  point: at(place.point),
+                  size: SearchPinMarker.size,
+                  alignment: SearchPinMarker.alignment,
+                  child: SavedPinMarker(
+                    key: ValueKey<String>(place.id),
+                    car: place.kind == MyPlaceKind.car,
+                  ),
+                ),
+              if (pin != null)
+                Marker(
+                  point: at(pin.point),
+                  size: SearchPinMarker.size,
+                  alignment: SearchPinMarker.alignment,
+                  child: SearchPinMarker(
+                    key: ValueKey<int>(pin.id),
+                    dropped: pin.dropped,
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

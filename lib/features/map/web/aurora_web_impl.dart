@@ -1,6 +1,8 @@
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
+import 'package:web/web.dart' as web;
+
 @JS('AuroraMapLibre.load')
 external JSPromise<JSObject?> _load(JSAny? config);
 
@@ -209,5 +211,130 @@ void prefetchDestination(Map<String, Object?> destination) {
     _prefetch(destination.jsify());
   } catch (_) {
     // The map loads them on arrival.
+  }
+}
+
+@JS('AuroraPin.set')
+external void _pinSet(double lng, double lat);
+
+@JS('AuroraPin.drop')
+external void _pinDrop();
+
+@JS('AuroraPin.clear')
+external void _pinClear();
+
+bool get _pin => globalContext.has('AuroraPin');
+
+/// The search pin on the street map (aurora_pin.js), hidden until
+/// [dropWebSearchPin].
+void setWebSearchPin(double lat, double lng) {
+  if (!_pin) return;
+  try {
+    _pinSet(lng, lat);
+  } catch (_) {
+    // No pin.
+  }
+}
+
+/// The flight landed: the pin bounces in.
+void dropWebSearchPin() {
+  if (!_pin) return;
+  try {
+    _pinDrop();
+  } catch (_) {
+    // No pin.
+  }
+}
+
+void clearWebSearchPin() {
+  if (!_pin) return;
+  try {
+    _pinClear();
+  } catch (_) {
+    // No pin.
+  }
+}
+
+/// [onDown] hears a pointer going down on the street map: the map is an
+/// HTML element on the web, so Flutter's tap regions never see it.
+/// Returns a cancel function.
+void Function() listenMapPointerDown(void Function() onDown) {
+  try {
+    final listener = ((web.Event event) {
+      final path = event.composedPath().toDart;
+      for (final node in path) {
+        if (node.isA<web.Element>() &&
+            (node as web.Element).classList.contains('maplibregl-map')) {
+          onDown();
+          return;
+        }
+      }
+    }).toJS;
+    web.document.addEventListener('pointerdown', listener, true.toJS);
+    return () =>
+        web.document.removeEventListener('pointerdown', listener, true.toJS);
+  } catch (_) {
+    return () {};
+  }
+}
+
+/// [onClosed] hears the on-screen keyboard closing on mobile browsers: the
+/// visual viewport grows back after shrinking by a keyboard's height
+/// (Android back or the keyboard's hide key leave the field focused).
+/// Returns a cancel function.
+void Function() listenWebKeyboardClosed(void Function() onClosed) {
+  try {
+    final viewport = web.window.visualViewport;
+    if (viewport == null) return () {};
+    var full = viewport.height;
+    var open = false;
+    final listener = ((web.Event _) {
+      final h = viewport.height;
+      if (h > full) full = h;
+      if (!open && full - h > 120) {
+        open = true;
+      } else if (open && full - h < 60) {
+        open = false;
+        onClosed();
+      }
+    }).toJS;
+    viewport.addEventListener('resize', listener);
+    return () => viewport.removeEventListener('resize', listener);
+  } catch (_) {
+    return () {};
+  }
+}
+
+@JS('AuroraPin.setSaved')
+external void _pinSetSaved(JSAny? places);
+
+/// The user's pins and parked car on the street map (aurora_pin.js).
+/// Kept until the script is there, then sent.
+List<Map<String, Object?>>? _pendingSaved;
+
+void setWebSavedPlaces(List<Map<String, Object?>> places) {
+  _pendingSaved = places;
+  _flushSaved(0);
+}
+
+void _flushSaved(int attempt) {
+  final places = _pendingSaved;
+  if (places == null) return;
+  if (!_pin) {
+    // The street-map scripts load with MapLibre: try again shortly (for a
+    // minute at most).
+    if (attempt < 75) {
+      Future<void>.delayed(
+        const Duration(milliseconds: 800),
+        () => _flushSaved(attempt + 1),
+      );
+    }
+    return;
+  }
+  _pendingSaved = null;
+  try {
+    _pinSetSaved(places.jsify());
+  } catch (_) {
+    // No saved markers.
   }
 }

@@ -123,6 +123,10 @@
     if (globalThis.AuroraGps) {
       try { AuroraGps.attach(map); } catch (e) { /* no puck */ }
     }
+    if (globalThis.AuroraPin) {
+      try { AuroraPin.attach(map); } catch (e) { /* no search pin */ }
+    }
+    try { capPitch(map); } catch (e) { /* free tilt */ }
     if (globalThis.AuroraShadows) {
       try {
         AuroraShadows.guardCamera(map, { demSource: config.demSource || 'terrain', layerId: SHADOWS });
@@ -153,6 +157,44 @@
       map.on('idle', warmSoon);
     }
   }
+
+  /// Tilt follows zoom: up to the full tilt from z15, easing to flat by z8.
+  /// Every camera write (gestures, wheel, flights) is clamped on its way in,
+  /// so zooming out levels the view in the same frames, with no jump; zooming
+  /// back in never tilts by itself. A move that still ends above the cap
+  /// (a fling's tail) eases down. Mirrors MapLibreCloseupController.pitchCap.
+  function pitchCap(map, zoom) {
+    var t = Math.min(Math.max((zoom - 8) / 7, 0), 1);
+    return map.getMaxPitch() * t * t * (3 - 2 * t);
+  }
+
+  function capPitch(map) {
+    if (map.__auroraPitchCap) return;
+    map.__auroraPitchCap = true;
+    ['jumpTo', 'easeTo', 'flyTo'].forEach(function (name) {
+      var orig = map[name];
+      if (typeof orig !== 'function') return;
+      map[name] = function (options) {
+        if (options && typeof options === 'object') {
+          var zoom = typeof options.zoom === 'number' ? options.zoom : map.getZoom();
+          var pitch = typeof options.pitch === 'number' ? options.pitch : map.getPitch();
+          var cap = pitchCap(map, zoom);
+          if (pitch > cap + 0.01) {
+            options = Object.assign({}, options, { pitch: cap });
+          }
+        }
+        return orig.apply(this, [options].concat([].slice.call(arguments, 1)));
+      };
+    });
+    map.on('moveend', function () {
+      if (map.isMoving()) return;
+      var cap = pitchCap(map, map.getZoom());
+      if (map.getPitch() > cap + 0.5) map.easeTo({ pitch: cap, duration: 320 });
+    });
+  }
+  globalThis.AuroraPitchCap = function (zoom, max) {
+    return pitchCap({ getMaxPitch: function () { return max; } }, zoom);
+  };
 
   /// Buttery hands: a longer, softer glide after a drag or flick, and a wheel
   /// that zooms a little less per notch (MapLibre eases each step itself).
@@ -403,6 +445,7 @@
       optional('js/aurora_bathymetry.js' + BUILD, 'AuroraBathymetry'),
       optional('js/aurora_glyphs.js' + BUILD, 'AuroraGlyphs'),
       optional('js/aurora_gps.js' + BUILD, 'AuroraGps'),
+      optional('js/aurora_pin.js' + BUILD, 'AuroraPin'),
     ]).then(function (loaded) {
       var module = loaded[0];
       try {
@@ -530,7 +573,59 @@
   /// its brightness as alpha, so the lights glow over the night map instead
   /// of covering it with black tiles.
   var LIGHTS = 'aurora-lights://';
+
+  /// The lights are processed in a worker (aurora_lights_worker.js): a
+  /// smooth 2x upsample with a soft glow, and no pixel loop on the map's
+  /// thread while zooming. Without workers or OffscreenCanvas there, the old
+  /// main-thread path below stands in.
+  var lightsWorker = null;
+  var lightsSeq = 0;
+  var lightsPending = new Map();
+  function getLightsWorker() {
+    if (lightsWorker !== null) return lightsWorker;
+    if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return (lightsWorker = false);
+    try {
+      lightsWorker = new Worker(abs('js/aurora_lights_worker.js' + BUILD));
+      lightsWorker.onmessage = function (e) {
+        var d = e.data || {};
+        var cb = lightsPending.get(d.id);
+        if (!cb) { if (d.image && d.image.close) d.image.close(); return; }
+        lightsPending.delete(d.id);
+        if (d.error) cb.reject(new Error(d.error));
+        else cb.resolve(d.image);
+      };
+      lightsWorker.onerror = function (err) {
+        lightsPending.forEach(function (cb) { cb.reject(err); });
+        lightsPending.clear();
+        lightsWorker = false;
+      };
+    } catch (e) {
+      lightsWorker = false;
+    }
+    return lightsWorker;
+  }
+
   function lightsProtocol(params, abortController) {
+    var worker = getLightsWorker();
+    if (!worker) return lightsProtocolMain(params, abortController);
+    var url = 'https://' + params.url.slice(LIGHTS.length);
+    var id = ++lightsSeq;
+    var signal = abortController && abortController.signal;
+    return new Promise(function (resolve, reject) {
+      lightsPending.set(id, { resolve: resolve, reject: reject });
+      if (signal) {
+        signal.addEventListener('abort', function () {
+          if (!lightsPending.has(id)) return;
+          lightsPending.delete(id);
+          try { worker.postMessage({ cancel: id }); } catch (e) { /* gone */ }
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      }
+      worker.postMessage({ id: id, url: url });
+    }).then(function (image) { return { data: image }; });
+  }
+
+  function lightsProtocolMain(params, abortController) {
     var url = 'https://' + params.url.slice(LIGHTS.length);
     var signal = abortController && abortController.signal;
     return fetch(url, { signal: signal }).then(function (r) {

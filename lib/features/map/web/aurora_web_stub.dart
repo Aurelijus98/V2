@@ -42,3 +42,22 @@ bool listenGpsFollow(void Function(bool following) onChange) => false;
 
 /// Tiles of a flight's destination: MapLibre Native fetches them itself.
 void prefetchDestination(Map<String, Object?> destination) {}
+
+/// The search pin: drawn by the map's widget layer on MapLibre Native.
+void setWebSearchPin(double lat, double lng) {}
+
+void dropWebSearchPin() {}
+
+void clearWebSearchPin() {}
+
+/// Web only: [onDown] hears a pointer going down on the street map (the
+/// map is an HTML element there, outside Flutter's hit testing).
+void Function() listenMapPointerDown(void Function() onDown) => () {};
+
+/// Web only: [onClosed] hears the on-screen keyboard closing (the visual
+/// viewport growing back). Returns a cancel function.
+void Function() listenWebKeyboardClosed(void Function() onClosed) => () {};
+
+/// The user's saved places: drawn by the map's widget layer on MapLibre
+/// Native.
+void setWebSavedPlaces(List<Map<String, Object?>> places) {}

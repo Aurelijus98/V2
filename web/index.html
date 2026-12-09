@@ -38,6 +38,20 @@
       pmtilesBaseUrl: 'vendor/pmtiles/',
     };
   </script>
+  <script>
+    // App files and visited map tiles kept on the device (aurora_sw.js):
+    // faster second visits and offline reloads of visited areas. A new
+    // deploy installs a new worker (its URL carries the commit). Not in
+    // local builds (no commit stamped).
+    (function () {
+      var ver = '__AURORA_BUILD__';
+      if (ver.indexOf('__') === 0 || !('serviceWorker' in navigator)) return;
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('aurora_sw.js?v=' + ver, { updateViaCache: 'none' })
+          .catch(function (e) { console.warn('[Aurora] offline cache off', e); });
+      });
+    })();
+  </script>
   <script src="js/aurora_tiles.js?v=__AURORA_BUILD__" defer></script>
   <script src="js/aurora_maplibre.js?v=__AURORA_BUILD__" defer></script>
   <script>

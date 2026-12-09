@@ -10,10 +10,14 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../../core/async/latest_only_runner.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/aurora_snack.dart';
 import '../home/aurora_strings.dart';
 import '../map/gps/my_location_button.dart';
+import '../map/web/aurora_web.dart';
+import '../places/place_menus.dart';
 import '../timeline/timeline_controller.dart';
 import 'photon_search.dart';
+import 'search_pin.dart';
 
 /// HTTP client for place search (overridable in tests).
 final photonClientProvider = Provider<http.Client>((ref) {
@@ -33,7 +37,7 @@ class AuroraSearchBar extends ConsumerStatefulWidget {
 }
 
 class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const Duration _debounce = Duration(milliseconds: 240);
   static const Color _emerald = Color(0xFF19CC74);
   static const Color _emeraldBright = Color(0xFF6EE7B7);
@@ -72,6 +76,11 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
   bool _listening = false;
   bool _pickFirstOnLoad = false;
 
+  /// The on-screen keyboard was seen open while the field had focus.
+  bool _keyboardSeen = false;
+  void Function()? _cancelMapDown;
+  void Function()? _cancelWebKeyboard;
+
   /// Bar width from the latest layout, applied strictly to the overlay card.
   double _barWidth = 340;
 
@@ -79,10 +88,43 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
   void initState() {
     super.initState();
     _focus.addListener(_onFocusChanged);
+    WidgetsBinding.instance.addObserver(this);
+    // Web: the street map is an HTML element, outside Flutter's tap
+    // regions, and Android's back key may close the keyboard without a
+    // blur; both must still let go of the field.
+    _cancelMapDown = listenMapPointerDown(_unfocus);
+    _cancelWebKeyboard = listenWebKeyboardClosed(_unfocus);
+  }
+
+  /// Lets go of the field (no cursor, no focus glow, keyboard down).
+  void _unfocus() {
+    if (!mounted || !_focus.hasFocus) return;
+    _focus.unfocus();
+  }
+
+  /// The keyboard closed (Android back, its hide key): the field lets go
+  /// too, so nothing has to be tapped to leave it.
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    if (views.isEmpty) return;
+    final inset = views.first.viewInsets.bottom;
+    if (!_focus.hasFocus) {
+      _keyboardSeen = false;
+      return;
+    }
+    if (inset > 0) {
+      _keyboardSeen = true;
+    } else if (_keyboardSeen) {
+      _keyboardSeen = false;
+      _unfocus();
+    }
   }
 
   void _onFocusChanged() {
     if (!mounted) return;
+    if (!_focus.hasFocus) _keyboardSeen = false;
     setState(() {});
     _syncOverlay();
   }
@@ -110,6 +152,9 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
   @override
   void dispose() {
     _debounceTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _cancelMapDown?.call();
+    _cancelWebKeyboard?.call();
     _focus
       ..removeListener(_onFocusChanged)
       ..dispose();
@@ -124,6 +169,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
     _debounceTimer?.cancel();
     _pickFirstOnLoad = false;
     final query = text.trim();
+    if (query.isEmpty) SearchPin.clear();
     if (query.length < 2) {
       setState(() {
         _results = const [];
@@ -143,6 +189,8 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
 
   void _onSubmitted(String text) {
     final query = text.trim();
+    // Search submitted: the keyboard goes down and the field lets go.
+    _focus.unfocus();
     if (query.length < 2) return;
     if (_results.isNotEmpty && !_loading) {
       _pick(_results.first);
@@ -166,6 +214,14 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
       );
       if (!mounted || query != _controller.text.trim()) return;
       final autoPick = _pickFirstOnLoad && results.isNotEmpty;
+      // Submitted with the field closed: say so when nothing was found (the
+      // dropdown that would say it is closed).
+      if (_pickFirstOnLoad && results.isEmpty && !_focus.hasFocus) {
+        _snack(
+          '${AuroraStrings.searchNoResults} for “$query”',
+          icon: Icons.search_off_rounded,
+        );
+      }
       _pickFirstOnLoad = false;
       setState(() {
         _results = results;
@@ -177,6 +233,9 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
       }
     } catch (_) {
       if (!mounted || query != _controller.text.trim()) return;
+      if (_pickFirstOnLoad && !_focus.hasFocus) {
+        _snack(AuroraStrings.searchError, icon: Icons.wifi_off_rounded);
+      }
       _pickFirstOnLoad = false;
       setState(() {
         _results = const [];
@@ -190,9 +249,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
     _debounceTimer?.cancel();
     _pickFirstOnLoad = false;
     _controller.text = result.name;
-    _controller.selection = TextSelection.collapsed(
-      offset: result.name.length,
-    );
+    _controller.selection = TextSelection.collapsed(offset: result.name.length);
     _focus.unfocus();
     setState(() {
       _results = const [];
@@ -200,16 +257,26 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
       _failed = false;
     });
     _syncOverlay();
-    ref
-        .read(timelineControllerProvider.notifier)
-        .flyTo(
-          result.point,
-          zoom: result.zoom,
-          pitch: result.zoom >= 13 ? 56 : 30,
-        );
+    // The pin waits at the place, hidden, and drops in when the flight
+    // lands; a newer search replaces it.
+    final pin = SearchPin.show(result.point);
+    unawaited(
+      ref
+          .read(timelineControllerProvider.notifier)
+          .flyTo(
+            result.point,
+            zoom: result.zoom,
+            pitch: result.zoom >= 13 ? 56 : 30,
+          )
+          .then(
+            (_) => SearchPin.land(pin),
+            onError: (_) => SearchPin.land(pin),
+          ),
+    );
   }
 
   void _clear() {
+    SearchPin.clear();
     _controller.clear();
     _onChanged('');
     _focus.requestFocus();
@@ -266,16 +333,9 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
     }
   }
 
-  void _snack(String message) {
+  void _snack(String message, {IconData icon = Icons.info_outline_rounded}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: const Color(0xF011161E),
-        behavior: SnackBarBehavior.floating,
-        width: 320,
-      ),
-    );
+    AuroraSnack.show(context, message, icon: icon);
   }
 
   @override
@@ -390,7 +450,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
                                 hintText: AuroraStrings.searchHint,
                                 hintStyle: const TextStyle(
                                   fontSize: 13.5,
-                                  color: Color(0x889BA8B8),
+                                  color: Color(0xB3AEB9C8),
                                 ),
                               ),
                               onChanged: _onChanged,
@@ -426,6 +486,16 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
                             color: const Color(0x22FFFFFF),
                           ),
                           const MyLocationButton(embedded: true),
+                          // Menu: My Pins, My Spots, Notifications.
+                          _BarIcon(
+                            icon: Icons.menu_rounded,
+                            tooltip: 'Menu',
+                            color: const Color(0xB8D5DCE6),
+                            onTap: () {
+                              _focus.unfocus();
+                              showMainMenu(context, ref);
+                            },
+                          ),
                         ],
                       ),
                     ),
@@ -820,8 +890,9 @@ class _SearchingPlaceholder extends StatelessWidget {
                               height: 10,
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(5),
-                                color: Colors.white
-                                    .withValues(alpha: skelAlpha * 1.3),
+                                color: Colors.white.withValues(
+                                  alpha: skelAlpha * 1.3,
+                                ),
                               ),
                             ),
                           ),
@@ -832,7 +903,9 @@ class _SearchingPlaceholder extends StatelessWidget {
                               height: 8,
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(4),
-                                color: Colors.white.withValues(alpha: skelAlpha),
+                                color: Colors.white.withValues(
+                                  alpha: skelAlpha,
+                                ),
                               ),
                             ),
                           ),
@@ -873,10 +946,7 @@ class _HintRow extends StatelessWidget {
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(
-                fontSize: 12.5,
-                color: Color(0xC0C5D0DE),
-              ),
+              style: const TextStyle(fontSize: 12.5, color: Color(0xC0C5D0DE)),
             ),
           ),
         ],

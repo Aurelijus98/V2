@@ -516,9 +516,16 @@ void main() {
         pn = mix(pn, vec3(3.0, 6.0, 11.0) / 255.0, dark * 0.6);
         pn = mix(pn, vec3(0.42, 0.5, 0.64), lift * 0.12);
 
-        // Water: open sea, lighter within a few pixels of land.
+        // Water: open sea, lighter within a few pixels of land. From orbit
+        // the ocean is the darkest thing on the day side (Blue Marble, EPIC):
+        // deep navy, never the map's pale sky blue, which only fades in on
+        // the way down so the handover to the street map (radius ~1200 px)
+        // has no colour jump.
         float coastal = smoothstep(0.02, 0.45, 1.0 - lightsAt(uv, lod + 2.5).y);
-        pd = mix(pd, mix(vec3(125.0, 181.0, 227.0), vec3(141.0, 193.0, 234.0), coastal) / 255.0, water);
+        vec3 seaMap = mix(vec3(125.0, 181.0, 227.0), vec3(141.0, 193.0, 234.0), coastal);
+        vec3 seaOrbit = mix(vec3(14.0, 38.0, 82.0), vec3(24.0, 62.0, 112.0), coastal);
+        vec3 seaDay = mix(seaOrbit, seaMap, smoothstep(650.0, 1200.0, uRadius));
+        pd = mix(pd, seaDay / 255.0, water);
         pn = mix(pn, mix(vec3(19.0, 41.0, 74.0), vec3(27.0, 59.0, 97.0), coastal) * (0.72 / 255.0), water);
         pd = mix(pd, vec3(154.0, 143.0, 179.0) / 255.0, border * 1.15);
         pn = mix(pn, vec3(110.0, 122.0, 146.0) / 255.0, border * 0.8);
@@ -527,18 +534,29 @@ void main() {
         // atmosphere's reddening and the cosine fall-off to the terminator,
         // a little sky light into twilight; the night colours beyond.
         vec3 tS = sunTransmit(1.0, cs) * ecl / sunTransmit(1.0, 1.0);
-        vec3 sunLit = tS * clamp(cs * 1.8, 0.0, 1.0) +
+        vec3 sunLit = tS * smoothstep(-0.04, 0.6, cs) +
                       vec3(0.06, 0.08, 0.12) * smoothstep(-0.1, 0.3, cs) * eclView;
-        float nightSide = smoothstep(0.06, -0.14, cs);
+        float nightSide = smoothstep(0.08, -0.18, cs);
         nightSide = max(nightSide, 0.85 * smoothstep(0.75, 0.995, 1.0 - ecl));
         vec3 lin = pow(pd, vec3(2.2)) * sunLit + pow(pn, vec3(2.2)) * nightSide;
         vec3 col = pow(lin, vec3(1.0 / 2.2));
 
-        // A soft sun glint on open water, warm city lights after dusk.
+        // Sun glint on water only: a wind-roughened sea seen from orbit is a
+        // broad, faint sheen (GGX, roughness 0.32) that Fresnel and the
+        // geometry term stretch and brighten a little towards the limb. No
+        // hard dot, and none on land (water mask squared keeps coasts clean).
         vec3 hv = normalize(uSun - rd);
         float nh = max(dot(w, hv), 0.0);
-        col += vec3(1.0, 0.93, 0.8) * water * step(0.0, cs) * ecl *
-               (pow(nh, 600.0) * 0.45 + pow(nh, 60.0) * 0.04);
+        float gl = max(cs, 0.0);
+        float gv = max(cosV, 1e-3);
+        float vh = max(dot(-rd, hv), 0.0);
+        float gF = 0.02 + 0.98 * pow(1.0 - vh, 5.0);
+        const float GK = 0.16; // Smith-Schlick k for roughness 0.32
+        float gG = gl / (gl * (1.0 - GK) + GK) * gv / (gv * (1.0 - GK) + GK);
+        float glint = ggx(nh, 0.32) * gF * gG / (4.0 * gv);
+        glint = min(glint * 7.0, 0.3) * smoothstep(0.0, 0.08, cs);
+        col += vec3(1.0, 0.95, 0.86) * glint * water * water * ecl *
+               (1.0 - smoothstep(650.0, 1200.0, uRadius) * 0.6);
         vec3 lamp = mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.85, 0.62), clamp(lights * 3.0, 0.0, 1.0));
         col += lamp * (lights * 1.6 + 0.35 * glow) * night * lightsFade;
 
@@ -592,8 +610,9 @@ void main() {
       coverage = clamp(edge + 0.5, 0.0, 1.0);
       aerial = mix(AERIAL, 1.0, pow(1.0 - cosV, 4.0));
       // The stylized globe stays crisp: haze only towards the limb glow.
-      float rimHaze = smoothstep(0.5, 1.0, 1.0 - cosV);
-      aerial = mix(aerial, 0.012 + 0.95 * rimHaze * rimHaze, uStyle);
+      // A thin Rayleigh rim, not a milky ring.
+      float rimHaze = smoothstep(0.62, 1.0, 1.0 - cosV);
+      aerial = mix(aerial, 0.012 + 0.9 * rimHaze * rimHaze * rimHaze, uStyle);
     }
     scatter = inScatter(eye, rd, tA0, tA1, uSun, trans) * eclView;
     trans = mix(vec3(1.0), trans, aerial);
