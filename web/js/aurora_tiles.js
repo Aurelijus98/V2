@@ -230,16 +230,19 @@
         var onScreen = range(view, z);
         var urls;
         if (idle) {
-          // The ring around the view, then the levels out (two on a
-          // desktop): zooming out of a still view finds them ready.
+          // The ring around the view, then the next two coarser levels
+          // the source really has (above a source's maxzoom the first
+          // zoom steps out still use the same tiles, so look further):
+          // zooming out of a still view finds them ready, not in squares.
           var w = (view.x1 - view.x0), h = (view.y1 - view.y0);
           var ring = { x0: view.x0 - w * 0.25, x1: view.x1 + w * 0.25, y0: view.y0 - h * 0.25, y1: view.y1 + h * 0.25 };
           urls = tiles(src, ring, z, cx, cy, cap, onScreen);
-          var prev = z;
-          for (var k = 1; k <= (desktop ? 2 : 1); k++) {
+          var prev = z, levels = 0;
+          for (var k = 1; k <= 5 && levels < 2; k++) {
             var zOut = tileZoom(src, zoom - k);
             if (zOut >= prev) continue;
             prev = zOut;
+            levels++;
             var f = Math.pow(2, k);
             var out = { x0: cx - w * f / 2, x1: cx + w * f / 2, y0: cy - h * f / 2, y1: cy + h * f / 2 };
             urls = urls.concat(tiles(src, out, zOut, cx, cy, cap, null));

@@ -252,8 +252,9 @@ abstract final class AuroraMapStyle {
         'type': 'raster',
         'source': satelliteLow,
         'minzoom': satelliteLowMaxZoom + 1.0,
-        // Hidden past the fade: no photo tiles are fetched at street level.
-        'maxzoom': streetGroundFull + 0.1,
+        // Kept loaded at street level too (a handful of z9 tiles, invisible
+        // there): zooming back out, the sharp photo always comes in over
+        // the same picture, never in squares over the drawn map.
         'paint': <String, Object?>{
           ...satellitePaintJson(lighting),
           'raster-opacity': _photoOut,
@@ -1120,105 +1121,16 @@ abstract final class AuroraMapStyle {
   /// natural stone/glass palette, gently tinted toward warm golden at dusk and
   /// subtle moonlit slate-indigo `#263147` at night (never pitch black!).
   static List<Object?> buildingColorExpression(SceneLighting lighting) {
-    final daylight = facadeLight(lighting);
-    final golden = _golden(lighting);
-    final pick = <Object?>[
-      '%',
-      <Object?>[
-        'floor',
-        <Object?>[
-          '/',
-          <Object?>[
-            'to-number',
-            <Object?>['id'],
-            0,
-          ],
-          1e9,
-        ],
-      ],
-    ];
-    Object tone(List<String> colors) => <Object?>[
-      'at',
-      <Object?>[...pick, colors.length],
-      <Object?>['literal', colors],
-    ];
-    Object color(Object value) => <Object?>['to-color', value];
-    const neutral = '#d9d4ca';
-    final day = <Object?>[
-      'case',
-      <Object?>['has', 'facade_color'],
-      <Object?>[
-        'interpolate',
-        <Object?>['linear'],
-        0.55,
-        0,
-        color(neutral),
-        1,
-        <Object?>[
-          'to-color',
-          <Object?>['get', 'facade_color'],
-          neutral,
-        ],
-      ],
-      color(<Object?>[
-        'match',
-        <Object?>[
-          'coalesce',
-          <Object?>['get', 'facade_material'],
-          '',
-        ],
-        'glass',
-        '#a9bccb',
-        'metal',
-        '#b7bdc3',
-        'brick',
-        '#b07a63',
-        'concrete',
-        '#cdc8bf',
-        'stone',
-        '#d6ccb9',
-        'plaster',
-        '#e6dfd2',
-        'wood',
-        '#b08e69',
-        <Object?>[
-          'case',
-          <Object?>['>=', _height, 60],
-          tone(const <String>['#aebfcd', '#c2cbd3', '#9fb1c1', '#cfd2d4']),
-          tone(const <String>[
-            '#e8e1d4',
-            '#ddd6ca',
-            '#d3cbbd',
-            '#e3ddd3',
-            '#cfc7ba',
-            '#e9e4dc',
-          ]),
-        ],
-      ]),
-    ];
-
-    final lit = golden > 0.08
-        ? <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            _r(golden * 0.24),
-            0,
-            day,
-            1,
-            color('#f4be8c'),
-          ]
-        : day;
-
-    if (daylight >= 0.99) return lit;
-    return <Object?>[
-      'interpolate',
-      <Object?>['linear'],
-      daylight,
-      0,
-      color('#263147'),
-      1,
-      lit,
-    ];
+    // One colour for every building, as in the first web version: Overture
+    // facade colours and materials (brick, glass…) made a patchwork, and
+    // at night their warm tones turned purple next to the blue ones. Light
+    // and shadows give the facades their depth.
+    const day = Color(0xFFE4DFD6);
+    const golden = Color(0xFFF4BE8C);
+    const night = Color(0xFF263147);
+    final lit = Color.lerp(day, golden, _golden(lighting) * 0.24)!;
+    final c = Color.lerp(night, lit, facadeLight(lighting))!;
+    return <Object?>['to-color', _hex(c)];
   }
 
   static const List<Object?> _height = <Object?>[

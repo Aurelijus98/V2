@@ -101,7 +101,6 @@ class MapLibreCloseupController {
                 <String, Object?>{
                   'id': AuroraMapStyle.satelliteLow,
                   'limit': 1,
-                  'maxZoom': AuroraMapStyle.streetGroundFull + 0.1,
                 },
                 <String, Object?>{
                   'id': AuroraMapStyle.demSource,
