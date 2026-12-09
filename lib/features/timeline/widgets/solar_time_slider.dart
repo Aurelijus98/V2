@@ -124,8 +124,12 @@ class _SolarTimeSliderState extends ConsumerState<SolarTimeSlider> {
 
   @override
   Widget build(BuildContext context) {
+    // When idle in LIVE mode, 1 minute = ~1 px on a desktop bar; watching
+    // minute boundaries avoids repainting & relayouting the slider every second.
     final second = ref.watch(
-      timelineControllerProvider.select((s) => s.secondOfDay),
+      timelineControllerProvider.select(
+        (s) => _dragging ? s.secondOfDay : (s.secondOfDay ~/ 60) * 60,
+      ),
     );
     final day = ref.watch(timelineControllerProvider.select((s) => s.day));
 
@@ -187,6 +191,34 @@ class _SliderPainter extends CustomPainter {
   static const List<FontFeature> _tabular = <FontFeature>[
     FontFeature.tabularFigures(),
   ];
+  static TextStyle? _cachedHourStyle;
+  static List<TextPainter>? _cachedHourPainters;
+
+  static List<TextPainter> _hourPainters(TextStyle base) {
+    if (_cachedHourStyle == base && _cachedHourPainters != null) {
+      return _cachedHourPainters!;
+    }
+    final style = base.merge(
+      const TextStyle(
+        fontSize: 9.5,
+        color: AppColors.textTertiary,
+        fontFeatures: _tabular,
+      ),
+    );
+    final list = <TextPainter>[
+      for (final hour in const [0, 6, 12, 18, 24])
+        TextPainter(
+          text: TextSpan(
+            text: '${hour.toString().padLeft(2, '0')}:00',
+            style: style,
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout(),
+    ];
+    _cachedHourStyle = base;
+    _cachedHourPainters = list;
+    return list;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -248,21 +280,11 @@ class _SliderPainter extends CustomPainter {
     marker(day.solarNoonSecond, AppColors.sun);
     marker(day.sunsetSecond, AppColors.twilight);
 
-    for (final hour in const [0, 6, 12, 18, 24]) {
-      final x = left + width * (hour / 24.0);
-      final painter = TextPainter(
-        text: TextSpan(
-          text: '${hour.toString().padLeft(2, '0')}:00',
-          style: textStyle.merge(
-            const TextStyle(
-              fontSize: 9.5,
-              color: AppColors.textTertiary,
-              fontFeatures: _tabular,
-            ),
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
+    final hourPainters = _hourPainters(textStyle);
+    const hours = <int>[0, 6, 12, 18, 24];
+    for (var i = 0; i < hours.length; i++) {
+      final x = left + width * (hours[i] / 24.0);
+      final painter = hourPainters[i];
       final dx = (x - painter.width / 2).clamp(0.0, size.width - painter.width);
       painter.paint(canvas, Offset(dx, _trackTop + h + 8));
     }

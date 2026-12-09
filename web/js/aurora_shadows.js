@@ -365,16 +365,16 @@
     var index = terrain.coverage;
     var delta = Math.abs(next - terrain.exaggeration);
     var indexOff = index && typeof index.exaggeration === 'number' && Math.abs(next - index.exaggeration) >= 1e-4;
-    if (delta < 1e-4 && !indexOff) return;
-    // Avoid nuking MapLibre's elevation cache & terrain depth pass on every
-    // single zoom frame: step gently during motion, then snap exact on settle.
-    var now = performance.now();
-    if (!force && this._isBusy()) {
-      if (delta < 0.04 || now - (this._lastTerrainAt || 0) < 140) return;
-    }
-    this._lastTerrainAt = now;
+    if (delta < 1e-4 && !indexOff && !(force && this._terrainSyncDirty)) return;
+    // Never wipe MapLibre's elevation cache or trigger onDEMTileLoaded() mid-zoom:
+    // update exaggeration smoothly in place while moving, then sync exact on settle.
     terrain.exaggeration = next;
     if (index && typeof index.exaggeration === 'number') index.exaggeration = next;
+    if (!force && this._isBusy()) {
+      this._terrainSyncDirty = true;
+      return;
+    }
+    this._terrainSyncDirty = false;
     terrainChanged(terrain);
     this._keepCameraOnGround();
   };

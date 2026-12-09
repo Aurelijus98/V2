@@ -58,6 +58,15 @@ class MapLibreCloseupController {
   SceneLighting? _appliedLighting;
   SubsolarPoint? _subsolar;
   SubsolarPoint? _appliedSubsolar;
+  ({double brightnessMax, double saturation, double contrast, double hueRotate})?
+  _appliedSat;
+  GroundPalette? _appliedPalette;
+  double? _appliedHillshadeAz;
+  double? _appliedNightness;
+  double? _appliedLightAz;
+  double? _appliedLightPolar;
+  Color? _appliedLightColor;
+  double? _appliedLightIntensity;
   double? _facadeLight;
   String? _overtureRelease;
 
@@ -528,83 +537,139 @@ class MapLibreCloseupController {
       final palette = AuroraMapStyle.groundPalette(lighting);
       final light = AuroraMapStyle.lightValues(lighting);
       final nextFacadeLight = AuroraMapStyle.facadeLight(lighting);
+      final nextNightness =
+          (AuroraMapStyle.nightness(lighting) * 200).roundToDouble() / 200;
+      final nextHillshadeAz = (lighting.azimuth % 360).roundToDouble();
+
+      final satChanged = sat != _appliedSat;
+      final paletteChanged =
+          _appliedPalette == null ||
+          palette.trail != _appliedPalette!.trail ||
+          palette.rail != _appliedPalette!.rail ||
+          palette.roads != _appliedPalette!.roads ||
+          palette.label != _appliedPalette!.label ||
+          palette.labelHalo != _appliedPalette!.labelHalo;
+      final hillshadeDirChanged =
+          _appliedHillshadeAz == null ||
+          ((nextHillshadeAz - _appliedHillshadeAz!).abs() % 360) >= 1.0;
+      final nightnessChanged = nextNightness != _appliedNightness;
       final facadeChanged = nextFacadeLight != _facadeLight;
-      if (facadeChanged) _facadeLight = nextFacadeLight;
+      final lightAz = light.position[1];
+      final lightPolar = light.position[2];
+      final lightChanged =
+          _appliedLightAz == null ||
+          (lightAz - _appliedLightAz!).abs() >= 0.5 ||
+          (lightPolar - _appliedLightPolar!).abs() >= 0.5 ||
+          light.color != _appliedLightColor ||
+          light.intensity != _appliedLightIntensity;
 
-      // Atomic native batch: every layer paint + 3D extrusion light updates in
-      // one MapLibre Native C++ command group (zero tearing, 1 frame).
-      style.batch(() {
-        for (final id in const <String>[
-          AuroraMapStyle.blueMarble,
-          AuroraMapStyle.satelliteLow,
-          AuroraMapStyle.satellite,
-        ]) {
-          final layer = style.layers[id];
-          if (layer is RasterStyleLayer) {
-            layer
-              ..brightnessMax = Literal<num>(sat.brightnessMax)
-              ..saturation = Literal<num>(sat.saturation)
-              ..contrast = Literal<num>(sat.contrast)
-              ..hueRotate = Literal<num>(sat.hueRotate);
-          }
+      // Only touch MapLibre paint properties that actually changed: in daytime
+      // sat/palette/nightness/facades are constant, so zooming or panning does
+      // not trigger style.batch() and invalidate 3D terrain RTT textures.
+      if (satChanged ||
+          paletteChanged ||
+          hillshadeDirChanged ||
+          nightnessChanged ||
+          facadeChanged ||
+          lightChanged) {
+        if (satChanged) _appliedSat = sat;
+        if (paletteChanged) _appliedPalette = palette;
+        if (hillshadeDirChanged) _appliedHillshadeAz = nextHillshadeAz;
+        if (nightnessChanged) _appliedNightness = nextNightness;
+        if (facadeChanged) _facadeLight = nextFacadeLight;
+        if (lightChanged) {
+          _appliedLightAz = lightAz;
+          _appliedLightPolar = lightPolar;
+          _appliedLightColor = light.color;
+          _appliedLightIntensity = light.intensity;
         }
 
-        final hillshade = style.layers[AuroraMapStyle.terrainHillshade];
-        if (hillshade is HillshadeStyleLayer) {
-          hillshade
-            ..illuminationDirection = RawValue<List<num>>(
-              lighting.azimuth % 360,
-            )
-            ..exaggeration = Expression<num>.raw(
-              AuroraMapStyle.hillshadeExaggeration(lighting),
+        style.batch(() {
+          if (satChanged) {
+            for (final id in const <String>[
+              AuroraMapStyle.blueMarble,
+              AuroraMapStyle.satelliteLow,
+              AuroraMapStyle.satellite,
+            ]) {
+              final layer = style.layers[id];
+              if (layer is RasterStyleLayer) {
+                layer
+                  ..brightnessMax = Literal<num>(sat.brightnessMax)
+                  ..saturation = Literal<num>(sat.saturation)
+                  ..contrast = Literal<num>(sat.contrast)
+                  ..hueRotate = Literal<num>(sat.hueRotate);
+              }
+            }
+          }
+
+          if (hillshadeDirChanged || nightnessChanged) {
+            final hillshade = style.layers[AuroraMapStyle.terrainHillshade];
+            if (hillshade is HillshadeStyleLayer) {
+              if (hillshadeDirChanged) {
+                hillshade.illuminationDirection = RawValue<List<num>>(
+                  nextHillshadeAz,
+                );
+              }
+              if (nightnessChanged) {
+                hillshade.exaggeration = Expression<num>.raw(
+                  AuroraMapStyle.hillshadeExaggeration(lighting),
+                );
+              }
+            }
+          }
+
+          if (paletteChanged) {
+            void setLineColor(String id, Color color) {
+              final layer = style.layers[id];
+              if (layer is LineStyleLayer) layer.color = Literal<Color>(color);
+            }
+
+            final names = style.layers[AuroraMapStyle.streetNames];
+            if (names is SymbolStyleLayer) {
+              names
+                ..textColor = Literal<Color>(palette.label)
+                ..textHaloColor = Literal<Color>(palette.labelHalo);
+            }
+            setLineColor(AuroraMapStyle.trails, palette.trail);
+            setLineColor(AuroraMapStyle.railLines, palette.rail);
+            setLineColor(AuroraMapStyle.roads, palette.roads);
+          }
+
+          if (nightnessChanged) {
+            final lightsLayer = style.layers[AuroraMapStyle.cityLights];
+            if (lightsLayer is RasterStyleLayer) {
+              lightsLayer.opacity = Expression<num>.raw(
+                AuroraMapStyle.cityLightsOpacity(lighting),
+              );
+            }
+
+            final streetsLayer = style.layers[AuroraMapStyle.nightStreets];
+            if (streetsLayer is LineStyleLayer) {
+              streetsLayer.opacity = Expression<num>.raw(
+                AuroraMapStyle.nightStreetsOpacity(lighting),
+              );
+            }
+          }
+
+          if (facadeChanged) {
+            final expr = Expression<Color>.raw(
+              AuroraMapStyle.buildingColorExpression(lighting),
             );
-        }
-
-        void setLineColor(String id, Color color) {
-          final layer = style.layers[id];
-          if (layer is LineStyleLayer) layer.color = Literal<Color>(color);
-        }
-
-        final names = style.layers[AuroraMapStyle.streetNames];
-        if (names is SymbolStyleLayer) {
-          names
-            ..textColor = Literal<Color>(palette.label)
-            ..textHaloColor = Literal<Color>(palette.labelHalo);
-        }
-        setLineColor(AuroraMapStyle.trails, palette.trail);
-        setLineColor(AuroraMapStyle.railLines, palette.rail);
-        setLineColor(AuroraMapStyle.roads, palette.roads);
-
-        final lightsLayer = style.layers[AuroraMapStyle.cityLights];
-        if (lightsLayer is RasterStyleLayer) {
-          lightsLayer.opacity = Expression<num>.raw(
-            AuroraMapStyle.cityLightsOpacity(lighting),
-          );
-        }
-
-        final streetsLayer = style.layers[AuroraMapStyle.nightStreets];
-        if (streetsLayer is LineStyleLayer) {
-          streetsLayer.opacity = Expression<num>.raw(
-            AuroraMapStyle.nightStreetsOpacity(lighting),
-          );
-        }
-
-        if (facadeChanged) {
-          final expr = Expression<Color>.raw(
-            AuroraMapStyle.buildingColorExpression(lighting),
-          );
-          for (final id in AuroraMapStyle.buildingLayers) {
-            final layer = style.layers[id];
-            if (layer is FillExtrusionStyleLayer) layer.color = expr;
+            for (final id in AuroraMapStyle.buildingLayers) {
+              final layer = style.layers[id];
+              if (layer is FillExtrusionStyleLayer) layer.color = expr;
+            }
           }
-        }
 
-        style.light
-          ..anchor = const Literal<LightAnchor>(LightAnchor.map)
-          ..position = Literal<List<num>>(light.position)
-          ..color = Literal<Color>(light.color)
-          ..intensity = Literal<num>(light.intensity);
-      });
+          if (lightChanged) {
+            style.light
+              ..anchor = const Literal<LightAnchor>(LightAnchor.map)
+              ..position = Literal<List<num>>(light.position)
+              ..color = Literal<Color>(light.color)
+              ..intensity = Literal<num>(light.intensity);
+          }
+        });
+      }
 
       final shadow = AuroraMapStyle.shadow(lighting);
       setShadowSun(

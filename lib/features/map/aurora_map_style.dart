@@ -198,7 +198,7 @@ abstract final class AuroraMapStyle {
         'maxzoom': 8,
         'paint': <String, Object?>{
           ...satellitePaintJson(lighting),
-          'raster-fade-duration': 300,
+          'raster-fade-duration': enableWeb3dFeatures ? 0 : 300,
         },
       },
       // Above the underlay's own zoom only: below it both would load the
@@ -231,7 +231,10 @@ abstract final class AuroraMapStyle {
             5.8,
             1,
           ],
-          'raster-fade-duration': 350,
+          // Zero fade on Web 3D terrain RTT: avoids re-rendering 1024×1024
+          // terrain FBOs every frame for 350 ms per arriving tile (satelliteLow
+          // underneath keeps transitions seamless).
+          'raster-fade-duration': enableWeb3dFeatures ? 0 : 350,
         },
       },
       // Real-time mountain & slope relief shading driven by sun azimuth,
@@ -322,6 +325,7 @@ abstract final class AuroraMapStyle {
         'id': nightBandsLayer,
         'type': 'fill',
         'source': nightSource,
+        'maxzoom': 7.5,
         'paint': <String, Object?>{
           'fill-color': _hex(const Color(NightOverlay.color)),
           'fill-opacity': NightOverlay.opacityExpression,
@@ -332,9 +336,10 @@ abstract final class AuroraMapStyle {
         'id': cityLights,
         'type': 'raster',
         'source': cityLights,
+        'maxzoom': 12.2,
         'paint': <String, Object?>{
           'raster-opacity': cityLightsOpacity(lighting),
-          'raster-fade-duration': 200,
+          'raster-fade-duration': enableWeb3dFeatures ? 0 : 200,
           'raster-contrast': 0.25,
         },
       },

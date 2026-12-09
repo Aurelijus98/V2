@@ -83,6 +83,32 @@
       AuroraTiles.watch(map, { sources: config.watch, desktop: desktop });
     }
     smoothGestures(map);
+    // Keep up to 24 recycled 3D-terrain RTT textures alive across brief wheel
+    // pauses instead of gl.deleteTexture-ing the entire pool every 200 ms.
+    try {
+      var painter = map.painter;
+      if (painter && typeof painter.clearRTTPool === 'function' && !painter.__auroraRtt) {
+        painter.__auroraRtt = true;
+        var origClear = painter.clearRTTPool;
+        var keep = desktop ? 24 : 8;
+        painter.clearRTTPool = function () {
+          var pool = this._rttObjectRecyclePool;
+          if (!pool || pool.length <= keep) return;
+          while (pool.length > keep) {
+            var old = pool.shift();
+            if (old && old.texture && old.texture.destroy) old.texture.destroy();
+          }
+        };
+        // Still release everything if destroyRTTResources runs.
+        if (typeof painter.destroyRTTResources === 'function') {
+          var origDestroy = painter.destroyRTTResources;
+          painter.destroyRTTResources = function () {
+            origClear.call(this);
+            return origDestroy.call(this);
+          };
+        }
+      }
+    } catch (e) { /* default RTT pool */ }
     if (globalThis.AuroraGps) {
       try { AuroraGps.attach(map); } catch (e) { /* no puck */ }
     }
@@ -130,6 +156,22 @@
     try {
       map.scrollZoom.setWheelZoomRate(1 / 450);
       map.scrollZoom.setZoomRate(1 / 120);
+      // Eliminate MapLibre's 40 ms `singleWheelWait` hitch on discrete Windows
+      // mouse wheels (integer deltaY=100/120 fails MapLibre's 4.000244 check).
+      var sz = map.scrollZoom;
+      if (sz && typeof sz.wheel === 'function' && !sz.__auroraWheel) {
+        sz.__auroraWheel = true;
+        var origWheel = sz.wheel;
+        sz.wheel = function (e) {
+          if (e && !e.ctrlKey && (e.deltaMode === 1 || Math.abs(e.deltaY) >= 48)) {
+            this._type = 'wheel';
+            var now = globalThis.maplibregl && typeof maplibregl.now === 'function'
+              ? maplibregl.now() : performance.now();
+            this._lastWheelEventTime = now;
+          }
+          return origWheel.call(this, e);
+        };
+      }
     } catch (e) { /* default wheel */ }
   }
 
@@ -159,6 +201,9 @@
         var layer = AuroraWater.create({ id: WATER, source: 'osm', fps: limits.waterFps });
         var below = config.linesBelow && map.getLayer(config.linesBelow) ? config.linesBelow : undefined;
         map.addLayer(layer, below);
+        // Hide the custom 3D layer below z11.4 so MapLibre does not split its
+        // 3D terrain Render-To-Texture into two full stacks at regional zooms.
+        if (typeof map.setLayerZoomRange === 'function') map.setLayerZoomRange(WATER, 11.4, 24);
         if (sun) layer.setSun(sun[0], sun[1]);
       } catch (e) {
         console.warn('[Aurora] water off', e);
@@ -273,10 +318,15 @@
     ]).then(function (loaded) {
       var module = loaded[0];
       try {
-        // Balanced worker pool: leaves headroom for DEM/imagery workers & GPU process.
+        // Balanced worker pool + smooth per-frame GPU texture upload pacing +
+        // deep zoom-pyramid cache (Google Earth style: instant zoom back out/in).
         var cores = navigator.hardwareConcurrency || 4;
         module.setWorkerCount(Math.max(2, Math.min(4, cores - 2)));
         module.setMaxParallelImageRequests(limits.images);
+        if (module.config) {
+          module.config.MAX_PARALLEL_IMAGE_REQUESTS_PER_FRAME = 3;
+          module.config.MAX_TILE_CACHE_ZOOM_LEVELS = desktop ? 14 : 7;
+        }
       } catch (e) { /* defaults */ }
       globalThis.maplibregl = adopt(module);
       var dem = config.dem || null;

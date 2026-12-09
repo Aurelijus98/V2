@@ -141,7 +141,11 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
                 }
                 _publishInsets(system: system);
               },
-              child: _overlay(TopHudBar(onHide: () => _setHidden(true))),
+              child: _overlay(
+                RepaintBoundary(
+                  child: TopHudBar(onHide: () => _setHidden(true)),
+                ),
+              ),
             ),
           ),
 
@@ -191,7 +195,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const TimelineBar(),
+                    const RepaintBoundary(child: TimelineBar()),
                     if (widget.bottomDock != null) ...[
                       const SizedBox(height: _gap),
                       widget.bottomDock!,
