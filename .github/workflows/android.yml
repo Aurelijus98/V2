@@ -23,7 +23,7 @@ jobs:
           flutter-version: 3.50.2
           cache: true
       # Optional fixed signing key (secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
-      # ANDROID_KEY_ALIAS). Without them the APK is debug-signed: it installs, but updates may need a reinstall.
+      # ANDROID_KEY_ALIAS) = the VeroMaps release key (SHA-1 13:37:08:E8:...:03:7C). Without them the APK is debug-signed: it installs, but updates may need a reinstall.
       - name: Signing key
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -33,6 +33,7 @@ jobs:
           if [ -n "$KS" ]; then
             echo "$KS" | base64 -d > android/release.jks
             printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KS_PASS" "$KS_ALIAS" "$KS_PASS" > android/key.properties
+            echo "HAS_RELEASE_KEY=true" >> "$GITHUB_ENV"
           fi
       - name: Build APK
         run: |
@@ -41,6 +42,14 @@ jobs:
           flutter test
           flutter build apk --release --build-number=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk veromaps.apk
+      # The release key is the VeroMaps key (also registered with Google sign-in).
+      # Fail instead of publishing an APK signed with anything else.
+      - name: Verify signing certificate
+        if: env.HAS_RELEASE_KEY == 'true'
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs veromaps.apk | tee certs.txt | grep -i "SHA-1 digest"
+          grep -qi "SHA-1 digest: 133708e8923c5db41779b16fb1968ab74788037c" certs.txt
       - uses: actions/upload-artifact@v4
         with:
           name: veromaps-apk
