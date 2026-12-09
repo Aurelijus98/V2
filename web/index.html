@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="lt">
+<html lang="en">
 <head>
   <!-- No <base>: assets resolve relative to this page, so the build works
        from any path (artifact host, sub-folder, file server). -->
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Aurora Globe: 3D gaublys ir 3D miestai su realaus laiko saulės šviesa, timelapse ir vietų gidu.">
+  <meta name="description" content="Aurora Globe: a 3D globe and 3D cities with real-time sunlight, timelapse and place search.">
   <title>Aurora Globe</title>
   <meta name="theme-color" content="#000000">
   <meta name="mobile-web-app-capable" content="yes">
@@ -53,22 +53,23 @@
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
     #boot {
       position: fixed; inset: 0; display: grid; place-content: center; gap: 14px;
-      justify-items: center; color: rgba(245, 247, 250, .6);
-      font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      letter-spacing: .4px; transition: opacity .6s ease;
+      justify-items: center; background: #000; color: rgba(163, 176, 168, .85);
+      font: 12.5px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      letter-spacing: .4px; transition: opacity .25s ease;
     }
     #boot i {
-      width: 22px; height: 22px; border-radius: 50%;
-      border: 1.6px solid rgba(255, 198, 92, .25); border-top-color: #FFC65C;
-      animation: spin 1s linear infinite;
+      width: 8px; height: 8px; border-radius: 50%;
+      background: radial-gradient(circle, #fff 0 38%, #19E67A 45% 100%);
+      box-shadow: 0 0 18px 4px rgba(25, 230, 122, .6);
+      animation: pulse 1.2s ease-in-out infinite;
     }
     #boot.gone { opacity: 0; pointer-events: none; }
-    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse { 0%, 100% { transform: scale(.85); opacity: .7; } 50% { transform: scale(1.15); opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { #boot i { animation: none; } }
   </style>
 </head>
 <body>
-  <div id="boot"><i></i><span id="boot-text">Kraunamas Aurora Globe…</span></div>
+  <div id="boot"><i></i><span id="boot-text"></span></div>
   <script src="flutter_bootstrap.js?v=__AURORA_BUILD__" async></script>
 </body>
 </html>

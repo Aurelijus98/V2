@@ -8,7 +8,7 @@ import '../../../core/geo/geo_point.dart';
 import 'globe_camera.dart';
 
 /// One country name on the globe (built by `tool/borders.py` from Natural
-/// Earth label points and Lithuanian CLDR names).
+/// Earth label points and English CLDR names).
 @immutable
 class CountryLabel {
   const CountryLabel({
@@ -44,8 +44,9 @@ class CountryLabel {
   }
 }
 
-/// Paints uppercase spaced Lithuanian country names with soft halo directly on
-/// the 3D Space Globe canvas (zero Flutter Widget markers over the globe).
+/// Paints uppercase spaced English country names with a soft halo, plus the
+/// faint cyan degree labels of the shader's 10° graticule, directly on the
+/// 3D Space Globe canvas (zero Flutter Widget markers over the globe).
 class GlobeOverlayPainter extends CustomPainter {
   GlobeOverlayPainter({
     required this.labels,
@@ -87,7 +88,7 @@ class GlobeOverlayPainter extends CustomPainter {
     final s = sun();
     final pad = padding.value;
 
-    // Uppercase Lithuanian country labels with increased letter-spacing & halo.
+    // Uppercase English country labels with increased letter-spacing & halo.
     final overall = 0.66 + 0.34 * _smooth(1.4, 3.0, cam.zoom);
     for (final label in labels) {
       final start = label.minZoom - _zoomOffset;
@@ -121,6 +122,79 @@ class GlobeOverlayPainter extends CustomPainter {
       placed.add(box);
       text.paint(canvas, at - Offset(text.width / 2, text.height / 2));
     }
+
+    // Graticule degree labels: every 30° along the equator and the prime
+    // meridian, in the same faint cyan as the shader's wireframe. Country
+    // labels were placed first, so they always win a collision.
+    for (var lon = -180; lon < 180; lon += 30) {
+      _gridLabel(
+        canvas, size, cam, pad, placed, horizon, overall,
+        GeoPoint(0, lon.toDouble()),
+        lon == 0 ? '0°' : '${lon.abs()}°${lon > 0 ? 'E' : 'W'}',
+      );
+    }
+    for (var lat = -60; lat <= 60; lat += 30) {
+      if (lat == 0) continue;
+      _gridLabel(
+        canvas, size, cam, pad, placed, horizon, overall,
+        GeoPoint(lat.toDouble(), 0),
+        '${lat.abs()}°${lat > 0 ? 'N' : 'S'}',
+      );
+    }
+  }
+
+  void _gridLabel(
+    Canvas canvas,
+    Size size,
+    GlobeCamera cam,
+    EdgeInsets pad,
+    List<Rect> placed,
+    double horizon,
+    double overall,
+    GeoPoint point,
+    String text,
+  ) {
+    final w = geoToVector(point.latitude, point.longitude);
+    final basis = cam.basis;
+    final cosine = w.x * basis.up.x + w.y * basis.up.y + w.z * basis.up.z;
+    final edgeFade = _smooth(horizon + 0.04, horizon + 0.3, cosine);
+    final alpha = edgeFade * (0.30 + 0.25 * overall);
+    if (alpha <= 0.03) return;
+    final at = cam.project(point, size, padding: pad);
+    if (at == null) return;
+    final step = (alpha * _steps).round().clamp(1, _steps);
+    final painter = cache.putIfAbsent(('°$text', step), () {
+      final a = step / _steps;
+      return TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontSize: 8.5,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.6,
+            height: 1.1,
+            fontFeatures: const [FontFeature.tabularFigures()],
+            color: Color.fromRGBO(150, 225, 255, 0.62 * a),
+            shadows: <Shadow>[
+              Shadow(
+                blurRadius: 5,
+                color: Color.fromRGBO(80, 190, 255, 0.45 * a),
+              ),
+            ],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+    });
+    final box = Rect.fromCenter(
+      center: at,
+      width: painter.width + 14,
+      height: painter.height + 8,
+    );
+    if (!Rect.fromLTWH(0, 0, size.width, size.height).overlaps(box)) return;
+    if (placed.any(box.overlaps)) return;
+    placed.add(box);
+    painter.paint(canvas, at - Offset(painter.width / 2, painter.height / 2));
   }
 
   static TextPainter _layout(CountryLabel label, double alpha) {

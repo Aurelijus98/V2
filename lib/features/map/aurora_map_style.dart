@@ -7,11 +7,12 @@ import 'lighting/scene_lighting.dart';
 
 /// What the map draws the ground with.
 enum MapImagery {
-  /// The stylized dark vector map, from orbit to the street (the default):
-  /// no photo tiles are ever requested.
+  /// The stylized vector map, from orbit to the street (optional):
+  /// no photo tiles are requested while it is shown.
   vector,
 
-  /// The satellite photo (Esri World Imagery), without 3D buildings.
+  /// The satellite photo (Esri World Imagery) from orbit to the street —
+  /// the default — with 3D terrain, 3D buildings and a hybrid labels overlay.
   satellite,
 }
 
@@ -19,17 +20,20 @@ enum MapImagery {
 /// **MapLibre Native (Android Vulkan/GLES3, iOS Metal, Desktop)** and
 /// **MapLibre GL JS v6 (Web)**.
 ///
-/// One stylized dark vector map from orbit to the street, built 100 % from
-/// free, keyless sources:
+/// One seamless Earth from orbit to the street, built 100 % from free,
+/// keyless sources. The default is the satellite photo with a hybrid labels
+/// overlay; the stylized vector map is one tap away:
+///  * NASA Blue Marble + Esri World Imagery ([MapImagery.satellite], the
+///    default): a low-res copy of the same photo always lies underneath, so
+///    zooming never shows black gaps. Hidden layers request no tiles.
 ///  * OpenFreeMap (OpenStreetMap vector tiles): oceans, lakes and rivers,
 ///    forests, sand, bare rock and glaciers, parks and towns, country
-///    borders, capitals and town names, roads, rail and hiking trails, and
-///    glowing night streets. No shop or business points.
+///    borders, capitals, town, district and street names, roads, rail and
+///    hiking trails, and glowing night streets. No shop or business points.
 ///  * Mapterhorn DEM (terrarium): sculptural hillshade from orbit down to
 ///    the street, plus 3D terrain on the web.
-///  * Overture Maps 3D buildings & building parts via `pmtiles://` (z14+).
-///  * Optional, hidden by default: NASA Blue Marble + Esri World Imagery
-///    ([MapImagery.satellite]). Hidden layers request no tiles.
+///  * Overture Maps 3D buildings & building parts via `pmtiles://` (z14+),
+///    drawn over the photo and the labels alike.
 abstract final class AuroraMapStyle {
   // Source & layer IDs
   static const String blueMarble = 'blue-marble';
@@ -42,6 +46,8 @@ abstract final class AuroraMapStyle {
   static const String satelliteLow = 'satellite-low';
   static const int satelliteLowMaxZoom = 9;
   static const String cityLabels = 'city-labels';
+  static const String districtLabels = 'district-labels';
+  static const String roadNamesMid = 'road-names-mid';
   static const String capitalLabels = 'capital-labels';
   static const String terrainHillshade = 'terrain-hillshade';
   static const String terrainRelief = 'terrain-relief';
@@ -75,7 +81,8 @@ abstract final class AuroraMapStyle {
   static const String coast = 'water-coast';
   static const String waterways = 'waterways';
 
-  /// Layers only the vector map shows (the photo replaces them).
+  /// Layers only the vector map shows (the photo replaces them). 3D
+  /// buildings are NOT here: they rise over the photo too.
   static const List<String> vectorOnlyLayers = <String>[
     groundTexture,
     landcover,
@@ -85,7 +92,6 @@ abstract final class AuroraMapStyle {
     water,
     coast,
     waterways,
-    ...buildingLayers,
   ];
 
   /// Layers only the satellite map shows.
@@ -169,7 +175,7 @@ abstract final class AuroraMapStyle {
     String? cloudTiles,
     bool retina = false,
     bool enableWeb3dFeatures = false,
-    MapImagery imagery = MapImagery.vector,
+    MapImagery imagery = MapImagery.satellite,
     String demTileUrl = demTiles,
     String satelliteTileUrl = satelliteTiles,
     String glyphsUrl = glyphs,
@@ -179,7 +185,8 @@ abstract final class AuroraMapStyle {
     final photo = imagery == MapImagery.satellite;
     final photoLayout = <String, Object?>{'visibility': _visibility(photo)};
     final hillshade = hillshadeValues(lighting, imagery);
-    final ground = groundColors(lighting);
+    final ground = groundColors(lighting, photo: photo);
+    final palette = groundPalette(lighting, photo: photo);
     return <String, Object?>{
       'version': 8,
       'glyphs': glyphsUrl,
@@ -275,13 +282,13 @@ abstract final class AuroraMapStyle {
             'raster-fade-duration': enableWeb3dFeatures ? 0 : 300,
           },
         },
-        // Above the underlay's own zoom only: below it both would load the
-        // same tiles.
+        // From a little below the underlay's own zoom, overlapping the
+        // Blue Marble so there is never a gap while zooming.
         <String, Object?>{
           'id': satelliteLow,
           'type': 'raster',
           'source': satelliteLow,
-          'minzoom': satelliteLowMaxZoom + 0.5,
+          'minzoom': satelliteLowMaxZoom - 0.5,
           'layout': photoLayout,
           'paint': <String, Object?>{
             ...satellitePaintJson(lighting),
@@ -452,9 +459,9 @@ abstract final class AuroraMapStyle {
           'id': cityLights,
           'type': 'raster',
           'source': cityLights,
-          // Lights are a view from orbit: gone before the region view
-          // turns into towns (and before the z8 pixels would show).
-          'maxzoom': 8.1,
+          // Lights are a view from orbit: faded out by z5, long before the
+          // low-res pixels could show as orange blobs over the imagery.
+          'maxzoom': 5.5,
           'layout': <String, Object?>{
             'visibility': _visibility(cityLightsOn(lighting)),
           },
@@ -510,7 +517,82 @@ abstract final class AuroraMapStyle {
             'line-opacity': nightStreetsOpacity(lighting),
           },
         },
-        ..._buildingLayers(lighting, photo),
+        // Main road names from the region view; local streets take over
+        // at z15 (street-names). Line-placed and kept upright when the
+        // camera rotates or tilts.
+        <String, Object?>{
+          'id': roadNamesMid,
+          'type': 'symbol',
+          'source': 'osm',
+          'source-layer': 'transportation_name',
+          'minzoom': 11,
+          'maxzoom': 15,
+          'filter': <Object?>[
+            'all',
+            <Object?>[
+              'in',
+              <Object?>['get', 'class'],
+              <Object?>[
+                'literal',
+                <String>['motorway', 'trunk', 'primary', 'secondary', 'tertiary'],
+              ],
+            ],
+            <Object?>[
+              '!=',
+              <Object?>['get', 'brunnel'],
+              'tunnel',
+            ],
+            <Object?>[
+              '>=',
+              <Object?>[
+                'coalesce',
+                <Object?>['get', 'layer'],
+                0,
+              ],
+              0,
+            ],
+          ],
+          'layout': <String, Object?>{
+            'symbol-placement': 'line',
+            'text-field': _name,
+            'text-font': <String>['Noto Sans Regular'],
+            'text-letter-spacing': 0.04,
+            'text-size': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              11,
+              9.5,
+              14,
+              11,
+            ],
+            'text-pitch-alignment': 'viewport',
+            'text-rotation-alignment': 'map',
+            'text-keep-upright': true,
+            'text-max-angle': 30,
+            'symbol-spacing': 450,
+            'text-padding': 5,
+          },
+          'paint': <String, Object?>{
+            'text-color': _hex(palette.label),
+            'text-halo-color': _rgba(palette.labelHalo),
+            'text-halo-width': 0.9,
+            'text-halo-blur': 1.1,
+            'text-opacity': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              11,
+              0,
+              12,
+              0.75,
+              14.5,
+              0.75,
+              15,
+              0,
+            ],
+          },
+        },
         // Street names along the streets, upright when tilted; only
         // above-ground streets, so no name is half hidden inside a building.
         <String, Object?>{
@@ -557,13 +639,14 @@ abstract final class AuroraMapStyle {
             ],
             'text-pitch-alignment': 'viewport',
             'text-rotation-alignment': 'map',
+            'text-keep-upright': true,
             'text-max-angle': 30,
             'symbol-spacing': 420,
             'text-padding': 6,
           },
           'paint': <String, Object?>{
-            'text-color': _hex(groundPalette(lighting).label),
-            'text-halo-color': _rgba(groundPalette(lighting).labelHalo),
+            'text-color': _hex(palette.label),
+            'text-halo-color': _rgba(palette.labelHalo),
             'text-halo-width': 0.95,
             'text-halo-blur': 1.15,
             'text-opacity': <Object?>[
@@ -577,7 +660,7 @@ abstract final class AuroraMapStyle {
             ],
           },
         },
-        // Uppercase Lithuanian country labels with wide spacing, soft halo.
+        // Uppercase English country labels with wide spacing, soft halo.
         <String, Object?>{
           'id': countryLabels,
           'type': 'symbol',
@@ -623,14 +706,15 @@ abstract final class AuroraMapStyle {
         },
         // City and town names, written lightly: the biggest from the
         // country view, towns from the region (the tiles bring them in),
-        // villages close in, gone at street level.
+        // villages and hamlets close in, still faintly there at street
+        // level for context.
         <String, Object?>{
           'id': cityLabels,
           'type': 'symbol',
           'source': 'osm',
           'source-layer': 'place',
           'minzoom': 4,
-          'maxzoom': 14.5,
+          'maxzoom': 17.5,
           'filter': <Object?>[
             'all',
             <Object?>[
@@ -638,7 +722,7 @@ abstract final class AuroraMapStyle {
               <Object?>['get', 'class'],
               <Object?>[
                 'literal',
-                <String>['city', 'town', 'village'],
+                <String>['city', 'town', 'village', 'hamlet'],
               ],
             ],
             <Object?>[
@@ -671,6 +755,7 @@ abstract final class AuroraMapStyle {
                 'match',
                 <Object?>['get', 'class'],
                 'village',
+                'hamlet',
                 11,
                 <Object?>[
                   'case',
@@ -708,6 +793,7 @@ abstract final class AuroraMapStyle {
                 'match',
                 <Object?>['get', 'class'],
                 'village',
+                'hamlet',
                 0,
                 0.9,
               ],
@@ -716,6 +802,7 @@ abstract final class AuroraMapStyle {
                 'match',
                 <Object?>['get', 'class'],
                 'village',
+                'hamlet',
                 0,
                 0.9,
               ],
@@ -724,6 +811,64 @@ abstract final class AuroraMapStyle {
               12.5,
               0.85,
               14.5,
+              0.55,
+              16.5,
+              0.5,
+              17.5,
+              0,
+            ],
+          },
+        },
+        // Districts, suburbs and neighbourhoods: the quarter names between
+        // the city label and the street names.
+        <String, Object?>{
+          'id': districtLabels,
+          'type': 'symbol',
+          'source': 'osm',
+          'source-layer': 'place',
+          'minzoom': 11.5,
+          'maxzoom': 17,
+          'filter': <Object?>[
+            'in',
+            <Object?>['get', 'class'],
+            <Object?>[
+              'literal',
+              <String>['suburb', 'quarter', 'neighbourhood'],
+            ],
+          ],
+          'layout': <String, Object?>{
+            'text-field': _name,
+            'text-font': <String>['Noto Sans Regular'],
+            'text-letter-spacing': 0.06,
+            'text-size': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              11.5,
+              10.5,
+              14,
+              12,
+            ],
+            'text-max-width': 8,
+            'text-padding': 8,
+            'symbol-sort-key': 6,
+          },
+          'paint': <String, Object?>{
+            'text-color': _rgba(ground.label),
+            'text-halo-color': _rgba(ground.labelHalo),
+            'text-halo-width': 1.0,
+            'text-halo-blur': 1.3,
+            'text-opacity': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              11.5,
+              0,
+              12.5,
+              0.8,
+              16,
+              0.75,
+              17,
               0,
             ],
           },
@@ -787,14 +932,18 @@ abstract final class AuroraMapStyle {
             ],
           },
         },
+        // 3D buildings last: drawn over the labels, so a name behind a
+        // building is covered by it instead of floating on top (terrain
+        // occlusion handles the mountains).
+        ..._buildingLayers(lighting, photo: photo),
       ],
     };
   }
 
   static const List<Object?> _name = <Object?>[
     'coalesce',
-    <Object?>['get', 'name:lt'],
     <Object?>['get', 'name_en'],
+    <Object?>['get', 'name:en'],
     <Object?>['get', 'name'],
   ];
 
@@ -1037,7 +1186,10 @@ abstract final class AuroraMapStyle {
     ];
   }
 
-  static List<Object?> _buildingLayers(SceneLighting lighting, bool photo) {
+  static List<Object?> _buildingLayers(
+    SceneLighting lighting, {
+    bool photo = false,
+  }) {
     const height = _height;
     final base = <Object?>[
       'coalesce',
@@ -1095,10 +1247,11 @@ abstract final class AuroraMapStyle {
           'source-layer': sources[k].$1,
           'minzoom': buildingsStart,
           'filter': ?sources[k].$2,
-          // Never over the photo: they would clash with its own roofs.
-          'layout': <String, Object?>{'visibility': _visibility(!photo)},
           'paint': <String, Object?>{
-            'fill-extrusion-color': buildingColorExpression(lighting),
+            'fill-extrusion-color': buildingColorExpression(
+              lighting,
+              photo: photo,
+            ),
             'fill-extrusion-height': height,
             'fill-extrusion-base': sources[k].$3,
             'fill-extrusion-opacity': <Object?>[
@@ -1357,7 +1510,10 @@ abstract final class AuroraMapStyle {
   /// Lines and street names over the ground: white roads, brown trails and
   /// grey rail by day, the same lines lifted out of the dark ground at
   /// night (never darker than the land they cross).
-  static GroundPalette groundPalette(SceneLighting lighting) {
+  static GroundPalette groundPalette(
+    SceneLighting lighting, {
+    bool photo = false,
+  }) {
     final k = groundKey(lighting);
     Color tone(int day, int dusk, int night) {
       final warm = Color.lerp(Color(day), Color(dusk), 0.22 * k.golden)!;
@@ -1368,12 +1524,14 @@ abstract final class AuroraMapStyle {
       trail: tone(0xFFA0763F, 0xFFA2703B, 0xFF7A6A52),
       rail: tone(0xFF9DA1A8, 0xFF9E9A9C, 0xFF434B5C),
       roads: tone(0xFFFFFFFF, 0xFFFFF1DE, 0xFF363E50),
-      label: tone(0xFF333D4C, 0xFF3A3540, 0xFFD5DDE8),
-      labelHalo: Color.lerp(
-        const Color(0xE6FFFFFF),
-        const Color(0xC4121826),
-        k.night,
-      )!,
+      // Over the photo: clean semi-transparent white with a dark halo,
+      // readable on any imagery, day or night (a hybrid labels overlay).
+      label: photo
+          ? const Color(0xF2F7F9FC)
+          : tone(0xFF333D4C, 0xFF3A3540, 0xFFD5DDE8),
+      labelHalo: photo
+          ? const Color(0xB3000000)
+          : Color.lerp(const Color(0xE6FFFFFF), const Color(0xC4121826), k.night)!,
     );
   }
 
@@ -1431,7 +1589,10 @@ abstract final class AuroraMapStyle {
   /// The ground's colours for [lighting]: day hues warmed a little at
   /// golden hour, eased into their night hues with the ground's darkening
   /// curve.
-  static GroundColors groundColors(SceneLighting lighting) {
+  static GroundColors groundColors(
+    SceneLighting lighting, {
+    bool photo = false,
+  }) {
     final k = groundKey(lighting);
     Color c(int day, int night, {double warm = 0.12}) => Color.lerp(
       Color.lerp(Color(day), const Color(0xFFF2C79A), warm * k.golden)!,
@@ -1453,12 +1614,14 @@ abstract final class AuroraMapStyle {
       use: tones(useTones),
       casing: c(0xFFC9C1B2, 0xFF151B27),
       border: a(0xFF9A8FB3, 0xFF8E9DBB),
-      label: a(0xFF2F3A4A, 0xF0EEF2F7),
-      labelHalo: a(0xDDFFFFFF, 0x99121826),
-      country: a(0xFF55607A, 0xCCE2E8F0),
-      countryHalo: a(0xC8FFFFFF, 0xB30B1018),
-      capital: a(0xFF1B2533, 0xFFF8FAFC),
-      capitalHalo: a(0xE6FFFFFF, 0x5260A5FA),
+      // Over the photo the labels are a hybrid overlay: semi-transparent
+      // white with a dark halo, readable on any imagery.
+      label: photo ? const Color(0xF2F7F9FC) : a(0xFF2F3A4A, 0xF0EEF2F7),
+      labelHalo: photo ? const Color(0xB3000000) : a(0xDDFFFFFF, 0x99121826),
+      country: photo ? const Color(0xF2F5F7FA) : a(0xFF55607A, 0xCCE2E8F0),
+      countryHalo: photo ? const Color(0xB3000000) : a(0xC8FFFFFF, 0xB30B1018),
+      capital: photo ? const Color(0xFFFFFFFF) : a(0xFF1B2533, 0xFFF8FAFC),
+      capitalHalo: photo ? const Color(0xCC0B1018) : a(0xE6FFFFFF, 0x5260A5FA),
     );
   }
 
@@ -1665,7 +1828,8 @@ abstract final class AuroraMapStyle {
   static bool cityLightsOn(SceneLighting lighting) =>
       nightness(lighting) > 0.01;
 
-  /// Brightest from space, fainter on the way down, gone by z8.
+  /// Brightest from space, fading on the way down, gone by z5 so the
+  /// country view never shows pixelated lights.
   static List<Object?> cityLightsOpacity(SceneLighting lighting) {
     final n = _r(nightness(lighting));
     return <Object?>[
@@ -1674,11 +1838,9 @@ abstract final class AuroraMapStyle {
       <Object?>['zoom'],
       3,
       _r(n * 0.9),
-      5,
+      4,
       _r(n * 0.5),
-      6.5,
-      _r(n * 0.18),
-      8,
+      5,
       0,
     ];
   }
@@ -1703,12 +1865,24 @@ abstract final class AuroraMapStyle {
   /// 3D buildings: warm light stone by day (a little warmer at golden
   /// hour), slate-blue after dark, a step lighter than the night ground;
   /// taller ones a touch lighter, lit by the sun's directional light.
-  static List<Object?> buildingColorExpression(SceneLighting lighting) {
+  static List<Object?> buildingColorExpression(
+    SceneLighting lighting, {
+    bool photo = false,
+  }) {
     final g = _golden(lighting);
     final dark = buildingNightness(lighting);
     String tone(int day, int golden, int night) {
       final sunlit = Color.lerp(Color(day), Color(golden), g * 0.3)!;
-      return _hex(Color.lerp(sunlit, Color(night), dark)!);
+      var c = Color.lerp(sunlit, Color(night), dark)!;
+      if (photo) {
+        // Over the photo, neutral concrete reads better than warm stone.
+        c = Color.lerp(
+          c,
+          Color.lerp(const Color(0xFFB3AEA6), const Color(0xFF333A48), dark)!,
+          0.55,
+        )!;
+      }
+      return _hex(c);
     }
 
     return <Object?>[

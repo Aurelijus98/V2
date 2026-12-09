@@ -6,6 +6,7 @@ import 'package:aurora_globe/features/home/aurora_home_screen.dart';
 import 'package:aurora_globe/features/map/gps/user_location.dart';
 import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
 import 'package:aurora_globe/features/map/map_scene_port.dart';
+import 'package:aurora_globe/features/splash/veromaps_minimal_splash.dart';
 import 'package:aurora_globe/features/timeline/timeline_controller.dart';
 import 'package:aurora_globe/main.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -82,12 +83,16 @@ void main() {
           child: const AuroraGlobeApp(),
         ),
       );
-      expect(find.text('Ruošiamas 3D gaublys…'), findsOneWidget);
+      expect(find.byType(VeroMapsMinimalSplash), findsOneWidget);
+      expect(find.text('CARTOGRAPHY OF TRUTH'), findsOneWidget);
 
       container
           .read(timelineControllerProvider.notifier)
           .attachScene(_NoopScene());
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 2700));
+      await tester.pump();
+      expect(find.byType(VeroMapsMinimalSplash), findsNothing);
 
       // Blur only inside the small glass map controls, never full-screen.
       expect(_blurOutsideGlass(), findsNothing);
@@ -101,24 +106,24 @@ void main() {
       expect(insets!.value.top, insets!.value.bottom);
       expect(tester.takeException(), isNull);
 
-      // One imagery button: 3D Map by default, tap flips to Satellite,
-      // tap again returns to the vector map.
-      expect(find.text('3D Map'), findsOneWidget);
-      expect(find.text('Satellite'), findsNothing);
-      await tester.tap(find.text('3D Map'));
-      await tester.pump();
+      // One imagery button: Satellite by default, tap flips to the 3D Map,
+      // tap again returns to the photo.
       expect(find.text('Satellite'), findsOneWidget);
       expect(find.text('3D Map'), findsNothing);
       await tester.tap(find.text('Satellite'));
       await tester.pump();
       expect(find.text('3D Map'), findsOneWidget);
+      expect(find.text('Satellite'), findsNothing);
+      await tester.tap(find.text('3D Map'));
+      await tester.pump();
+      expect(find.text('Satellite'), findsOneWidget);
 
       // Compact `i` attribution opens dialog cleanly.
-      await tester.tap(find.byTooltip('Šaltiniai ir licencijos'));
+      await tester.tap(find.byTooltip('Sources & licenses'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('Žemėlapio duomenys ir šaltiniai'), findsOneWidget);
-      await tester.tap(find.text('Uždaryti'));
+      expect(find.text('Map data & sources'), findsOneWidget);
+      await tester.tap(find.text('Close'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
@@ -155,7 +160,9 @@ void main() {
       container
           .read(timelineControllerProvider.notifier)
           .attachScene(_NoopScene());
-      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 2700));
+      await tester.pump();
 
       expect(_blurOutsideGlass(), findsNothing);
       expect(insets!.value.left, 0);

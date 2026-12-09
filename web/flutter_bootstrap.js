@@ -8,7 +8,7 @@
     var boot = document.getElementById('boot');
     if (boot) {
       boot.classList.add('gone');
-      setTimeout(function () { boot.remove(); }, 700);
+      setTimeout(function () { boot.remove(); }, 280);
     }
   }
   function showBootError(err) {
@@ -18,11 +18,11 @@
     if (!boot || !text) return;
     var spinner = boot.querySelector('i');
     if (spinner) spinner.style.display = 'none';
-    text.textContent = 'Nepavyko užkrauti programos. Perkraukite puslapį (Ctrl+Shift+R).';
+    text.textContent = 'The app failed to load. Reload the page (Ctrl+Shift+R).';
     if (!boot.querySelector('button')) {
       var btn = document.createElement('button');
-      btn.textContent = 'Perkrauti';
-      btn.style.cssText = 'margin-top:4px;padding:7px 16px;border-radius:99px;border:1px solid rgba(255,198,92,.45);background:rgba(255,198,92,.14);color:#F5F7FA;font:600 12px/1 system-ui,sans-serif;cursor:pointer;';
+      btn.textContent = 'Reload';
+      btn.style.cssText = 'margin-top:4px;padding:7px 16px;border-radius:99px;border:1px solid rgba(25,184,107,.5);background:rgba(25,184,107,.16);color:#F5F7FA;font:600 12px/1 system-ui,sans-serif;cursor:pointer;';
       btn.onclick = function () { location.reload(); };
       boot.appendChild(btn);
     }

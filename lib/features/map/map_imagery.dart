@@ -4,15 +4,16 @@ import 'aurora_map_style.dart';
 
 export 'aurora_map_style.dart' show MapImagery;
 
-/// The ground the globe and the street map draw: the stylized vector map
-/// by default, the satellite photo on request (nothing of it loads before).
+/// The ground the globe and the street map draw: the satellite photo by
+/// default (seamless from orbit to the street, with 3D terrain, buildings
+/// and a hybrid labels overlay); the stylized vector map is one tap away.
 final mapImageryProvider = NotifierProvider<MapImageryController, MapImagery>(
   MapImageryController.new,
 );
 
 class MapImageryController extends Notifier<MapImagery> {
   @override
-  MapImagery build() => MapImagery.vector;
+  MapImagery build() => MapImagery.satellite;
 
   void select(MapImagery imagery) => state = imagery;
 

@@ -3,7 +3,7 @@
 Sources (all free):
   * Natural Earth 1:50m admin-0 land boundary lines and countries (public
     domain) — border geometry, label points, label rank and zoom.
-  * Unicode CLDR territory names in Lithuanian (Unicode License).
+  * Unicode CLDR territory names in English (Unicode License).
 
 Outputs:
   assets/earth/borders.webp   4096×2048 equirectangular distance field,
@@ -13,7 +13,7 @@ Outputs:
                               by cos latitude), 255 = 8 texels or farther.
                               The shader draws soft lines of a constant
                               on-screen width from it at any zoom.
-  assets/earth/countries.json [{n, lat, lng, r, z}]: Lithuanian name, label
+  assets/earth/countries.json [{n, lat, lng, r, z}]: English name, label
                               point, Natural Earth label rank and minimum
                               label zoom.
 
@@ -37,7 +37,7 @@ OUT = os.path.join(os.path.dirname(__file__), "..", "assets", "earth")
 NE = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/"
 CLDR = (
     "https://raw.githubusercontent.com/unicode-org/cldr-json/main/cldr-json/"
-    "cldr-localenames-full/main/lt/territories.json"
+    "cldr-localenames-full/main/en/territories.json"
 )
 
 W, H = 4096, 2048
@@ -45,7 +45,7 @@ RANGE = 8.0  # texels encoded
 SCALE = 255.0 / RANGE
 
 # Shorter forms that read better on a globe.
-OVERRIDES = {"US": "JAV"}
+OVERRIDES = {"US": "USA"}
 
 
 def fetch(url: str, path: str) -> str:
@@ -119,16 +119,16 @@ def main() -> None:
     os.makedirs(cache, exist_ok=True)
     border_path = fetch(NE + "ne_50m_admin_0_boundary_lines_land.geojson", os.path.join(cache, "ne_borders.geojson"))
     country_path = fetch(NE + "ne_50m_admin_0_countries.geojson", os.path.join(cache, "ne_countries.geojson"))
-    cldr_path = fetch(CLDR, os.path.join(cache, "cldr_lt_territories.json"))
+    cldr_path = fetch(CLDR, os.path.join(cache, "cldr_en_territories.json"))
 
-    with open(border_path) as f:
+    with open(border_path, encoding="utf-8") as f:
         d = distance_field(lines(json.load(f)))
     img = np.clip(np.round(d * SCALE), 0, 255).astype(np.uint8)
     Image.fromarray(img, "L").save(os.path.join(OUT, "borders.webp"), lossless=True, quality=100, method=6)
 
-    with open(cldr_path) as f:
-        names = json.load(f)["main"]["lt"]["localeDisplayNames"]["territories"]
-    with open(country_path) as f:
+    with open(cldr_path, encoding="utf-8") as f:
+        names = json.load(f)["main"]["en"]["localeDisplayNames"]["territories"]
+    with open(country_path, encoding="utf-8") as f:
         out = labels(json.load(f), names)
     with open(os.path.join(OUT, "countries.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))

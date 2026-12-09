@@ -75,18 +75,18 @@ void main() {
     // Tapping the chip opens the time controls. Two pumps: the first starts
     // the AnimatedSize expansion, the second finishes it (a single timed pump
     // would leave the bar hit-testable only at its old, chip-sized bounds).
-    await tester.tap(find.byTooltip('Keisti laiką'));
+    await tester.tap(find.byTooltip('Change time'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(SolarTimeSlider), findsOneWidget);
 
     // Play / Pause timelapse toggle leaves LIVE and pauses cleanly.
-    await tester.tap(find.byTooltip('Paleisti paros animaciją (Timelapse)'));
+    await tester.tap(find.byTooltip('Play the 24-hour timelapse'));
     await tester.pump();
     expect(container.read(timelineControllerProvider).isPlaying, isTrue);
     expect(container.read(timelineControllerProvider).isLive, isFalse);
 
-    await tester.tap(find.byTooltip('Pristabdyti paros animaciją'));
+    await tester.tap(find.byTooltip('Pause the timelapse'));
     await tester.pump();
     expect(container.read(timelineControllerProvider).isPlaying, isFalse);
 
@@ -116,7 +116,7 @@ void main() {
       );
 
       // Open the time controls first (start + finish the expansion animation).
-      await tester.tap(find.byTooltip('Keisti laiką'));
+      await tester.tap(find.byTooltip('Change time'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
@@ -158,7 +158,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Expanded bar (play + slider + LIVE + date + collapse) must fit too.
-    await tester.tap(find.byTooltip('Keisti laiką'));
+    await tester.tap(find.byTooltip('Change time'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(tester.takeException(), isNull);

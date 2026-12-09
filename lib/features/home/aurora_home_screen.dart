@@ -8,10 +8,13 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/glass_controls.dart';
 import '../../core/ui/measure_size.dart';
+import '../map/gps/my_location_button.dart';
 import '../map/map_imagery.dart';
 import '../map/space_globe_view.dart';
 import '../map/widgets/attribution_button.dart';
 import '../moon/moon_panel.dart';
+import '../search/search_bar.dart';
+import '../splash/veromaps_minimal_splash.dart';
 import '../timeline/timeline_controller.dart';
 import '../timeline/widgets/timeline_bar.dart';
 import 'aurora_strings.dart';
@@ -30,11 +33,12 @@ final auroraMapLayerProvider = Provider<AuroraMapLayerBuilder>(
 /// Main Aurora Globe screen (0-lag mandate: ZERO `BackdropFilter`, ZERO
 /// Flutter Widget markers over the map).
 ///
-/// Layout: no top bar — the map owns the screen. Right-edge single imagery
-/// toggle (3D Map ⇄ Satellite), globe, `+ / −` & compact `i` attribution
-/// controls, and a bottom `TimelineBar` that is a tiny LIVE chip by default
-/// (real sun) and expands to the solar scrubber on tap. The 3D Earth stays
-/// strictly centered on every screen size.
+/// Layout: a floating Photon search bar (voice input) with a My Location
+/// button at the top, right-edge single imagery toggle (3D Map ⇄ Satellite),
+/// globe, `+ / −` & compact `i` attribution controls, and a bottom
+/// `TimelineBar` that is a tiny LIVE chip by default (real sun) and expands
+/// to the solar scrubber on tap. The 3D Earth stays strictly centered on
+/// every screen size.
 class AuroraHomeScreen extends ConsumerStatefulWidget {
   const AuroraHomeScreen({super.key, this.sideRail, this.bottomDock});
 
@@ -54,6 +58,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 
   final ValueNotifier<EdgeInsets> _hudInsets = ValueNotifier(EdgeInsets.zero);
 
+  double _topExtent = 56;
   double _timelineHeight = 30;
 
   late final Widget _map = ref.read(auroraMapLayerProvider)(_hudInsets);
@@ -73,7 +78,8 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
     // Symmetric insets guarantee the 3D globe and MapLibre camera stay dead
     // center (viewport.width / 2, viewport.height / 2) on every screen size.
     final horizontal = math.max(system.left, system.right);
-    final vertical = system.bottom + 12 + _timelineHeight;
+    final bottom = system.bottom + 12 + _timelineHeight;
+    final vertical = math.max(_topExtent, bottom);
     final next = EdgeInsets.symmetric(
       horizontal: horizontal,
       vertical: vertical,
@@ -109,7 +115,42 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             height: 156,
             child: const IgnorePointer(child: _BottomLegibilityScrim()),
           ),
-          const Positioned.fill(child: _LoadVeil()),
+
+          // Floating Photon search (voice input) + My Location button.
+          Positioned(
+            top: system.top + 8,
+            left: system.left + _margin,
+            right: system.right + _margin,
+            child: MeasureSize(
+              onChange: (size) {
+                final nextTop = system.top + 8 + size.height;
+                if ((nextTop - _topExtent).abs() > 0.5) {
+                  setState(() => _topExtent = nextTop);
+                }
+                _publishInsets(system: system);
+              },
+              child: _intercept(
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = math.max(
+                      120.0,
+                      math.min(560.0, constraints.maxWidth - 52),
+                    );
+                    return Row(
+                      children: [
+                        SizedBox(
+                          width: width,
+                          child: const RepaintBoundary(child: AuroraSearchBar()),
+                        ),
+                        const SizedBox(width: 10),
+                        const MyLocationButton(),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
 
           // Optional right-edge side rail.
           if (widget.sideRail case final rail?)
@@ -187,6 +228,10 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             intercept: _intercept,
             bottomClearance: bottomControlsClearance + _gap + 230,
           ),
+
+          // Full-screen VeroMaps animated splash while the 3D globe loads in
+          // parallel underneath; unmounts completely once finished (0 overhead).
+          const Positioned.fill(child: _LoadVeil()),
         ],
       ),
     );
@@ -196,8 +241,8 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 /// Bottom-right map controls: the globe button, a glass `+ / −` pill (click
 /// for one eased step, hold to zoom smoothly) and the `i` button. Phones and
 /// narrow windows (< 768 px) zoom with their fingers, so the pill is hidden.
-/// One imagery button: shows the active layer — the stylized "3D Map"
-/// (always the default) — and flips to the satellite photo on tap.
+/// One imagery button: shows the active layer — the satellite photo
+/// (always the default) — and flips to the stylized "3D Map" on tap.
 class _ImageryToggle extends ConsumerWidget {
   const _ImageryToggle();
 
@@ -353,54 +398,15 @@ class _LoadVeilState extends ConsumerState<_LoadVeil> {
     );
     if (ready && _dismissed) return const SizedBox.shrink();
 
-    return IgnorePointer(
-      ignoring: ready,
-      child: AnimatedOpacity(
-        opacity: ready ? 0 : 1,
-        duration: const Duration(milliseconds: 500),
-        curve: Curves.easeOutCubic,
-        onEnd: () {
-          if (ready && mounted && !_dismissed) {
-            setState(() => _dismissed = true);
-          }
-        },
-        child: ColoredBox(
-          color: AppColors.oled,
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 40),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (error != null)
-                    const Icon(Icons.cloud_off_rounded, color: AppColors.live)
-                  else if (!ready)
-                    const SizedBox.square(
-                      dimension: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
-                        color: AppColors.sun,
-                      ),
-                    )
-                  else
-                    const SizedBox.square(dimension: 22),
-                  const SizedBox(height: 14),
-                  Text(
-                    error ?? AuroraStrings.loadingGlobe,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      height: 1.4,
-                      letterSpacing: 0.4,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    final splash = VeroMapsMinimalSplash(
+      ready: ready,
+      error: error,
+      onComplete: () {
+        if (mounted && !_dismissed) {
+          setState(() => _dismissed = true);
+        }
+      },
     );
+    return kIsWeb ? PointerInterceptor(child: splash) : splash;
   }
 }

@@ -50,7 +50,7 @@ class AttributionButton extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '3D Kosminis gaublys',
+              '3D Space Globe',
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
@@ -68,7 +68,7 @@ class AttributionButton extends StatelessWidget {
             ),
             SizedBox(height: 12),
             Text(
-              '3D Miestai ir žemėlapis',
+              '3D Cities & Map',
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,

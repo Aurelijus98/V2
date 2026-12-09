@@ -222,8 +222,8 @@ void main() {
     },
   );
 
-  test('the vector map is the default and loads no photo; the photo hides '
-      'the 3D buildings', () {
+  test('the satellite photo is the default; the vector map is one tap away; '
+      '3D buildings rise over both', () {
     SceneLighting at(double elevation) => SceneLighting.fromSun(
       SunPosition(
         azimuth: 180,
@@ -240,7 +240,7 @@ void main() {
     }
 
     const sun = SubsolarPoint(latitude: 0, longitude: 0);
-    final vector = AuroraMapStyle.document(
+    final photo = AuroraMapStyle.document(
       at(20),
       sun,
       groundTiles: 'tiles/ground/{z}/{x}/{y}.webp',
@@ -250,13 +250,13 @@ void main() {
       AuroraMapStyle.satelliteLow,
       AuroraMapStyle.satellite,
     ]) {
-      expect(visibility(vector, id), 'none', reason: id);
+      expect(visibility(photo, id), 'visible', reason: id);
     }
     for (final id in AuroraMapStyle.vectorOnlyLayers) {
-      expect(visibility(vector, id), 'visible', reason: id);
+      expect(visibility(photo, id), 'none', reason: id);
     }
     // City lights (NASA tiles) only after sunset.
-    expect(visibility(vector, AuroraMapStyle.cityLights), 'none');
+    expect(visibility(photo, AuroraMapStyle.cityLights), 'none');
     expect(
       visibility(
         AuroraMapStyle.document(at(-12), sun),
@@ -265,14 +265,21 @@ void main() {
       'visible',
     );
 
-    final photo = AuroraMapStyle.document(
+    final vector = AuroraMapStyle.document(
       at(20),
       sun,
-      imagery: MapImagery.satellite,
+      imagery: MapImagery.vector,
+      groundTiles: 'tiles/ground/{z}/{x}/{y}.webp',
     );
-    expect(visibility(photo, AuroraMapStyle.satellite), 'visible');
+    expect(visibility(vector, AuroraMapStyle.satellite), 'none');
+    for (final id in AuroraMapStyle.vectorOnlyLayers) {
+      expect(visibility(vector, id), 'visible', reason: id);
+    }
+    // No visibility gate on buildings: they rise over photo and vector
+    // alike, drawn above the labels so a name behind one is covered.
     for (final id in AuroraMapStyle.buildingLayers) {
-      expect(visibility(photo, id), 'none', reason: id);
+      expect(visibility(photo, id), isNull, reason: id);
+      expect(visibility(vector, id), isNull, reason: id);
     }
   });
 

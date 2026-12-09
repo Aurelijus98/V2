@@ -409,6 +409,10 @@ void main() {
       // City lights: on through civil twilight (and in totality).
       float night = smoothstep(0.02, -0.10, cs);
       night = max(night, smoothstep(0.75, 0.995, 1.0 - ecl));
+      // Lights are a view from orbit: fade them out on the way down so the
+      // handover to the map never shows pixelated blobs (matches the map's
+      // city-lights fade between z3 and z5).
+      float lightsFade = 1.0 - smoothstep(700.0, 1400.0, uRadius);
 
       if (uStyle < 1.0) {
         vec3 tSun = sunTransmit(1.0, cs) * ecl;
@@ -441,14 +445,14 @@ void main() {
 
         // City lights, dimmed and diffused by cloud.
         vec3 lampColor = mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.82, 0.6), clamp(lights * 3.0, 0.0, 1.0));
-        vec3 emission = 3.4 * lights * lampColor * night;
+        vec3 emission = 3.4 * lights * lampColor * night * lightsFade;
         ground += emission * (1.0 - 0.85 * cloud);
         ground += border * night * vec3(0.07, 0.06, 0.045); // faint at night
 
         // Cloud tops: bright, forward-scattering, lit after ground sunset.
         float wrap = clamp((cs + 0.08) / 1.08, 0.0, 1.0);
         vec3 cloudCol = 0.85 / PI * (SUN_E * tCloudTop * wrap + ambient * 1.4);
-        cloudCol += 0.9 * glow * vec3(1.0, 0.6, 0.3) * night;
+        cloudCol += 0.9 * glow * vec3(1.0, 0.6, 0.3) * night * lightsFade;
         surface = mix(ground, cloudCol, cloud);
       }
 
@@ -536,12 +540,42 @@ void main() {
         col += vec3(1.0, 0.93, 0.8) * water * step(0.0, cs) * ecl *
                (pow(nh, 600.0) * 0.45 + pow(nh, 60.0) * 0.04);
         vec3 lamp = mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.85, 0.62), clamp(lights * 3.0, 0.0, 1.0));
-        col += lamp * (lights * 1.6 + 0.35 * glow) * night;
+        col += lamp * (lights * 1.6 + 0.35 * glow) * night * lightsFade;
 
         // Display colour → scene-linear, so the tone curve gives it back.
         vec3 styl = invAces(pow(clamp(col, 0.0, 0.98), vec3(2.2))) / uExposure;
         surface = mix(surface, styl, uStyle);
       }
+
+      // ── holographic lat/lon graticule ─────────────────────────────────────
+      // A faint cyan 10° wireframe that follows the sphere: thin antialiased
+      // lines with a soft glow, a slightly stronger equator and 0°/180°
+      // meridians, small crosshair ticks at the intersections. Additive and
+      // dim enough to leave continent outlines and city lights untouched.
+      float lon = atan(w.y, w.x);
+      float pxPerRad = t * apx / max(cosV, 0.08);
+      const float GRID = PI / 18.0; // 10°
+      float dLatPx = abs(fract(lat / GRID + 0.5) - 0.5) * GRID * pxPerRad;
+      float dLonPx = abs(fract(lon / GRID + 0.5) - 0.5) * GRID * cosLat * pxPerRad;
+      // Meridians converge at the poles: fade them out below a few px apart.
+      float lonResolve = smoothstep(1.5, 4.0, GRID * cosLat * pxPerRad);
+      float lineLat = 1.0 - smoothstep(0.35, 1.1, dLatPx);
+      float lineLon = (1.0 - smoothstep(0.35, 1.1, dLonPx)) * lonResolve;
+      float glowLat = exp(-dLatPx * dLatPx / 9.0);
+      float glowLon = exp(-dLonPx * dLonPx / 9.0) * lonResolve;
+      // Crosshair ticks: the lines brighten briefly around each intersection.
+      float tick = max(lineLat * (1.0 - smoothstep(1.0, 4.0, dLonPx)),
+                       lineLon * (1.0 - smoothstep(1.0, 4.0, dLatPx)));
+      // Equator, prime meridian and antimeridian read a little stronger.
+      float axis = max(1.0 - smoothstep(0.0, 2.0, abs(lat) * pxPerRad),
+                   max(1.0 - smoothstep(0.0, 2.0, abs(lon) * pxPerRad),
+                       1.0 - smoothstep(0.0, 2.0, abs(abs(lon) - PI) * pxPerRad)));
+      float gridA = (max(lineLat, lineLon) * 0.5 +
+                     max(glowLat, glowLon) * 0.16 +
+                     tick * 0.45 +
+                     axis * max(lineLat, lineLon) * 0.5) *
+                    smoothstep(0.06, 0.35, cosV);
+      surface += vec3(0.32, 0.82, 1.0) * gridA * mix(0.10, 0.30, night);
 
       float edge = (1.0 - miss) * uRadius / uPxScale; // device px inside limb
       coverage = clamp(edge + 0.5, 0.0, 1.0);

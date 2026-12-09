@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -216,6 +217,10 @@ class TimelineController extends Notifier<TimelineState> {
   /// The user's live position for the puck; null hides it.
   void updateUserLocation(UserLocation? location) =>
       _scene?.setUserLocation(location);
+
+  /// Follow Mode as the attached scene reports it (null before attach).
+  /// Manual map drags turn it off; the My Location button watches this.
+  ValueListenable<bool>? get followingUser => _scene?.followingUser;
 
   /// Follow Mode: the camera tracks the user (and their heading).
   void followUser(bool follow, {bool withHeading = false}) =>

@@ -1,7 +1,7 @@
 /// Allocation-light, locale-independent time formatting for the HUD.
 abstract final class TimeFormat {
-  static const List<String> _weekdaysLt = <String>[
-    'Pr', 'An', 'Tr', 'Kt', 'Pn', 'Št', 'Sk', //
+  static const List<String> _weekdaysEn = <String>[
+    'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', //
   ];
 
   /// `HH:mm:ss`
@@ -17,9 +17,9 @@ abstract final class TimeFormat {
     return '${_pad2(s ~/ 3600)}:${_pad2((s % 3600) ~/ 60)}';
   }
 
-  /// `Pr, 2026-12-07`
+  /// `Mon, 2026-12-07`
   static String weekdayDate(DateTime d) =>
-      '${_weekdaysLt[d.weekday - 1]}, ${d.year}-${_pad2(d.month)}-${_pad2(d.day)}';
+      '${_weekdaysEn[d.weekday - 1]}, ${d.year}-${_pad2(d.month)}-${_pad2(d.day)}';
 
   /// `9 h 41 min`
   static String duration(Duration d) {

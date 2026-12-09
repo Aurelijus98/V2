@@ -77,8 +77,9 @@ class MapLibreCloseupController {
 
   bool _prepared = false;
 
-  /// The ground the map draws: the vector map unless the photo is chosen.
-  MapImagery _imagery = MapImagery.vector;
+  /// The ground the map draws: the satellite photo by default, the
+  /// stylized vector map one tap away.
+  MapImagery _imagery = MapImagery.satellite;
   MapImagery? _appliedImagery;
   ({double night, double golden})? _appliedGround;
   String? _appliedSky;
@@ -590,8 +591,9 @@ class MapLibreCloseupController {
 
     if (lightingChanged) {
       _appliedLighting = lighting;
+      final photo = _imagery == MapImagery.satellite;
       final sat = AuroraMapStyle.satelliteValues(lighting);
-      final palette = AuroraMapStyle.groundPalette(lighting);
+      final palette = AuroraMapStyle.groundPalette(lighting, photo: photo);
       final light = AuroraMapStyle.lightValues(lighting);
       final nextFacadeLight = AuroraMapStyle.facadeLight(lighting);
       final nextNightness =
@@ -649,7 +651,7 @@ class MapLibreCloseupController {
           if (groundChanged) {
             _paintGround(
               style,
-              AuroraMapStyle.groundColors(lighting),
+              AuroraMapStyle.groundColors(lighting, photo: photo),
               lighting,
             );
             _paintRelief(style, lighting);
@@ -689,11 +691,16 @@ class MapLibreCloseupController {
               if (layer is LineStyleLayer) layer.color = Literal<Color>(color);
             }
 
-            final names = style.layers[AuroraMapStyle.streetNames];
-            if (names is SymbolStyleLayer) {
-              names
-                ..textColor = Literal<Color>(palette.label)
-                ..textHaloColor = Literal<Color>(palette.labelHalo);
+            for (final id in const <String>[
+              AuroraMapStyle.streetNames,
+              AuroraMapStyle.roadNamesMid,
+            ]) {
+              final names = style.layers[id];
+              if (names is SymbolStyleLayer) {
+                names
+                  ..textColor = Literal<Color>(palette.label)
+                  ..textHaloColor = Literal<Color>(palette.labelHalo);
+              }
             }
             setLineColor(AuroraMapStyle.trails, palette.trail);
             setLineColor(AuroraMapStyle.railLines, palette.rail);
@@ -728,7 +735,7 @@ class MapLibreCloseupController {
 
           if (facadeChanged) {
             final expr = Expression<Color>.raw(
-              AuroraMapStyle.buildingColorExpression(lighting),
+              AuroraMapStyle.buildingColorExpression(lighting, photo: photo),
             );
             for (final id in AuroraMapStyle.buildingLayers) {
               final layer = style.layers[id];
@@ -774,8 +781,9 @@ class MapLibreCloseupController {
     }
   }
 
-  /// Shows the stylized vector ground or the satellite photo (without 3D
-  /// buildings). Only visibility changes: hidden layers fetch nothing.
+  /// Shows the satellite photo (default, with 3D buildings and the hybrid
+  /// labels overlay) or the stylized vector ground. Only visibility and
+  /// paint change: hidden layers fetch nothing.
   void setImagery(MapImagery imagery) {
     if (_disposed) return;
     _imagery = imagery;
@@ -800,7 +808,35 @@ class MapLibreCloseupController {
       if (hillshade is HillshadeStyleLayer && lighting != null) {
         _paintHillshade(hillshade, lighting);
       }
-      if (lighting != null) _paintRelief(style, lighting);
+      if (lighting != null) {
+        _paintRelief(style, lighting);
+        // The label colours depend on the ground shown: white-on-dark halo
+        // over the photo, the vector palette over the stylized ground.
+        _paintGround(
+          style,
+          AuroraMapStyle.groundColors(lighting, photo: photo),
+          lighting,
+        );
+        final palette = AuroraMapStyle.groundPalette(lighting, photo: photo);
+        for (final id in const <String>[
+          AuroraMapStyle.streetNames,
+          AuroraMapStyle.roadNamesMid,
+        ]) {
+          final names = style.layers[id];
+          if (names is SymbolStyleLayer) {
+            names
+              ..textColor = Literal<Color>(palette.label)
+              ..textHaloColor = Literal<Color>(palette.labelHalo);
+          }
+        }
+        final expr = Expression<Color>.raw(
+          AuroraMapStyle.buildingColorExpression(lighting, photo: photo),
+        );
+        for (final id in AuroraMapStyle.buildingLayers) {
+          final layer = style.layers[id];
+          if (layer is FillExtrusionStyleLayer) layer.color = expr;
+        }
+      }
     });
   }
 
@@ -883,6 +919,7 @@ class MapLibreCloseupController {
     line(AuroraMapStyle.trailCasing, ground.casing);
     line(AuroraMapStyle.countryBorders, ground.border);
     label(AuroraMapStyle.cityLabels, ground.label, ground.labelHalo);
+    label(AuroraMapStyle.districtLabels, ground.label, ground.labelHalo);
     label(AuroraMapStyle.countryLabels, ground.country, ground.countryHalo);
     label(AuroraMapStyle.capitalLabels, ground.capital, ground.capitalHalo);
   }

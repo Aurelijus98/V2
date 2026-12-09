@@ -5,7 +5,7 @@
     "display": "standalone",
     "background_color": "#000000",
     "theme_color": "#000000",
-    "description": "3D gaublys su realaus laiko saulės šviesa.",
+    "description": "A 3D globe with real-time sunlight.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
