@@ -402,9 +402,13 @@ class _AuthSheetState extends ConsumerState<AuthSheet> {
     _Step.unavailable => [
       _title(
         'Sign-in is not available yet',
-        'Accounts are coming soon. We are still setting up the sign-in '
-            'server, so nothing was sent anywhere. You can keep exploring '
-            'the map as a guest.',
+        kIsWeb && !AuthConfig.webSignIn
+            ? 'Accounts work in the Android app first; the web version '
+                  'cannot sign in yet. You can keep exploring the map as a '
+                  'guest.'
+            : 'Accounts are coming soon. We are still setting up the sign-in '
+                  'server, so nothing was sent anywhere. You can keep '
+                  'exploring the map as a guest.',
       ),
       AuthButton(
         key: const Key('auth-unavailable-ok'),

@@ -10,6 +10,12 @@ abstract final class AuthConfig {
     'GOOGLE_SERVER_CLIENT_ID',
   );
 
+  /// Kratos native (API) flows reject browser requests (they carry an `Origin`
+  /// header), so the web build cannot sign in yet; it needs Kratos browser flows
+  /// with cookies on a shared domain. `--dart-define=AUTH_WEB=true` is only for
+  /// local tests behind a proxy that strips `Origin`.
+  static const bool webSignIn = bool.fromEnvironment('AUTH_WEB');
+
   /// Version of the Terms/Privacy text the user agrees to (stored on the identity).
   static const String termsVersion = '2026-12-09';
 

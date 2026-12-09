@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -27,10 +28,12 @@ class AuthAuthenticated extends AuthState {
   final AuthIdentity identity;
 }
 
-/// Null when no auth server is configured (`--dart-define=KRATOS_URL=` empty).
+/// Null when no auth server is configured (`--dart-define=KRATOS_URL=` empty)
+/// or on web (Kratos native flows refuse browser requests, see [AuthConfig.webSignIn]).
 final authServiceProvider = Provider<AuthService?>((ref) {
   final url = AuthConfig.kratosUrl;
-  return url.isEmpty ? null : AuthService(baseUrl: url);
+  if (url.isEmpty || (kIsWeb && !AuthConfig.webSignIn)) return null;
+  return AuthService(baseUrl: url);
 });
 
 final tokenStoreProvider = Provider<TokenStore>((ref) => SecureTokenStore());
