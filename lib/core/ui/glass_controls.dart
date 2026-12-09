@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -73,6 +74,10 @@ class _GlassHitState extends State<_GlassHit> {
   bool _hover = false;
   bool _pressed = false;
 
+  /// Where the press went down: a finger that travels further than a tap
+  /// (a drag that happened to start on the button) is not a tap.
+  Offset? _downAt;
+
   void _release({required bool inside}) {
     if (!_pressed) return;
     setState(() => _pressed = false);
@@ -99,11 +104,25 @@ class _GlassHitState extends State<_GlassHit> {
         _release(inside: false);
       },
       child: Listener(
-        onPointerDown: (_) {
+        onPointerDown: (event) {
+          _downAt = event.position;
           setState(() => _pressed = true);
           widget.onDown?.call();
         },
-        onPointerUp: (_) => _release(inside: true),
+        onPointerMove: (event) {
+          final from = _downAt;
+          if (!_pressed || from == null) return;
+          final slop = event.kind == PointerDeviceKind.mouse ? 8 : 18;
+          final outside = !(Offset.zero & widget.size).contains(
+            event.localPosition,
+          );
+          if (outside || (event.position - from).distance > slop) {
+            _release(inside: false);
+          }
+        },
+        onPointerUp: (event) => _release(
+          inside: (Offset.zero & widget.size).contains(event.localPosition),
+        ),
         onPointerCancel: (_) => _release(inside: false),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
