@@ -154,7 +154,11 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
           zoom: TimelineController.initialZoom,
         ),
       );
+  late final ValueNotifier<GlobeCamera> _spaceCamera =
+      ValueNotifier<GlobeCamera>(_camera.value);
   late final ValueNotifier<DateTime> _instant;
+  late final ValueNotifier<DateTime> _spaceInstant;
+  final _SpaceSignal _spaceSun = _SpaceSignal();
 
   ProviderSubscription<DateTime>? _instantSub;
 
@@ -208,6 +212,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _instant = ValueNotifier<DateTime>(
       ref.read(timelineControllerProvider).instantUtc,
     );
+    _spaceInstant = ValueNotifier<DateTime>(_instant.value);
 
     _focusThrottle = Throttler<GeoPoint>(
       const Duration(milliseconds: 80),
@@ -216,7 +221,10 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
     _instantSub = ref.listenManual<DateTime>(
       timelineControllerProvider.select((s) => s.instantUtc),
-      (_, next) => _instant.value = next,
+      (_, next) {
+        _instant.value = next;
+        if (!_closeup.covered.value) _spaceInstant.value = next;
+      },
     );
 
     _scene
@@ -236,6 +244,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
     _scene.addListener(_forwardLighting);
     _closeup.active.addListener(_onCloseupActive);
+    _closeup.covered.addListener(_onCloseupCovered);
     _camera.addListener(_onCameraChanged);
     _motion.start();
     unawaited(_load());
@@ -247,13 +256,17 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _instantSub?.close();
     _camera.removeListener(_onCameraChanged);
     _closeup.active.removeListener(_onCloseupActive);
+    _closeup.covered.removeListener(_onCloseupCovered);
     _scene.removeListener(_forwardLighting);
     _preloadTimer?.cancel();
     _ultraTimer?.cancel();
     _warmTimer?.cancel();
     _closeup.dispose();
     if (widget.camera == null) _camera.dispose();
+    _spaceCamera.dispose();
     _instant.dispose();
+    _spaceInstant.dispose();
+    _spaceSun.dispose();
     _scene.dispose();
     _focusThrottle.dispose();
     _flight?.dispose();
@@ -378,6 +391,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
   void _onCameraChanged() {
     final camera = _camera.value;
+    if (!_closeup.covered.value) _spaceCamera.value = camera;
     _focusThrottle(camera.center);
     _maybeLoadUltra();
     _updateCloseupMount();
@@ -388,6 +402,31 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       _preloadTimer = null;
       if (!_closeup.active.value) _closeup.preload(_camera.value);
     });
+  }
+
+  void _syncMotionTicker() {
+    final needTicker =
+        !_closeup.covered.value || _zoomRate != 0 || _zoomRateTarget != 0;
+    if (needTicker) {
+      if (!_motion.isActive) {
+        _lastTick = Duration.zero;
+        _idleSince = Duration.zero;
+        _lastMultiTouchEnd = Duration.zero;
+        _motion.start();
+      }
+    } else if (_motion.isActive) {
+      _motion.stop();
+      _lastTick = Duration.zero;
+    }
+  }
+
+  void _onCloseupCovered() {
+    if (!_closeup.covered.value) {
+      _spaceCamera.value = _camera.value;
+      _spaceInstant.value = _instant.value;
+      _spaceSun.ping();
+    }
+    _syncMotionTicker();
   }
 
   void _updateCloseupMount() {
@@ -414,6 +453,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   }
 
   void _forwardLighting() {
+    if (!_closeup.covered.value) _spaceSun.ping();
     final lighting = _scene.lighting;
     final subsolar = _scene.subsolar;
     if (lighting == null || subsolar == null) return;
@@ -550,7 +590,10 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
   // ------------------------------------------------------------- gestures
 
-  void _setZoomRate(double rate) => _zoomRateTarget = rate;
+  void _setZoomRate(double rate) {
+    _zoomRateTarget = rate;
+    _syncMotionTicker();
+  }
 
   /// Press-and-hold zoom (the `+ / −` buttons): eases into the wanted rate,
   /// and out of it when let go, on the globe and in the street map alike.
@@ -558,7 +601,11 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     if (_zoomRate == 0 && _zoomRateTarget == 0) return;
     final ease = _zoomRateTarget != 0 ? 0.14 : 0.3;
     _zoomRate += (_zoomRateTarget - _zoomRate) * (1 - math.exp(-dt / ease));
-    if (_zoomRateTarget == 0 && _zoomRate.abs() < 0.03) _zoomRate = 0;
+    if (_zoomRateTarget == 0 && _zoomRate.abs() < 0.03) {
+      _zoomRate = 0;
+      _syncMotionTicker();
+      return;
+    }
     if (_zoomRate == 0 || dt <= 0) return;
     if (_closeup.active.value) {
       _closeup.zoomStep(_zoomRate * dt);
@@ -980,9 +1027,10 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
                         textures: textures,
                         borders: _borders!,
                         moon: _moon,
-                        camera: _camera,
+                        camera: _spaceCamera,
                         scene: _scene,
-                        instant: _instant,
+                        sunChanges: _spaceSun,
+                        instant: _spaceInstant,
                         covered: _closeup.covered,
                         devicePixelRatio: MediaQuery.devicePixelRatioOf(
                           context,
@@ -999,11 +1047,11 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
                 child: CustomPaint(
                   painter: GlobeOverlayPainter(
                     labels: _labels,
-                    camera: _camera,
+                    camera: _spaceCamera,
                     padding: widget.ornamentInsets,
                     hidden: _closeup.active,
                     cache: _labelCache,
-                    sunChanges: _scene,
+                    sunChanges: _spaceSun,
                     sun: () {
                       final p = _scene.subsolar;
                       return p == null
@@ -1029,6 +1077,10 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   }
 }
 
+class _SpaceSignal extends ChangeNotifier {
+  void ping() => notifyListeners();
+}
+
 class _EarthPainter extends CustomPainter {
   _EarthPainter({
     required this.shader,
@@ -1037,6 +1089,7 @@ class _EarthPainter extends CustomPainter {
     required this.moon,
     required this.camera,
     required this.scene,
+    required this.sunChanges,
     required this.instant,
     required this.covered,
     required this.devicePixelRatio,
@@ -1044,7 +1097,7 @@ class _EarthPainter extends CustomPainter {
   }) : super(
          repaint: Listenable.merge(<Listenable>[
            camera,
-           scene,
+           sunChanges,
            instant,
            covered,
            padding,
@@ -1057,6 +1110,7 @@ class _EarthPainter extends CustomPainter {
   final ui.Image? moon;
   final ValueListenable<GlobeCamera> camera;
   final AuroraMapScene scene;
+  final Listenable sunChanges;
   final ValueListenable<DateTime> instant;
   final ValueListenable<bool> covered;
   final double devicePixelRatio;
@@ -1146,6 +1200,7 @@ class _EarthPainter extends CustomPainter {
       old.textures != textures ||
       old.borders != borders ||
       old.moon != moon ||
+      old.sunChanges != sunChanges ||
       old.covered != covered ||
       old.devicePixelRatio != devicePixelRatio ||
       old.padding != padding;

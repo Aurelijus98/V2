@@ -221,6 +221,9 @@
       };
       var moving = Math.abs(vz) > 0.05 || Math.hypot(vx, vy) * 512 * Math.pow(2, zoom) > 40;
       if (!idle && !moving) return;
+      // During rapid zooming, skip speculative forward prefetch so we do not
+      // compete with the on-screen tiles MapLibre is decoding right now.
+      if (!idle && Math.abs(vz) > 1.2) return;
 
       specs.forEach(function (spec, i) {
         if (spec.minZoom && zoom < spec.minZoom) return;

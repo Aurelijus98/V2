@@ -203,32 +203,50 @@
     };
   } + ')();';
 
-  var worker = null;
+  var workers = null;
+  var rr = 0;
   var nextId = 1;
   var pending = new Map();
 
-  function getWorker() {
-    if (worker !== null) return worker;
+  function ensureWorkers() {
+    if (workers !== null) return workers;
     try {
       if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') {
         throw new Error('no OffscreenCanvas');
       }
       var src = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
-      worker = new Worker(src);
-      worker.onmessage = function (e) {
-        var job = pending.get(e.data.id);
-        if (!job) return;
-        pending.delete(e.data.id);
-        if (e.data.error) job.reject(new Error(e.data.error)); else job.resolve(e.data);
-      };
+      var count = Math.max(2, Math.min(3, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+      workers = [];
+      for (var i = 0; i < count; i++) {
+        var w = new Worker(src);
+        w.onmessage = function (e) {
+          var job = pending.get(e.data.id);
+          if (!job) return;
+          pending.delete(e.data.id);
+          if (e.data.error) job.reject(new Error(e.data.error)); else job.resolve(e.data);
+        };
+        workers.push(w);
+      }
     } catch (err) {
-      worker = false;
+      workers = false;
     }
-    return worker;
+    return workers;
+  }
+
+  function getWorker(preferTile) {
+    var pool = ensureWorkers();
+    if (!pool) return false;
+    // Keep worker[0] dedicated for visible tile corrections while background
+    // cell calibrations use the remaining workers so visible tiles never wait.
+    if (pool.length >= 2) {
+      if (preferTile) return pool[0];
+      return pool[1 + ((rr++) % (pool.length - 1))];
+    }
+    return pool[0];
   }
 
   function run(msg) {
-    var w = getWorker();
+    var w = getWorker(msg.type === 'tile');
     if (!w) return Promise.reject(new Error('no worker'));
     return new Promise(function (resolve, reject) {
       msg.id = nextId++;

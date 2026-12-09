@@ -270,7 +270,23 @@
     }
 
     var self = this;
-    this._onMove = function () { self._measureRelief(false); self._easeRelief(); self._maybeRebuild(); };
+    this._onMove = function () { self._measureRelief(false); self._easeRelief(false); self._maybeRebuild(); };
+    this._onMoveEnd = function () {
+      self._easeRelief(true);
+      if (self.trees && self.trees.count && self.mesh && self._wanted()) {
+        var grow = smoothstep(TREES_START, TREES_FULL, self.map.getZoom());
+        if (Math.abs(grow - (self._treeGrow || 0)) > 0.02) {
+          self._treeGrow = grow;
+          self.shadowDirty = true;
+          self.map.triggerRepaint();
+        }
+      }
+      if (self._pendingMoveRebuild) {
+        self._pendingMoveRebuild = false;
+        self._scheduleRebuild();
+      }
+      if (self._pending) self.map.triggerRepaint();
+    };
     this._onData = function (e) {
       if (e && e.tile && (e.sourceId === self.source || e.sourceId === self.demSource ||
           (self.trees && e.sourceId === self.treesSource))) {
@@ -281,19 +297,22 @@
     // Only rebuild for new tiles or a first mesh, never just for repaints.
     this._onIdle = function () {
       self._measureRelief(true);
+      self._easeRelief(true);
       if (!self.grid || self._tilesChanged || (self._meshWanted() && !self.mesh)) {
         self._scheduleRebuild();
       }
     };
     map.on('move', this._onMove);
+    map.on('moveend', this._onMoveEnd);
     map.on('sourcedata', this._onData);
     map.on('idle', this._onIdle);
     this._measureRelief(true);
-    this._easeRelief();
+    this._easeRelief(true);
   };
 
   BuildingShadows.prototype.onRemove = function (map, gl) {
     map.off('move', this._onMove);
+    map.off('moveend', this._onMoveEnd);
     map.off('sourcedata', this._onData);
     map.off('idle', this._onIdle);
     clearTimeout(this._rebuildTimer);
@@ -317,7 +336,7 @@
     this.map.triggerRepaint();
   };
 
-  BuildingShadows.prototype._easeRelief = function () {
+  BuildingShadows.prototype._easeRelief = function (force) {
     var terrain = this.map && this.map.terrain;
     if (!terrain) return;
     var k = smoothstep(EASE_START, EASE_END, this.map.getZoom());
@@ -328,9 +347,17 @@
     // a ground 15 % higher or lower than the one drawn (264 m in
     // Johannesburg): it hangs in the air or flickers into the hills.
     var index = terrain.coverage;
-    var same = Math.abs(next - terrain.exaggeration) < 1e-4 &&
-      !(index && typeof index.exaggeration === 'number' && Math.abs(next - index.exaggeration) >= 1e-4);
-    if (same) return;
+    var delta = Math.abs(next - terrain.exaggeration);
+    var indexOff = index && typeof index.exaggeration === 'number' && Math.abs(next - index.exaggeration) >= 1e-4;
+    if (delta < 1e-4 && !indexOff) return;
+    // Avoid nuking MapLibre's elevation cache & terrain depth pass on every
+    // single zoom frame: step cleanly at ~11 Hz during motion, then snap exact
+    // on moveend/idle (identical visual curve, ~6× fewer terrain rebuilds).
+    var now = performance.now();
+    if (!force && this.map.isMoving && this.map.isMoving()) {
+      if (delta < 0.025 || now - (this._lastTerrainAt || 0) < 90) return;
+    }
+    this._lastTerrainAt = now;
     terrain.exaggeration = next;
     if (index && typeof index.exaggeration === 'number') index.exaggeration = next;
     terrainChanged(terrain);
@@ -418,7 +445,7 @@
       this._relief = this._reliefTarget;
       this._reliefEasing = false;
       this._reliefAt = 0;
-      this._easeRelief();
+      this._easeRelief(true);
       this._tilesChanged = true;
       this._scheduleRebuild();
       return;
@@ -428,7 +455,7 @@
     var dt = Math.min(0.5, (now - (this._reliefAt || now)) / 1000);
     this._reliefAt = now;
     this._relief += d * (1 - Math.exp(-dt / 0.35));
-    this._easeRelief();
+    this._easeRelief(false);
     this.map.triggerRepaint();
   };
 
@@ -470,12 +497,25 @@
   BuildingShadows.prototype._scheduleRebuild = function () {
     if (!this._wanted()) return;
     var self = this;
+    // If we already have a world-space mesh on screen, wait until the active
+    // zoom/pan finishes instead of contending with gesture frames.
+    if (this.mesh && this.map && this.map.isMoving && this.map.isMoving()) {
+      this._pendingMoveRebuild = true;
+      return;
+    }
     // A pass in progress finishes first (new tiles keep arriving while a
     // city loads; restarting every time would never finish one).
     if (this._job) { this._again = true; return; }
     clearTimeout(this._rebuildTimer);
     var wait = Math.max(120, REBUILD_MS - (Date.now() - this._lastRebuild));
-    this._rebuildTimer = setTimeout(function () { self._rebuild(); }, wait);
+    this._rebuildTimer = setTimeout(function () {
+      if (self.mesh && self.map && self.map.isMoving && self.map.isMoving()) {
+        self._rebuildTimer = null;
+        self._pendingMoveRebuild = true;
+        return;
+      }
+      self._rebuild();
+    }, wait);
   };
 
   BuildingShadows.prototype._maybeRebuild = function () {
@@ -560,15 +600,7 @@
 
     var list = [];
     var layers = [['building', false], ['building_part', true]];
-    for (var li = 0; li < layers.length; li++) {
-      var features;
-      try {
-        features = map.querySourceFeatures(this.source, { sourceLayer: layers[li][0] });
-      } catch (e) {
-        features = [];
-      }
-      for (var fi = 0; fi < features.length; fi++) list.push(features[fi], layers[li][1]);
-    }
+    var layerIdx = 0;
 
     var data = new Float32Array(1 << 20);
     var used = 0;
@@ -705,25 +737,25 @@
       }
     }
 
-    // The terrain grid as triangles; lifted a little so it wins the depth
-    // test against MapLibre's own (differently triangulated) terrain.
-    function addTerrain() {
+    // The terrain grid as triangles, sliced by row so it never stalls a frame;
+    // lifted a little so it wins the depth test against MapLibre's terrain.
+    var terrainRow = 0;
+    var buildingsCount = 0;
+    function addTerrainRow(j) {
       var lift = 1.5;
-      for (var j = 0; j < G; j++) {
-        for (var i = 0; i < G; i++) {
-          var x0 = -R + i * step, y0 = -R + j * step;
-          var corners = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i, j + 1]];
-          for (var c = 0; c < 6; c++) {
-            var ci = corners[c][0], cj = corners[c][1];
-            var z = elev[cj * (G + 1) + ci];
-            var zl = elev[cj * (G + 1) + Math.max(0, ci - 1)];
-            var zr = elev[cj * (G + 1) + Math.min(G, ci + 1)];
-            var zu = elev[Math.max(0, cj - 1) * (G + 1) + ci];
-            var zd = elev[Math.min(G, cj + 1) * (G + 1) + ci];
-            var gx = (zr - zl) / (2 * step), gy = (zd - zu) / (2 * step);
-            var len = Math.hypot(gx, gy, 1);
-            push(x0 + (ci - i) * step, y0 + (cj - j) * step, z + lift, -gx / len, -gy / len, 1 / len);
-          }
+      for (var i = 0; i < G; i++) {
+        var x0 = -R + i * step, y0 = -R + j * step;
+        var corners = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i, j + 1]];
+        for (var c = 0; c < 6; c++) {
+          var ci = corners[c][0], cj = corners[c][1];
+          var z = elev[cj * (G + 1) + ci];
+          var zl = elev[cj * (G + 1) + Math.max(0, ci - 1)];
+          var zr = elev[cj * (G + 1) + Math.min(G, ci + 1)];
+          var zu = elev[Math.max(0, cj - 1) * (G + 1) + ci];
+          var zd = elev[Math.min(G, cj + 1) * (G + 1) + ci];
+          var gx = (zr - zl) / (2 * step), gy = (zd - zu) / (2 * step);
+          var len = Math.hypot(gx, gy, 1);
+          push(x0 + (ci - i) * step, y0 + (cj - j) * step, z + lift, -gx / len, -gy / len, 1 / len);
         }
       }
     }
@@ -734,6 +766,11 @@
     var row = 0;
     var next = 0;
     var treeJob = null;
+    var terrainStarted = false;
+    function scheduleNext() {
+      var moving = map.isMoving && map.isMoving();
+      setTimeout(slice, moving ? 16 : 0);
+    }
     function slice() {
       if (job.cancelled || self.failed || !self.gl) {
         if (self._job === job) self._job = null;
@@ -741,6 +778,21 @@
       }
       try {
         var start = performance.now();
+        var budget = map.isMoving && map.isMoving() ? 4 : 6;
+        // 0. Query building layers one per slice so querySourceFeatures never
+        // blocks a gesture frame.
+        while (layerIdx < layers.length) {
+          var features;
+          try {
+            features = map.querySourceFeatures(self.source, { sourceLayer: layers[layerIdx][0] });
+          } catch (e) {
+            features = [];
+          }
+          var isPartLayer = layers[layerIdx][1];
+          for (var fi = 0; fi < features.length; fi++) list.push(features[fi], isPartLayer);
+          layerIdx++;
+          if (performance.now() - start > budget) { scheduleNext(); return; }
+        }
         // 1. Terrain heights, a few rows at a time.
         while (row <= G) {
           var lat = latOf(-R + row * step);
@@ -751,16 +803,16 @@
             if (h > maxZ) maxZ = h;
           }
           row++;
-          if (performance.now() - start > 8) { setTimeout(slice, 0); return; }
+          if (performance.now() - start > budget) { scheduleNext(); return; }
         }
         // 2. Buildings.
         while (next < list.length) {
           addFeature(list[next], list[next + 1]);
           next += 2;
-          if ((next & 63) === 0 && performance.now() - start > 8) break;
+          if ((next & 31) === 0 && performance.now() - start > budget) break;
         }
         if (next < list.length) {
-          setTimeout(slice, 0);
+          scheduleNext();
           return;
         }
         // 3. Trees, kept off the buildings just stamped.
@@ -771,9 +823,20 @@
             max: self.treeMax, near: self.treeNear,
           });
         }
-        if (treeJob && !treeJob.step(start + 8)) {
-          setTimeout(slice, 0);
+        if (treeJob && !treeJob.step(start + budget)) {
+          scheduleNext();
           return;
+        }
+        // 4. Terrain shadow triangles, sliced across frames.
+        if (withMesh) {
+          if (!terrainStarted) {
+            terrainStarted = true;
+            buildingsCount = used / 6;
+          }
+          while (terrainRow < G) {
+            addTerrainRow(terrainRow++);
+            if (performance.now() - start > budget) { scheduleNext(); return; }
+          }
         }
         var trees = treeJob ? treeJob.result : null;
         self._job = null;
@@ -783,10 +846,8 @@
           if (trees) self._upload({ vertices: null, trees: trees, origin: [ox, oy], scale: scale });
           return;
         }
-        var buildings = used / 6;
-        addTerrain();
         self._upload({
-          vertices: data.subarray(0, used), buildings: buildings, trees: trees,
+          vertices: data.subarray(0, used), buildings: buildingsCount, trees: trees,
           origin: [ox, oy], scale: scale,
           minZ: isFinite(minZ) ? minZ : 0, maxZ: isFinite(maxZ) ? maxZ : 10,
         });
@@ -849,16 +910,21 @@
     // later (throttled to one look in 400 ms).
     this._measureRelief(false);
     this._stepRelief();
-    this._easeRelief(); // a new terrain (style update) starts at the style's value
+    this._easeRelief(false); // a new terrain (style update) starts at the style's value
     var now = Date.now();
     if (now - (this._groundCheckAt || 0) > 400) {
       this._groundCheckAt = now;
       this._keepCameraOnGround();
     }
-    if (this._pending) this._uploadNow(gl);
+    // Avoid uploading a new multi-MB mesh mid-zoom when an existing world-space
+    // mesh is already rendered cleanly on screen; upload immediately on moveend.
+    if (this._pending && (!this.mesh || !(this.map.isMoving && this.map.isMoving()))) {
+      this._uploadNow(gl);
+    }
     var m = this.mesh;
     if (!m || !this.shadowDirty || !this._wanted()) return;
     this.shadowDirty = false;
+    this._lastShadowBakeAt = performance.now();
     var sun = this._sunVector();
     var R = this.radius;
     var eye = [sun[0] * 4000, sun[1] * 4000, sun[2] * 4000];
@@ -941,8 +1007,15 @@
     var shadowed = !!(m && this.lightMatrix && strength > 0.001);
     if (this.trees && this.trees.count) {
       var frame = this._treeFrame(shadowed ? m : null);
-      // Growing trees change the shadows too.
-      if (Math.abs(frame.grow - (this._treeGrow || 0)) > 0.04) {
+      // Growing trees change the shadows too. While actively zooming through
+      // z14.6–15.6, bake at coarse steps (≥0.25 / ≥250 ms) instead of 25 full
+      // 4096×4096 shadow-map renders per second; _onMoveEnd snaps exact.
+      var growDelta = Math.abs(frame.grow - (this._treeGrow || 0));
+      var moving = this.map.isMoving && this.map.isMoving();
+      var shouldRebake = moving
+        ? (growDelta > 0.25 && performance.now() - (this._lastShadowBakeAt || 0) > 250)
+        : growDelta > 0.04;
+      if (shouldRebake) {
         this._treeGrow = frame.grow;
         this.shadowDirty = true;
         this.map.triggerRepaint();
@@ -1042,6 +1115,12 @@
     var o = options || {};
     var layerId = o.layerId || 'aurora-shadows';
     var LngLat = maplibregl.LngLat;
+    var canvasH = (map.getCanvas && map.getCanvas().clientHeight) || 800;
+    var cachedShadowsImpl = null;
+    map.on('resize', function () {
+      canvasH = (map.getCanvas && map.getCanvas().clientHeight) || canvasH;
+    });
+    map.on('style.load', function () { cachedShadowsImpl = null; });
     function groundAt(lng, lat, zoom) {
       var terrain = map.terrain;
       if (!terrain || !(terrain.exaggeration > 0)) return 0;
@@ -1104,14 +1183,14 @@
         var center = next.center;
         var elevation = next.elevation || 0;
         var pitch = next.pitch * Math.PI / 180;
-        var h = map.getCanvas().clientHeight;
+        var h = canvasH;
         var fov = map.getVerticalFieldOfView() * Math.PI / 180;
         var toCenter = 0.5 * h / Math.tan(fov / 2); // pixels
         var worldSize = 512 * Math.pow(2, next.zoom);
         var ppm = worldSize / (EARTH_CIRCUMFERENCE * Math.cos(center.lat * Math.PI / 180));
         var depth = toCenter / ppm; // eye to centre, metres
         var alt = Math.cos(pitch) * depth + elevation;
-        if (!isFinite(alt)) return {};
+        if (!isFinite(alt) || alt > 12000) return {};
         // The eye stands back from the centre, against the view direction.
         var back = Math.sin(pitch) * depth;
         var az = (next.bearing + 180) * Math.PI / 180;
@@ -1127,9 +1206,12 @@
           groundAt(lng, lat + dLat, z), groundAt(lng, lat - dLat, z));
         var need = ground + Math.max(30, 0.015 * depth);
         if (alt - ground < 1200) {
-          var layer = map.getLayer && map.getLayer(layerId);
-          var impl = layer && layer.implementation;
-          var roof = impl && typeof impl.heightAt === 'function' ? impl.heightAt(lng, lat, 16) : -Infinity;
+          if (!cachedShadowsImpl && map.getLayer) {
+            var layer = map.getLayer(layerId);
+            cachedShadowsImpl = layer && layer.implementation;
+          }
+          var roof = cachedShadowsImpl && typeof cachedShadowsImpl.heightAt === 'function'
+            ? cachedShadowsImpl.heightAt(lng, lat, 16) : -Infinity;
           if (isFinite(roof)) need = Math.max(need, roof + 15);
         }
         if (alt >= need) return {};

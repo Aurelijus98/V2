@@ -155,32 +155,57 @@
       return g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
     }
 
+    // Run each querySourceFeatures call inside its own slice step so 7 vector
+    // tile scans never execute synchronously in one 60+ ms burst.
+    var stages = [];
     var work = [];
-    function addFills(features, value) {
-      features.forEach(function (f) {
-        work.push(function () {
-          var p = polygons(f);
-          for (var i = 0; i < p.length; i++) fill(p[i], value);
-        });
+    function queueFills(layer, filter, value) {
+      stages.push(function () {
+        var features = query(layer, filter);
+        for (var fi = 0; fi < features.length; fi++) {
+          (function (f) {
+            work.push(function () {
+              var p = polygons(f);
+              for (var i = 0; i < p.length; i++) fill(p[i], value);
+            });
+          })(features[fi]);
+        }
       });
     }
 
     // 1. Where trees grow.
-    addFills(query('landcover', ['==', ['get', 'class'], 'wood']), 2);
-    addFills(query('landcover', ['all', ['==', ['get', 'class'], 'grass'],
-      ['in', ['get', 'subclass'], ['literal', ['park', 'garden', 'village_green', 'recreation_ground', 'cemetery']]]]), 1);
-    addFills(query('landuse', ['in', ['get', 'class'], ['literal', ['park', 'cemetery']]]), 1);
+    queueFills('landcover', ['==', ['get', 'class'], 'wood'], 2);
+    queueFills('landcover', ['all', ['==', ['get', 'class'], 'grass'],
+      ['in', ['get', 'subclass'], ['literal', ['park', 'garden', 'village_green', 'recreation_ground', 'cemetery']]]], 1);
+    queueFills('landuse', ['in', ['get', 'class'], ['literal', ['park', 'cemetery']]], 1);
     // 2. Where they do not.
-    addFills(query('landuse', ['in', ['get', 'class'], ['literal', ['pitch', 'stadium', 'playground', 'track', 'railway']]]), 0);
-    addFills(query('water'), 0);
-    query('waterway').forEach(function (f) {
-      work.push(function () { lines(f).forEach(function (l) { clearLine(l, 4); }); });
+    queueFills('landuse', ['in', ['get', 'class'], ['literal', ['pitch', 'stadium', 'playground', 'track', 'railway']]], 0);
+    queueFills('water', null, 0);
+    stages.push(function () {
+      var features = query('waterway');
+      for (var fi = 0; fi < features.length; fi++) {
+        (function (f) {
+          work.push(function () {
+            var ls = lines(f);
+            for (var i = 0; i < ls.length; i++) clearLine(ls[i], 4);
+          });
+        })(features[fi]);
+      }
     });
-    query('transportation').forEach(function (f) {
-      var p = f.properties || {};
-      if (p.brunnel === 'tunnel' || p.class === 'ferry') return;
-      var half = (WIDTH[p.class] || 6) / 2 + 2; // crowns keep clear too
-      work.push(function () { lines(f).forEach(function (l) { clearLine(l, half); }); });
+    stages.push(function () {
+      var features = query('transportation');
+      for (var fi = 0; fi < features.length; fi++) {
+        var f = features[fi];
+        var p = f.properties || {};
+        if (p.brunnel === 'tunnel' || p.class === 'ferry') continue;
+        var half = (WIDTH[p.class] || 6) / 2 + 2; // crowns keep clear too
+        (function (feat, h) {
+          work.push(function () {
+            var ls = lines(feat);
+            for (var i = 0; i < ls.length; i++) clearLine(ls[i], h);
+          });
+        })(f, half);
+      }
     });
 
     // 3. The lattice: a power-of-two step in Mercator units, so the points
@@ -198,40 +223,48 @@
       if (i < 0 || j < 0 || i >= roofs.n || j >= roofs.n) return false;
       return roofs.data[j * roofs.n + i] > -Infinity;
     }
-    for (var iyRow = iy0; iyRow <= iy1; iyRow++) {
-      (function (iy) {
-        work.push(function () {
-          for (var ix = ix0; ix <= ix1; ix++) {
-            var x = ((ix + 0.15 + 0.7 * hash(ix, iy, 1)) * step - ox) / scale;
-            var y = ((iy + 0.15 + 0.7 * hash(ix, iy, 2)) * step - oy) / scale;
-            var d = Math.hypot(x, y);
-            if (d > R * 0.97) continue;
-            var gi = Math.floor((x + R) / CELL), gj = Math.floor((y + R) / CELL);
-            if (gi < 0 || gj < 0 || gi >= n || gj >= n) continue;
-            var kind = zone[gj * n + gi];
-            if (!kind) continue;
-            var spacing = kind === 2 ? 6.5 : 12;
-            var p = (stepM / spacing) * (stepM / spacing) * Math.min(1, (near / Math.max(d, 1)) * (near / Math.max(d, 1)));
-            if (hash(ix, iy, 3) >= p) continue;
-            // Crowns keep clear of walls (footprints are stamped by cell).
-            if (roofAt(x, y) || roofAt(x + 5, y) || roofAt(x - 5, y) || roofAt(x, y + 5) ||
-                roofAt(x, y - 5) || roofAt(x + 4, y + 4) || roofAt(x - 4, y - 4) ||
-                roofAt(x + 4, y - 4) || roofAt(x - 4, y + 4)) continue;
-            var conifer = hash(ix, iy, 4) < (kind === 2 ? 0.45 : 0.12);
-            var h = kind === 2 ? 11 + 8 * hash(ix, iy, 5) : 8 + 6 * hash(ix, iy, 5);
-            if (d > near) h *= 1 + 0.2 * Math.min(1, (d - near) / (2 * near)); // sparser, so fuller
-            found.push(d, conifer ? 1 : 0, x, y, o.groundAt(x, y) - 0.3, h,
-              hash(ix, iy, 6) * Math.PI * 2, hash(ix, iy, 7));
-          }
-        });
-      })(iyRow);
-    }
+    var iyRow = iy0;
 
     var job = { result: null };
+    var stageIdx = 0;
     var next = 0;
     job.step = function (deadline) {
+      while (stageIdx < stages.length) {
+        stages[stageIdx++]();
+        while (next < work.length) {
+          work[next++]();
+          if (performance.now() > deadline) return false;
+        }
+        if (performance.now() > deadline) return false;
+      }
       while (next < work.length) {
         work[next++]();
+        if (performance.now() > deadline) return false;
+      }
+      while (iyRow <= iy1) {
+        var iy = iyRow++;
+        for (var ix = ix0; ix <= ix1; ix++) {
+          var x = ((ix + 0.15 + 0.7 * hash(ix, iy, 1)) * step - ox) / scale;
+          var y = ((iy + 0.15 + 0.7 * hash(ix, iy, 2)) * step - oy) / scale;
+          var d = Math.hypot(x, y);
+          if (d > R * 0.97) continue;
+          var gi = Math.floor((x + R) / CELL), gj = Math.floor((y + R) / CELL);
+          if (gi < 0 || gj < 0 || gi >= n || gj >= n) continue;
+          var kind = zone[gj * n + gi];
+          if (!kind) continue;
+          var spacing = kind === 2 ? 6.5 : 12;
+          var p = (stepM / spacing) * (stepM / spacing) * Math.min(1, (near / Math.max(d, 1)) * (near / Math.max(d, 1)));
+          if (hash(ix, iy, 3) >= p) continue;
+          // Crowns keep clear of walls (footprints are stamped by cell).
+          if (roofAt(x, y) || roofAt(x + 5, y) || roofAt(x - 5, y) || roofAt(x, y + 5) ||
+              roofAt(x, y - 5) || roofAt(x + 4, y + 4) || roofAt(x - 4, y - 4) ||
+              roofAt(x + 4, y - 4) || roofAt(x - 4, y + 4)) continue;
+          var conifer = hash(ix, iy, 4) < (kind === 2 ? 0.45 : 0.12);
+          var h = kind === 2 ? 11 + 8 * hash(ix, iy, 5) : 8 + 6 * hash(ix, iy, 5);
+          if (d > near) h *= 1 + 0.2 * Math.min(1, (d - near) / (2 * near)); // sparser, so fuller
+          found.push(d, conifer ? 1 : 0, x, y, o.groundAt(x, y) - 0.3, h,
+            hash(ix, iy, 6) * Math.PI * 2, hash(ix, iy, 7));
+        }
         if (performance.now() > deadline) return false;
       }
       job.result = pack(found, o.max || 8000);

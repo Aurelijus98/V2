@@ -195,28 +195,37 @@
     };
   } + ')();';
 
-  var worker = null;
+  var workers = null;
+  var rr = 0;
   var nextId = 1;
   var pending = new Map();
 
   function getWorker() {
-    if (worker !== null) return worker;
+    if (workers !== null) {
+      if (!workers) return false;
+      return workers[(rr++) % workers.length];
+    }
     try {
       if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') {
         throw new Error('no OffscreenCanvas');
       }
       var url = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
-      worker = new Worker(url);
-      worker.onmessage = function (e) {
-        var job = pending.get(e.data.id);
-        if (!job) return;
-        pending.delete(e.data.id);
-        if (e.data.error) job.reject(new Error(e.data.error)); else job.resolve(e.data);
-      };
+      var count = Math.max(2, Math.min(3, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+      workers = [];
+      for (var i = 0; i < count; i++) {
+        var w = new Worker(url);
+        w.onmessage = function (e) {
+          var job = pending.get(e.data.id);
+          if (!job) return;
+          pending.delete(e.data.id);
+          if (e.data.error) job.reject(new Error(e.data.error)); else job.resolve(e.data);
+        };
+        workers.push(w);
+      }
     } catch (err) {
-      worker = false;
+      workers = false;
     }
-    return worker;
+    return workers ? workers[(rr++) % workers.length] : false;
   }
 
   function run(url, radius, encode, forceCanvas) {

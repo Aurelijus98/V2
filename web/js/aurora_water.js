@@ -272,16 +272,25 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
     gl.bindTexture(gl.TEXTURE_2D, null);
     var self = this;
-    this._soon = function () { self._schedule(); };
+    this._canvasH = (map.getCanvas && map.getCanvas().clientHeight) || 800;
+    this._onResize = function () {
+      self._canvasH = (map.getCanvas && map.getCanvas().clientHeight) || self._canvasH;
+    };
+    this._soon = function () {
+      self._schedule();
+      if (self.mesh) self._animate();
+    };
     this._onData = function (e) {
       if (e && (e.sourceId === self.source || e.sourceId === 'terrain') && e.tile) self._schedule();
     };
+    map.on('resize', this._onResize);
     map.on('moveend', this._soon);
     map.on('sourcedata', this._onData);
     this._schedule();
   };
 
   Water.prototype.onRemove = function (map, gl) {
+    map.off('resize', this._onResize);
     map.off('moveend', this._soon);
     map.off('sourcedata', this._onData);
     clearTimeout(this._timer);
@@ -531,9 +540,9 @@
   /// The camera in the mesh's metres: it stands back from the centre of
   /// the view, against the view direction, as far as the field of view
   /// puts the canvas (MapLibre v6 has no public camera position).
-  function eyeAt(map, m) {
+  function eyeAt(map, m, canvasH) {
     var c = map.getCenter();
-    var h = map.getCanvas().clientHeight || 800;
+    var h = canvasH || 800;
     var fov = (map.getVerticalFieldOfView ? map.getVerticalFieldOfView() : 36.87) * Math.PI / 180;
     var toCenter = 0.5 * h / Math.tan(fov / 2);
     var ppm = 512 * Math.pow(2, map.getZoom()) / (40075016.686 * Math.cos(c.lat * Math.PI / 180));
@@ -564,7 +573,7 @@
     var matrix = mul(mvp, new Float64Array([
       s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, m.origin[0], m.origin[1], 0, 1,
     ]));
-    var eye = eyeAt(map, m);
+    var eye = eyeAt(map, m, this._canvasH);
     var az = this.sun.azimuth * Math.PI / 180, el = this.sun.elevation * Math.PI / 180;
     var L = light(this.sun.elevation);
     var p = this.prog;
@@ -616,6 +625,9 @@
   Water.prototype._animate = function () {
     var map = this.map;
     if (document.hidden) return;
+    // While the camera is moving MapLibre already renders every frame; avoid
+    // stacking extra timer-driven repaints on top of active zoom/pan frames.
+    if (map.isMoving && map.isMoving()) return;
     if (this.fps >= 60) { map.triggerRepaint(); return; }
     if (this._frameTimer) return;
     var self = this;
