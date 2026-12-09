@@ -5,19 +5,31 @@ import '../../core/sun_calculator.dart';
 import 'lighting/night_overlay.dart';
 import 'lighting/scene_lighting.dart';
 
+/// What the map draws the ground with.
+enum MapImagery {
+  /// The stylized dark vector map, from orbit to the street (the default):
+  /// no photo tiles are ever requested.
+  vector,
+
+  /// The satellite photo (Esri World Imagery), without 3D buildings.
+  satellite,
+}
+
 /// Unified MapLibre style document and dynamic lighting math shared across
 /// **MapLibre Native (Android Vulkan/GLES3, iOS Metal, Desktop)** and
 /// **MapLibre GL JS v6 (Web)**.
 ///
-/// Built 100 % from free, keyless sources:
-///  * NASA Blue Marble NG + Esri World Imagery + NASA VIIRS Black Marble.
-///  * Mapterhorn DEM (terrarium): real-time hillshade on Native + 3D terrain on Web.
-///  * OpenFreeMap (OpenStreetMap vector tiles): roads and hiking trails with
-///    a dark halo over the photo (readable outdoors with GPS), railways,
-///    glowing night streets, soft country borders (`0.15–0.35`), and
-///    Lithuanian uppercase country labels with soft halo. No shop or business
-///    points: the map stays uncluttered.
-///  * Overture Maps 3D buildings & building parts via `pmtiles://`.
+/// One stylized dark vector map from orbit to the street, built 100 % from
+/// free, keyless sources:
+///  * OpenFreeMap (OpenStreetMap vector tiles): oceans, lakes and rivers,
+///    forests, sand, bare rock and glaciers, parks and towns, country
+///    borders, capitals and town names, roads, rail and hiking trails, and
+///    glowing night streets. No shop or business points.
+///  * Mapterhorn DEM (terrarium): sculptural hillshade from orbit down to
+///    the street, plus 3D terrain on the web.
+///  * Overture Maps 3D buildings & building parts via `pmtiles://` (z14+).
+///  * Optional, hidden by default: NASA Blue Marble + Esri World Imagery
+///    ([MapImagery.satellite]). Hidden layers request no tiles.
 abstract final class AuroraMapStyle {
   // Source & layer IDs
   static const String blueMarble = 'blue-marble';
@@ -30,6 +42,7 @@ abstract final class AuroraMapStyle {
   static const String satelliteLow = 'satellite-low';
   static const int satelliteLowMaxZoom = 9;
   static const String cityLabels = 'city-labels';
+  static const String capitalLabels = 'capital-labels';
   static const String terrainHillshade = 'terrain-hillshade';
   static const String cityLights = 'city-lights';
   static const String nightStreets = 'night-streets';
@@ -46,17 +59,49 @@ abstract final class AuroraMapStyle {
     'building-parts',
   ];
 
-  /// Smooth satellite-to-dark-vector crossfade band.
-  static const double vectorCrossfadeStart = 13.5;
-  static const double vectorCrossfadeEnd = 15.0;
+  /// 3D buildings rise from here, complete a little closer.
+  static const double buildingsStart = 14.0;
+  static const double buildingsFull = 14.8;
 
-  /// Dark architectural vector base layers (zoomed-in Mapbox / Apple Dark look).
-  static const String archLandcover = 'arch-landcover';
-  static const String archLanduse = 'arch-landuse';
-  static const String archPark = 'arch-park';
-  static const String archWater = 'arch-water';
-  static const String archWaterway = 'arch-waterway';
-  static const String archWaterShore = 'arch-water-shore';
+  /// The stylized ground, bottom up.
+  static const String landcover = 'landcover';
+  static const String landuse = 'landuse';
+  static const String parks = 'parks';
+  static const String water = 'water';
+  static const String coast = 'water-coast';
+  static const String waterways = 'waterways';
+
+  /// Layers only the vector map shows (the photo replaces them).
+  static const List<String> vectorOnlyLayers = <String>[
+    landcover,
+    landuse,
+    parks,
+    water,
+    coast,
+    waterways,
+    ...buildingLayers,
+  ];
+
+  /// Layers only the satellite map shows.
+  static const List<String> imageryLayers = <String>[
+    blueMarble,
+    satelliteLow,
+    satellite,
+    clouds,
+  ];
+
+  /// The palette: deep midnight ocean, rich navy lakes, rivers and coastal
+  /// waters, matte slate-charcoal land, muted pine forests, warm dark taupe
+  /// sand and rock, cool slate-ice glaciers.
+  static const String oceanColor = '#071322';
+  static const String inlandWaterColor = '#0b1d33';
+  static const String landColor = '#0e131b';
+  static const String forestColor = '#12221c';
+  static const String sandColor = '#181715';
+  static const String iceColor = '#232d3b';
+  static const String meadowColor = '#101a1a';
+  static const String wetlandColor = '#0f1b1e';
+  static const String townColor = '#121823';
 
   /// Lines over the base map (OpenFreeMap / OpenMapTiles schema), bottom up.
   static const String trailCasing = 'trail-casing';
@@ -97,22 +142,29 @@ abstract final class AuroraMapStyle {
     'service',
   ];
 
-  /// The photo stays at every zoom, as sharp as Esri has it (to z19). Roads
-  /// come in over it from here, footpaths and tracks a little closer.
-  static const double roadsStart = 11.5;
-  static const double trailsStart = 13.0;
+  /// Highways from the region view; the tiles add primary, secondary,
+  /// tertiary and local streets as the camera comes closer. Rail and
+  /// hiking trails a little closer.
+  static const double roadsStart = 5.0;
+  static const double railStart = 10.0;
+  static const double trailsStart = 12.0;
 
-  /// Soft dark road casing matching the matte charcoal `#0f141c` ground.
+  /// The dark halo under streets and trails, from the town view.
+  static const double casingStart = 12.0;
+
+  /// Soft dark road casing matching the matte charcoal ground.
   static const String lineHalo = '#0a0f17';
 
   static int imageryTileSize({required bool retina}) => retina ? 128 : 256;
 
   /// Full MapLibre style document JSON.
   ///
-  /// Uses Mercator consistently for regional/city close-ups (`zoom > 3.4`) on
-  /// both MapLibre Native and Web (our GPU `earth.frag` shader renders the 3D
-  /// globe for orbit). When [enableWeb3dFeatures] is true (Web), includes root
-  /// `terrain` and `sky`. On MapLibre Native, uses Mapterhorn DEM hillshading.
+  /// Uses Mercator for regional/city views (`zoom > 3.4`) on both MapLibre
+  /// Native and Web (our GPU `earth.frag` shader renders the same palette
+  /// as a 3D globe in orbit). When [enableWeb3dFeatures] is true (Web),
+  /// includes root `terrain` and `sky`. [imagery] picks the ground; the
+  /// other mode's layers are in the document but hidden, so switching is a
+  /// visibility change and hidden layers fetch nothing.
   static Map<String, Object?> document(
     SceneLighting lighting,
     SubsolarPoint subsolar, {
@@ -120,520 +172,873 @@ abstract final class AuroraMapStyle {
     String? cloudTiles,
     bool retina = false,
     bool enableWeb3dFeatures = false,
+    MapImagery imagery = MapImagery.vector,
     String demTileUrl = demTiles,
     String satelliteTileUrl = satelliteTiles,
     String glyphsUrl = glyphs,
-  }) => <String, Object?>{
-    'version': 8,
-    'glyphs': glyphsUrl,
-    'sources': <String, Object?>{
-      blueMarble: <String, Object?>{
-        'type': 'raster',
-        'tiles': <String>[
-          'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/'
-              'BlueMarble_NextGeneration/default/'
-              'GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg',
-        ],
-        'tileSize': imageryTileSize(retina: retina),
-        'maxzoom': 8,
-      },
-      if (cloudTiles != null)
-        clouds: <String, Object?>{
+  }) {
+    final photo = imagery == MapImagery.satellite;
+    final photoLayout = <String, Object?>{'visibility': _visibility(photo)};
+    final hillshade = hillshadeValues(lighting, imagery);
+    return <String, Object?>{
+      'version': 8,
+      'glyphs': glyphsUrl,
+      'sources': <String, Object?>{
+        blueMarble: <String, Object?>{
           'type': 'raster',
-          'tiles': <String>[cloudTiles],
+          'tiles': <String>[
+            'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/'
+                'BlueMarble_NextGeneration/default/'
+                'GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg',
+          ],
+          'tileSize': imageryTileSize(retina: retina),
+          'maxzoom': 8,
+        },
+        if (cloudTiles != null)
+          clouds: <String, Object?>{
+            'type': 'raster',
+            'tiles': <String>[cloudTiles],
+            'tileSize': 512,
+            'maxzoom': 3,
+          },
+        satellite: <String, Object?>{
+          'type': 'raster',
+          'tiles': <String>[satelliteTileUrl],
+          'tileSize': imageryTileSize(retina: retina),
+          'maxzoom': 19,
+        },
+        satelliteLow: <String, Object?>{
+          'type': 'raster',
+          'tiles': <String>[satelliteTileUrl],
+          'tileSize': 256,
+          'maxzoom': satelliteLowMaxZoom,
+        },
+        cityLights: <String, Object?>{
+          'type': 'raster',
+          'tiles': <String>[
+            'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/'
+                'VIIRS_Black_Marble/default/2016-01-01/'
+                'GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
+          ],
+          'tileSize': 256,
+          'maxzoom': 8,
+        },
+        demSource: <String, Object?>{
+          'type': 'raster-dem',
+          'tiles': <String>[demTileUrl],
+          'encoding': 'terrarium',
           'tileSize': 512,
-          'maxzoom': 3,
+          'maxzoom': 12,
         },
-      satellite: <String, Object?>{
-        'type': 'raster',
-        'tiles': <String>[satelliteTileUrl],
-        'tileSize': imageryTileSize(retina: retina),
-        'maxzoom': 19,
-      },
-      satelliteLow: <String, Object?>{
-        'type': 'raster',
-        'tiles': <String>[satelliteTileUrl],
-        'tileSize': 256,
-        'maxzoom': satelliteLowMaxZoom,
-      },
-      cityLights: <String, Object?>{
-        'type': 'raster',
-        'tiles': <String>[
-          'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/'
-              'VIIRS_Black_Marble/default/2016-01-01/'
-              'GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
-        ],
-        'tileSize': 256,
-        'maxzoom': 8,
-      },
-      demSource: <String, Object?>{
-        'type': 'raster-dem',
-        'tiles': <String>[demTileUrl],
-        'encoding': 'terrarium',
-        'tileSize': 512,
-        'maxzoom': 12,
-      },
-      'osm': <String, Object?>{
-        'type': 'vector',
-        'url': 'https://tiles.openfreemap.org/planet',
-      },
-      overture: <String, Object?>{
-        'type': 'vector',
-        'url': overtureBuildings(overtureRelease),
-      },
-      nightSource: <String, Object?>{
-        'type': 'geojson',
-        'data': NightOverlay.geoJsonMap(subsolar),
-      },
-    },
-    if (enableWeb3dFeatures) ...<String, Object?>{
-      'terrain': <String, Object?>{
-        'source': demSource,
-        'exaggeration': webTerrainExaggeration,
-      },
-      'sky': skyJson(lighting),
-    },
-    'light': lightJson(lighting),
-    'layers': <Object?>[
-      <String, Object?>{
-        'id': 'space',
-        'type': 'background',
-        'paint': <String, Object?>{
-          // Transitions smoothly from deep space black into deep matte
-          // charcoal/navy (#0f141c) as satellite fades out into vector street level.
-          'background-color': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            vectorCrossfadeStart,
-            '#0b0e14',
-            vectorCrossfadeEnd,
-            '#0f141c',
-          ],
+        'osm': <String, Object?>{
+          'type': 'vector',
+          'url': 'https://tiles.openfreemap.org/planet',
+        },
+        overture: <String, Object?>{
+          'type': 'vector',
+          'url': overtureBuildings(overtureRelease),
+        },
+        nightSource: <String, Object?>{
+          'type': 'geojson',
+          'data': NightOverlay.geoJsonMap(subsolar),
         },
       },
-      <String, Object?>{
-        'id': blueMarble,
-        'type': 'raster',
-        'source': blueMarble,
-        // Kept as a zero-cost underlay until satelliteLow takes over at z9.5
-        // so there is never a dark gap between z8 and z10 while zooming.
-        'maxzoom': 10.5,
-        'paint': <String, Object?>{
-          ...satellitePaintJson(lighting),
-          'raster-fade-duration': enableWeb3dFeatures ? 0 : 300,
+      if (enableWeb3dFeatures) ...<String, Object?>{
+        'terrain': <String, Object?>{
+          'source': demSource,
+          'exaggeration': webTerrainExaggeration,
         },
+        'sky': skyJson(lighting),
       },
-      // Above the underlay's own zoom only: below it both would load the
-      // same tiles. Fades out cleanly with the z13.5–15 vector crossfade.
-      <String, Object?>{
-        'id': satelliteLow,
-        'type': 'raster',
-        'source': satelliteLow,
-        'minzoom': satelliteLowMaxZoom + 0.5,
-        'maxzoom': 15.2,
-        'paint': <String, Object?>{
-          ...satellitePaintJson(lighting),
-          'raster-opacity': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            vectorCrossfadeStart,
-            1,
-            vectorCrossfadeEnd,
-            0,
-          ],
-          'raster-fade-duration': 0,
-        },
-      },
-      <String, Object?>{
-        'id': satellite,
-        'type': 'raster',
-        'source': satellite,
-        'minzoom': 4,
-        'maxzoom': 15.2,
-        'paint': <String, Object?>{
-          ...satellitePaintJson(lighting),
-          'raster-opacity': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            4,
-            0,
-            5.8,
-            1,
-            vectorCrossfadeStart,
-            1,
-            vectorCrossfadeEnd,
-            0,
-          ],
-          // Zero fade on Web 3D terrain RTT: avoids re-rendering 1024×1024
-          // terrain FBOs every frame for 350 ms per arriving tile (satelliteLow
-          // underneath keeps transitions seamless).
-          'raster-fade-duration': enableWeb3dFeatures ? 0 : 350,
-        },
-      },
-      // Real-time mountain & slope relief shading driven by sun azimuth,
-      // from orbit to the region; closer in the 3D terrain and its cast
-      // shadows show the relief and the photo stays clean (no pale sheen).
-      <String, Object?>{
-        'id': terrainHillshade,
-        'type': 'hillshade',
-        'source': demSource,
-        'minzoom': 5,
-        'maxzoom': 12.6,
-        'paint': <String, Object?>{
-          'hillshade-illumination-anchor': 'map',
-          'hillshade-illumination-direction': _r(lighting.azimuth) % 360,
-          'hillshade-exaggeration': hillshadeExaggeration(lighting),
-          'hillshade-shadow-color': '#09101d',
-          'hillshade-highlight-color': 'rgba(255, 244, 223, 0.45)',
-          'hillshade-accent-color': '#182436',
-        },
-      },
-      // Soft country borders: 0.15 → 0.35 as camera zooms in, fading for streets.
-      <String, Object?>{
-        'id': countryBorders,
-        'type': 'line',
-        'source': 'osm',
-        'source-layer': 'boundary',
-        'maxzoom': 10,
-        'filter': <Object?>[
-          'all',
-          <Object?>[
-            '==',
-            <Object?>['get', 'admin_level'],
-            2,
-          ],
-          <Object?>[
-            '!=',
-            <Object?>['get', 'maritime'],
-            1,
-          ],
-        ],
-        'layout': <String, Object?>{'line-join': 'round'},
-        'paint': <String, Object?>{
-          'line-color': '#f4efe4',
-          'line-width': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            3,
-            0.9,
-            8,
-            1.6,
-          ],
-          'line-blur': 1.2,
-          'line-opacity': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            3,
-            0.15,
-            7,
-            0.35,
-            9.5,
-            0,
-          ],
-        },
-      },
-      if (cloudTiles != null)
+      'light': lightJson(lighting),
+      'layers': <Object?>[
+        // Bare land: OpenMapTiles has water polygons, not land ones.
         <String, Object?>{
-          'id': clouds,
+          'id': 'space',
+          'type': 'background',
+          'paint': <String, Object?>{'background-color': landColor},
+        },
+        // ---------------------------------------------- satellite (hidden)
+        <String, Object?>{
+          'id': blueMarble,
           'type': 'raster',
-          'source': clouds,
-          'maxzoom': 6,
+          'source': blueMarble,
+          // Under the photo until satelliteLow takes over at z9.5, so there
+          // is never a dark gap between z8 and z10 while zooming.
+          'maxzoom': 10.5,
+          'layout': photoLayout,
           'paint': <String, Object?>{
+            ...satellitePaintJson(lighting),
+            'raster-fade-duration': enableWeb3dFeatures ? 0 : 300,
+          },
+        },
+        // Above the underlay's own zoom only: below it both would load the
+        // same tiles.
+        <String, Object?>{
+          'id': satelliteLow,
+          'type': 'raster',
+          'source': satelliteLow,
+          'minzoom': satelliteLowMaxZoom + 0.5,
+          'layout': photoLayout,
+          'paint': <String, Object?>{
+            ...satellitePaintJson(lighting),
+            'raster-fade-duration': 0,
+          },
+        },
+        <String, Object?>{
+          'id': satellite,
+          'type': 'raster',
+          'source': satellite,
+          'minzoom': 4,
+          'layout': photoLayout,
+          'paint': <String, Object?>{
+            ...satellitePaintJson(lighting),
             'raster-opacity': <Object?>[
               'interpolate',
               <Object?>['linear'],
               <Object?>['zoom'],
-              3.6,
-              0.9,
-              5.2,
+              4,
               0,
+              5.8,
+              1,
             ],
-            'raster-fade-duration': 0,
+            // Zero fade on Web 3D terrain RTT: avoids re-rendering terrain
+            // FBOs every frame for 350 ms per arriving tile (satelliteLow
+            // underneath keeps transitions seamless).
+            'raster-fade-duration': enableWeb3dFeatures ? 0 : 350,
           },
         },
-      ..._architecturalBaseLayers(),
-      ..._lineLayers(lighting),
-      <String, Object?>{
-        'id': nightBandsLayer,
-        'type': 'fill',
-        'source': nightSource,
-        'maxzoom': 7.5,
-        'paint': <String, Object?>{
-          'fill-color': _hex(const Color(NightOverlay.color)),
-          'fill-opacity': NightOverlay.opacityExpression,
-          'fill-antialias': false,
+        // ---------------------------------------------- the vector ground
+        ..._groundLayers(photo),
+        // Sculptural relief from orbit to the street, lit from the sun's
+        // azimuth; under the water, which stays calm and flat.
+        <String, Object?>{
+          'id': terrainHillshade,
+          'type': 'hillshade',
+          'source': demSource,
+          'paint': <String, Object?>{
+            'hillshade-illumination-anchor': 'map',
+            'hillshade-illumination-direction': _r(lighting.azimuth) % 360,
+            'hillshade-exaggeration': hillshade.exaggeration,
+            'hillshade-shadow-color': hillshade.shadow,
+            'hillshade-highlight-color': hillshade.highlight,
+            'hillshade-accent-color': hillshade.accent,
+          },
         },
-      },
-      <String, Object?>{
-        'id': cityLights,
-        'type': 'raster',
-        'source': cityLights,
-        'maxzoom': 12.2,
-        'paint': <String, Object?>{
-          'raster-opacity': cityLightsOpacity(lighting),
-          'raster-fade-duration': enableWeb3dFeatures ? 0 : 200,
-          'raster-contrast': 0.25,
+        ..._waterLayers(photo),
+        // Country borders: a soft cool line from orbit, fainter in town.
+        <String, Object?>{
+          'id': countryBorders,
+          'type': 'line',
+          'source': 'osm',
+          'source-layer': 'boundary',
+          'maxzoom': 13,
+          'filter': <Object?>[
+            'all',
+            <Object?>[
+              '==',
+              <Object?>['get', 'admin_level'],
+              2,
+            ],
+            <Object?>[
+              '!=',
+              <Object?>['get', 'maritime'],
+              1,
+            ],
+          ],
+          'layout': <String, Object?>{'line-join': 'round'},
+          'paint': <String, Object?>{
+            'line-color': '#c3cede',
+            'line-width': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              2,
+              0.7,
+              8,
+              1.4,
+              12,
+              1.8,
+            ],
+            'line-blur': 0.8,
+            'line-opacity': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              2,
+              0.3,
+              7,
+              0.42,
+              10,
+              0.3,
+              12.8,
+              0,
+            ],
+          },
         },
-      },
-      <String, Object?>{
-        'id': nightStreets,
-        'type': 'line',
-        'source': 'osm',
-        'source-layer': 'transportation',
-        'minzoom': 9,
-        'filter': <Object?>[
-          'in',
-          <Object?>['get', 'class'],
-          <Object?>['literal', _roadClasses],
-        ],
-        'layout': <String, Object?>{'line-cap': 'round', 'line-join': 'round'},
-        'paint': <String, Object?>{
-          'line-color': <Object?>[
-            'match',
-            <Object?>['get', 'class'],
-            <String>['motorway', 'trunk'],
-            '#ffc680',
-            '#ffae57',
-          ],
-          'line-width': <Object?>[
-            'interpolate',
-            <Object?>['exponential', 1.6],
-            <Object?>['zoom'],
-            9,
-            0.4,
-            14,
-            2.2,
-            18,
-            8.5,
-          ],
-          'line-blur': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            9,
-            0.6,
-            16,
-            2.8,
-          ],
-          'line-opacity': nightStreetsOpacity(lighting),
+        if (cloudTiles != null)
+          <String, Object?>{
+            'id': clouds,
+            'type': 'raster',
+            'source': clouds,
+            'maxzoom': 6,
+            'layout': photoLayout,
+            'paint': <String, Object?>{
+              'raster-opacity': <Object?>[
+                'interpolate',
+                <Object?>['linear'],
+                <Object?>['zoom'],
+                3.6,
+                0.9,
+                5.2,
+                0,
+              ],
+              'raster-fade-duration': 0,
+            },
+          },
+        ..._lineLayers(lighting),
+        <String, Object?>{
+          'id': nightBandsLayer,
+          'type': 'fill',
+          'source': nightSource,
+          'maxzoom': 7.5,
+          'paint': <String, Object?>{
+            'fill-color': _hex(const Color(NightOverlay.color)),
+            'fill-opacity': NightOverlay.opacityExpression,
+            'fill-antialias': false,
+          },
         },
-      },
-      ..._buildingLayers(lighting),
-      // Street names along the streets, upright when tilted (as in the
-      // first web version); only above-ground streets, so no name is half
-      // hidden inside a building.
-      <String, Object?>{
-        'id': streetNames,
-        'type': 'symbol',
-        'source': 'osm',
-        'source-layer': 'transportation_name',
-        'minzoom': 15,
-        'filter': <Object?>[
-          'all',
-          <Object?>[
+        // City lights at night only: by day the layer is off and loads
+        // nothing.
+        <String, Object?>{
+          'id': cityLights,
+          'type': 'raster',
+          'source': cityLights,
+          'maxzoom': 12.2,
+          'layout': <String, Object?>{
+            'visibility': _visibility(cityLightsOn(lighting)),
+          },
+          'paint': <String, Object?>{
+            'raster-opacity': cityLightsOpacity(lighting),
+            'raster-fade-duration': enableWeb3dFeatures ? 0 : 200,
+            'raster-contrast': 0.25,
+          },
+        },
+        <String, Object?>{
+          'id': nightStreets,
+          'type': 'line',
+          'source': 'osm',
+          'source-layer': 'transportation',
+          'minzoom': 9,
+          'filter': <Object?>[
             'in',
             <Object?>['get', 'class'],
             <Object?>['literal', _roadClasses],
+          ],
+          'layout': <String, Object?>{
+            'line-cap': 'round',
+            'line-join': 'round',
+          },
+          'paint': <String, Object?>{
+            'line-color': <Object?>[
+              'match',
+              <Object?>['get', 'class'],
+              <String>['motorway', 'trunk'],
+              '#ffc680',
+              '#ffae57',
+            ],
+            'line-width': <Object?>[
+              'interpolate',
+              <Object?>['exponential', 1.6],
+              <Object?>['zoom'],
+              9,
+              0.4,
+              14,
+              2.2,
+              18,
+              8.5,
+            ],
+            'line-blur': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              9,
+              0.6,
+              16,
+              2.8,
+            ],
+            'line-opacity': nightStreetsOpacity(lighting),
+          },
+        },
+        ..._buildingLayers(lighting, photo),
+        // Street names along the streets, upright when tilted; only
+        // above-ground streets, so no name is half hidden inside a building.
+        <String, Object?>{
+          'id': streetNames,
+          'type': 'symbol',
+          'source': 'osm',
+          'source-layer': 'transportation_name',
+          'minzoom': 15,
+          'filter': <Object?>[
+            'all',
+            <Object?>[
+              'in',
+              <Object?>['get', 'class'],
+              <Object?>['literal', _roadClasses],
+            ],
+            <Object?>[
+              '!=',
+              <Object?>['get', 'brunnel'],
+              'tunnel',
+            ],
+            <Object?>[
+              '>=',
+              <Object?>[
+                'coalesce',
+                <Object?>['get', 'layer'],
+                0,
+              ],
+              0,
+            ],
+          ],
+          'layout': <String, Object?>{
+            'symbol-placement': 'line',
+            'text-field': <Object?>['get', 'name'],
+            'text-font': <String>['Noto Sans Regular'],
+            'text-letter-spacing': 0.03,
+            'text-size': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              15,
+              10.5,
+              18,
+              13,
+            ],
+            'text-pitch-alignment': 'viewport',
+            'text-rotation-alignment': 'map',
+            'text-max-angle': 30,
+            'symbol-spacing': 420,
+            'text-padding': 6,
+          },
+          'paint': <String, Object?>{
+            'text-color': _hex(groundPalette(lighting).label),
+            'text-halo-color': _rgba(groundPalette(lighting).labelHalo),
+            'text-halo-width': 0.95,
+            'text-halo-blur': 1.15,
+            'text-opacity': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              15,
+              0,
+              15.6,
+              0.92,
+            ],
+          },
+        },
+        // Uppercase Lithuanian country labels with wide spacing, soft halo.
+        <String, Object?>{
+          'id': countryLabels,
+          'type': 'symbol',
+          'source': 'osm',
+          'source-layer': 'place',
+          'maxzoom': 8.5,
+          'filter': <Object?>[
+            '==',
+            <Object?>['get', 'class'],
+            'country',
+          ],
+          'layout': <String, Object?>{
+            'text-field': _name,
+            'text-font': <String>['Noto Sans Regular'],
+            'text-transform': 'uppercase',
+            'text-letter-spacing': 0.18,
+            'text-size': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              3,
+              11,
+              7,
+              13,
+            ],
+            'text-max-width': 9,
+          },
+          'paint': <String, Object?>{
+            'text-color': 'rgba(226, 232, 240, 0.8)',
+            'text-halo-color': 'rgba(4, 7, 12, 0.7)',
+            'text-halo-width': 1.4,
+            'text-halo-blur': 1.6,
+            'text-opacity': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              5.5,
+              1,
+              8.0,
+              0,
+            ],
+          },
+        },
+        // City and town names, written lightly: the biggest from the
+        // country view, towns from the region (the tiles bring them in),
+        // villages close in, gone at street level.
+        <String, Object?>{
+          'id': cityLabels,
+          'type': 'symbol',
+          'source': 'osm',
+          'source-layer': 'place',
+          'minzoom': 4,
+          'maxzoom': 14.5,
+          'filter': <Object?>[
+            'all',
+            <Object?>[
+              'in',
+              <Object?>['get', 'class'],
+              <Object?>[
+                'literal',
+                <String>['city', 'town', 'village'],
+              ],
+            ],
+            <Object?>[
+              '!=',
+              <Object?>[
+                'coalesce',
+                <Object?>['get', 'capital'],
+                0,
+              ],
+              2,
+            ],
+          ],
+          'layout': <String, Object?>{
+            'text-field': _name,
+            'text-font': <String>['Noto Sans Regular'],
+            'text-letter-spacing': 0.04,
+            'text-size': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              4,
+              <Object?>[
+                'case',
+                <Object?>['<=', _rank, 3],
+                11.5,
+                10,
+              ],
+              10,
+              <Object?>[
+                'match',
+                <Object?>['get', 'class'],
+                'village',
+                11,
+                <Object?>[
+                  'case',
+                  <Object?>['<=', _rank, 3],
+                  15,
+                  12.5,
+                ],
+              ],
+            ],
+            'text-max-width': 8,
+            'text-padding': 8,
+            'symbol-sort-key': _rank,
+          },
+          'paint': <String, Object?>{
+            'text-color': 'rgba(241, 245, 249, 0.82)',
+            'text-halo-color': 'rgba(4, 7, 12, 0.6)',
+            'text-halo-width': 1.1,
+            'text-halo-blur': 1.4,
+            'text-opacity': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              4,
+              0,
+              4.8,
+              <Object?>[
+                'match',
+                <Object?>['get', 'class'],
+                'city',
+                0.9,
+                0,
+              ],
+              7.5,
+              <Object?>[
+                'match',
+                <Object?>['get', 'class'],
+                'village',
+                0,
+                0.9,
+              ],
+              11,
+              <Object?>[
+                'match',
+                <Object?>['get', 'class'],
+                'village',
+                0,
+                0.9,
+              ],
+              12,
+              0.85,
+              12.5,
+              0.85,
+              14.5,
+              0,
+            ],
+          },
+        },
+        // Capitals: clean, bright, with a soft cool glow, from orbit to the
+        // region.
+        <String, Object?>{
+          'id': capitalLabels,
+          'type': 'symbol',
+          'source': 'osm',
+          'source-layer': 'place',
+          'minzoom': 2.5,
+          'maxzoom': 13,
+          'filter': <Object?>[
+            'all',
+            <Object?>[
+              '==',
+              <Object?>['get', 'class'],
+              'city',
+            ],
+            <Object?>[
+              '==',
+              <Object?>['get', 'capital'],
+              2,
+            ],
+          ],
+          'layout': <String, Object?>{
+            'text-field': _name,
+            'text-font': <String>['Noto Sans Regular'],
+            'text-letter-spacing': 0.06,
+            'text-size': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              3,
+              11.5,
+              8,
+              15,
+            ],
+            'text-max-width': 8,
+            'text-padding': 6,
+            'symbol-sort-key': 0,
+          },
+          'paint': <String, Object?>{
+            'text-color': '#f8fafc',
+            'text-halo-color': 'rgba(96, 165, 250, 0.32)',
+            'text-halo-width': 2.4,
+            'text-halo-blur': 2.6,
+            'text-opacity': <Object?>[
+              'interpolate',
+              <Object?>['linear'],
+              <Object?>['zoom'],
+              2.5,
+              0,
+              3.4,
+              0.95,
+              11,
+              0.95,
+              13,
+              0,
+            ],
+          },
+        },
+      ],
+    };
+  }
+
+  static const List<Object?> _name = <Object?>[
+    'coalesce',
+    <Object?>['get', 'name:lt'],
+    <Object?>['get', 'name_en'],
+    <Object?>['get', 'name'],
+  ];
+
+  static const List<Object?> _rank = <Object?>[
+    'coalesce',
+    <Object?>['get', 'rank'],
+    10,
+  ];
+
+  static String _visibility(bool on) => on ? 'visible' : 'none';
+
+  /// Forests, sand, rock and glaciers, towns and parks over the bare land.
+  static List<Object?> _groundLayers(bool photo) {
+    final layout = <String, Object?>{'visibility': _visibility(!photo)};
+    return <Object?>[
+      <String, Object?>{
+        'id': landcover,
+        'type': 'fill',
+        'source': 'osm',
+        'source-layer': 'landcover',
+        'filter': <Object?>[
+          'in',
+          <Object?>['get', 'class'],
+          <Object?>[
+            'literal',
+            <String>['ice', 'wood', 'sand', 'rock', 'grass', 'wetland'],
+          ],
+        ],
+        'layout': layout,
+        'paint': <String, Object?>{
+          'fill-color': <Object?>[
+            'match',
+            <Object?>['get', 'class'],
+            'ice',
+            iceColor,
+            'wood',
+            forestColor,
+            <String>['sand', 'rock'],
+            sandColor,
+            'wetland',
+            wetlandColor,
+            meadowColor,
+          ],
+          // Glaciers from orbit; the rest arrives with the region view.
+          'fill-opacity': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            6.5,
+            <Object?>[
+              'match',
+              <Object?>['get', 'class'],
+              'ice',
+              1,
+              0,
+            ],
+            8,
+            1,
+          ],
+          'fill-antialias': true,
+        },
+      },
+      <String, Object?>{
+        'id': landuse,
+        'type': 'fill',
+        'source': 'osm',
+        'source-layer': 'landuse',
+        'minzoom': 8,
+        'filter': <Object?>[
+          'in',
+          <Object?>['get', 'class'],
+          <Object?>[
+            'literal',
+            <String>[
+              'residential',
+              'commercial',
+              'industrial',
+              'retail',
+              'park',
+              'cemetery',
+              'grass',
+              'recreation_ground',
+              'pitch',
+              'playground',
+            ],
+          ],
+        ],
+        'layout': layout,
+        'paint': <String, Object?>{
+          'fill-color': <Object?>[
+            'match',
+            <Object?>['get', 'class'],
+            <String>['residential', 'commercial', 'industrial', 'retail'],
+            townColor,
+            forestColor,
+          ],
+          'fill-opacity': _fadeIn(8, 1),
+          'fill-antialias': true,
+        },
+      },
+      // National parks and reserves: a faint pine tint (water drawn later
+      // covers marine parks).
+      <String, Object?>{
+        'id': parks,
+        'type': 'fill',
+        'source': 'osm',
+        'source-layer': 'park',
+        'minzoom': 6,
+        'layout': layout,
+        'paint': <String, Object?>{
+          'fill-color': forestColor,
+          'fill-opacity': <Object?>[
+            'interpolate',
+            <Object?>['linear'],
+            <Object?>['zoom'],
+            6,
+            0,
+            7,
+            0.35,
+            13,
+            0.5,
+          ],
+          'fill-antialias': true,
+        },
+      },
+    ];
+  }
+
+  /// Deep midnight ocean, navy lakes and rivers, and a soft lighter band
+  /// of coastal water along every shore.
+  static List<Object?> _waterLayers(bool photo) {
+    final layout = <String, Object?>{'visibility': _visibility(!photo)};
+    const solidWater = <Object?>[
+      '!=',
+      <Object?>['get', 'intermittent'],
+      1,
+    ];
+    return <Object?>[
+      <String, Object?>{
+        'id': water,
+        'type': 'fill',
+        'source': 'osm',
+        'source-layer': 'water',
+        'filter': solidWater,
+        'layout': layout,
+        'paint': <String, Object?>{
+          'fill-color': <Object?>[
+            'match',
+            <Object?>['get', 'class'],
+            'ocean',
+            oceanColor,
+            inlandWaterColor,
+          ],
+          'fill-antialias': true,
+        },
+      },
+      // Inside the shoreline (polygon area is on the right of every ring in
+      // vector tiles, so a positive offset stays on the water).
+      <String, Object?>{
+        'id': coast,
+        'type': 'line',
+        'source': 'osm',
+        'source-layer': 'water',
+        'filter': <Object?>[
+          'all',
+          solidWater,
+          <Object?>[
+            '==',
+            <Object?>['get', 'class'],
+            'ocean',
+          ],
+        ],
+        'layout': <String, Object?>{...layout, 'line-join': 'round'},
+        'paint': <String, Object?>{
+          'line-color': inlandWaterColor,
+          'line-width': <Object?>[
+            'interpolate',
+            <Object?>['exponential', 1.4],
+            <Object?>['zoom'],
+            2,
+            3,
+            8,
+            10,
+            14,
+            26,
+          ],
+          'line-offset': <Object?>[
+            'interpolate',
+            <Object?>['exponential', 1.4],
+            <Object?>['zoom'],
+            2,
+            1.5,
+            8,
+            5,
+            14,
+            13,
+          ],
+          'line-blur': <Object?>[
+            'interpolate',
+            <Object?>['exponential', 1.4],
+            <Object?>['zoom'],
+            2,
+            2.5,
+            8,
+            8,
+            14,
+            20,
+          ],
+          'line-opacity': 0.85,
+        },
+      },
+      <String, Object?>{
+        'id': waterways,
+        'type': 'line',
+        'source': 'osm',
+        'source-layer': 'waterway',
+        'filter': <Object?>[
+          'all',
+          solidWater,
+          <Object?>[
+            'in',
+            <Object?>['get', 'class'],
+            <Object?>[
+              'literal',
+              <String>['river', 'canal', 'stream'],
+            ],
           ],
           <Object?>[
             '!=',
             <Object?>['get', 'brunnel'],
             'tunnel',
           ],
-          <Object?>[
-            '>=',
-            <Object?>[
-              'coalesce',
-              <Object?>['get', 'layer'],
-              0,
-            ],
-            0,
-          ],
         ],
         'layout': <String, Object?>{
-          'symbol-placement': 'line',
-          'text-field': <Object?>['get', 'name'],
-          'text-font': <String>['Noto Sans Regular'],
-          'text-letter-spacing': 0.03,
-          'text-size': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            15,
-            10.5,
-            18,
-            13,
-          ],
-          'text-pitch-alignment': 'viewport',
-          'text-rotation-alignment': 'map',
-          'text-max-angle': 30,
-          'symbol-spacing': 420,
-          'text-padding': 6,
+          ...layout,
+          'line-cap': 'round',
+          'line-join': 'round',
         },
         'paint': <String, Object?>{
-          'text-color': _hex(groundPalette(lighting).label),
-          'text-halo-color': _rgba(groundPalette(lighting).labelHalo),
-          'text-halo-width': 0.95,
-          'text-halo-blur': 1.15,
-          'text-opacity': <Object?>[
+          'line-color': inlandWaterColor,
+          'line-width': <Object?>[
             'interpolate',
-            <Object?>['linear'],
+            <Object?>['exponential', 1.5],
             <Object?>['zoom'],
-            15,
-            0,
-            15.6,
-            0.92,
+            3,
+            <Object?>[
+              'match',
+              <Object?>['get', 'class'],
+              'river',
+              0.7,
+              0.2,
+            ],
+            10,
+            <Object?>[
+              'match',
+              <Object?>['get', 'class'],
+              'river',
+              1.6,
+              0.6,
+            ],
+            18,
+            <Object?>[
+              'match',
+              <Object?>['get', 'class'],
+              'river',
+              9,
+              4,
+            ],
           ],
-        },
-      },
-      // Uppercase Lithuanian country labels with increased spacing & soft halo.
-      <String, Object?>{
-        'id': countryLabels,
-        'type': 'symbol',
-        'source': 'osm',
-        'source-layer': 'place',
-        'maxzoom': 8.5,
-        'filter': <Object?>[
-          '==',
-          <Object?>['get', 'class'],
-          'country',
-        ],
-        'layout': <String, Object?>{
-          'text-field': <Object?>[
-            'coalesce',
-            <Object?>['get', 'name:lt'],
-            <Object?>['get', 'name_en'],
-            <Object?>['get', 'name'],
-          ],
-          'text-font': <String>['Noto Sans Regular'],
-          'text-transform': 'uppercase',
-          'text-letter-spacing': 0.18,
-          'text-size': <Object?>[
+          'line-opacity': <Object?>[
             'interpolate',
             <Object?>['linear'],
             <Object?>['zoom'],
             3,
-            11,
-            7,
-            13,
-          ],
-          'text-max-width': 9,
-        },
-        'paint': <String, Object?>{
-          'text-color': 'rgba(255, 250, 240, 0.84)',
-          'text-halo-color': 'rgba(0, 0, 0, 0.55)',
-          'text-halo-width': 1.4,
-          'text-halo-blur': 1.6,
-          'text-opacity': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            5.5,
+            0.8,
+            8,
             1,
-            8.0,
-            0,
           ],
         },
       },
-      // City and town names, written lightly: the biggest from the country
-      // view, smaller towns closer in (the tiles bring them in), gone at
-      // street level.
-      <String, Object?>{
-        'id': cityLabels,
-        'type': 'symbol',
-        'source': 'osm',
-        'source-layer': 'place',
-        'minzoom': 4,
-        'maxzoom': 14.5,
-        'filter': <Object?>[
-          'in',
-          <Object?>['get', 'class'],
-          <Object?>[
-            'literal',
-            <String>['city', 'town'],
-          ],
-        ],
-        'layout': <String, Object?>{
-          'text-field': <Object?>[
-            'coalesce',
-            <Object?>['get', 'name:lt'],
-            <Object?>['get', 'name_en'],
-            <Object?>['get', 'name'],
-          ],
-          'text-font': <String>['Noto Sans Regular'],
-          'text-letter-spacing': 0.04,
-          'text-size': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            4,
-            <Object?>[
-              'case',
-              <Object?>[
-                '<=',
-                <Object?>[
-                  'coalesce',
-                  <Object?>['get', 'rank'],
-                  10,
-                ],
-                3,
-              ],
-              11.5,
-              10,
-            ],
-            10,
-            <Object?>[
-              'case',
-              <Object?>[
-                '<=',
-                <Object?>[
-                  'coalesce',
-                  <Object?>['get', 'rank'],
-                  10,
-                ],
-                3,
-              ],
-              15,
-              12.5,
-            ],
-          ],
-          'text-max-width': 8,
-          'text-padding': 8,
-          'symbol-sort-key': <Object?>[
-            'coalesce',
-            <Object?>['get', 'rank'],
-            10,
-          ],
-        },
-        'paint': <String, Object?>{
-          'text-color': 'rgba(255, 252, 246, 0.82)',
-          'text-halo-color': 'rgba(0, 0, 0, 0.42)',
-          'text-halo-width': 1.1,
-          'text-halo-blur': 1.4,
-          'text-opacity': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            4,
-            0,
-            4.8,
-            0.9,
-            12.5,
-            0.9,
-            14.5,
-            0,
-          ],
-        },
-      },
-    ],
-  };
+    ];
+  }
 
-  static List<Object?> _buildingLayers(SceneLighting lighting) {
+  static List<Object?> _buildingLayers(SceneLighting lighting, bool photo) {
     const height = _height;
     final base = <Object?>[
       'coalesce',
@@ -689,8 +1094,10 @@ abstract final class AuroraMapStyle {
           'type': 'fill-extrusion',
           'source': overture,
           'source-layer': sources[k].$1,
-          'minzoom': vectorCrossfadeStart,
+          'minzoom': buildingsStart,
           'filter': ?sources[k].$2,
+          // Never over the photo: they would clash with its own roofs.
+          'layout': <String, Object?>{'visibility': _visibility(!photo)},
           'paint': <String, Object?>{
             'fill-extrusion-color': buildingColorExpression(lighting),
             'fill-extrusion-height': height,
@@ -699,9 +1106,9 @@ abstract final class AuroraMapStyle {
               'interpolate',
               <Object?>['linear'],
               <Object?>['zoom'],
-              vectorCrossfadeStart,
+              buildingsStart,
               0,
-              14.7,
+              buildingsFull,
               1,
             ],
             'fill-extrusion-vertical-gradient': true,
@@ -710,167 +1117,8 @@ abstract final class AuroraMapStyle {
     ];
   }
 
-  /// Cohesive dark architectural vector base map fading in from z13.5 → z15.0
-  /// as satellite imagery fades out: muted emerald parks/forests (#13241d),
-  /// deep midnight water (#09192b) with subtle shoreline glow, over #0f141c land.
-  static List<Object?> _architecturalBaseLayers() {
-    List<Object?> vectorFade(double target) => <Object?>[
-      'interpolate',
-      <Object?>['linear'],
-      <Object?>['zoom'],
-      vectorCrossfadeStart,
-      0,
-      vectorCrossfadeEnd,
-      target,
-    ];
-    const solidWater = <Object?>[
-      '!=',
-      <Object?>['get', 'intermittent'],
-      1,
-    ];
-    return <Object?>[
-      <String, Object?>{
-        'id': archLandcover,
-        'type': 'fill',
-        'source': 'osm',
-        'source-layer': 'landcover',
-        'minzoom': 13.2,
-        'filter': <Object?>[
-          'in',
-          <Object?>['get', 'class'],
-          <Object?>[
-            'literal',
-            <String>['wood', 'grass', 'wetland'],
-          ],
-        ],
-        'paint': <String, Object?>{
-          'fill-color': '#13241d',
-          'fill-opacity': vectorFade(1.0),
-          'fill-antialias': true,
-        },
-      },
-      <String, Object?>{
-        'id': archPark,
-        'type': 'fill',
-        'source': 'osm',
-        'source-layer': 'park',
-        'minzoom': 13.2,
-        'paint': <String, Object?>{
-          'fill-color': '#13241d',
-          'fill-opacity': vectorFade(0.85),
-          'fill-antialias': true,
-        },
-      },
-      <String, Object?>{
-        'id': archLanduse,
-        'type': 'fill',
-        'source': 'osm',
-        'source-layer': 'landuse',
-        'minzoom': 13.2,
-        'filter': <Object?>[
-          'in',
-          <Object?>['get', 'class'],
-          <Object?>[
-            'literal',
-            <String>[
-              'park',
-              'forest',
-              'grass',
-              'cemetery',
-              'recreation_ground',
-              'meadow',
-              'orchard',
-              'pitch',
-              'playground',
-            ],
-          ],
-        ],
-        'paint': <String, Object?>{
-          'fill-color': '#152820',
-          'fill-opacity': vectorFade(1.0),
-          'fill-antialias': true,
-        },
-      },
-      <String, Object?>{
-        'id': archWater,
-        'type': 'fill',
-        'source': 'osm',
-        'source-layer': 'water',
-        'minzoom': 13.2,
-        'filter': solidWater,
-        'paint': <String, Object?>{
-          'fill-color': '#09192b',
-          'fill-opacity': vectorFade(1.0),
-          'fill-antialias': true,
-        },
-      },
-      <String, Object?>{
-        'id': archWaterway,
-        'type': 'line',
-        'source': 'osm',
-        'source-layer': 'waterway',
-        'minzoom': 13.2,
-        'filter': <Object?>[
-          'all',
-          solidWater,
-          <Object?>[
-            'in',
-            <Object?>['get', 'class'],
-            <Object?>[
-              'literal',
-              <String>['river', 'canal', 'stream'],
-            ],
-          ],
-        ],
-        'layout': const <String, Object?>{
-          'line-cap': 'round',
-          'line-join': 'round',
-        },
-        'paint': <String, Object?>{
-          'line-color': '#09192b',
-          'line-width': <Object?>[
-            'interpolate',
-            <Object?>['exponential', 1.5],
-            <Object?>['zoom'],
-            13.5,
-            1.4,
-            18,
-            7.0,
-          ],
-          'line-opacity': vectorFade(1.0),
-        },
-      },
-      // Subtle luminous shoreline border separating dark midnight water from
-      // matte charcoal land and parks.
-      <String, Object?>{
-        'id': archWaterShore,
-        'type': 'line',
-        'source': 'osm',
-        'source-layer': 'water',
-        'minzoom': 13.4,
-        'filter': solidWater,
-        'layout': const <String, Object?>{
-          'line-join': 'round',
-        },
-        'paint': <String, Object?>{
-          'line-color': '#234c78',
-          'line-width': <Object?>[
-            'interpolate',
-            <Object?>['linear'],
-            <Object?>['zoom'],
-            13.5,
-            1.2,
-            18,
-            2.4,
-          ],
-          'line-blur': 1.5,
-          'line-opacity': vectorFade(0.42),
-        },
-      },
-    ];
-  }
-
-  /// Architectural road widths (px), [extra] wider for soft dark casing.
+  /// Road widths (px), [extra] wider for the soft dark casing: hairlines
+  /// for highways from the region view, a clean hierarchy in town.
   static List<Object?> _roadWidth(double extra) => <Object?>[
     'interpolate',
     <Object?>['exponential', 1.55],
@@ -880,12 +1128,18 @@ abstract final class AuroraMapStyle {
       'match',
       <Object?>['get', 'class'],
       <String>['motorway', 'trunk'],
-      1.5 + extra,
+      0.5 + extra * 0.3,
+      0.3 + extra * 0.3,
+    ],
+    10,
+    <Object?>[
+      'match',
+      <Object?>['get', 'class'],
+      <String>['motorway', 'trunk'],
+      1.3 + extra * 0.6,
       <String>['primary', 'secondary'],
-      1.15 + extra,
-      'tertiary',
-      0.85 + extra,
-      0.55 + extra,
+      0.9 + extra * 0.6,
+      0.5 + extra * 0.6,
     ],
     18,
     <Object?>[
@@ -909,7 +1163,7 @@ abstract final class AuroraMapStyle {
     <Object?>['linear'],
     <Object?>['zoom'],
     trailsStart,
-    0.8 + extra * 0.8,
+    0.6 + extra * 0.6,
     16,
     1.5 + extra,
     18,
@@ -940,10 +1194,9 @@ abstract final class AuroraMapStyle {
     ],
   ];
 
-  /// Roads, rail and trails over the photo, for finding the way with GPS:
-  /// thin and clean, each on a soft dark halo. Trails (OSM paths, bridleways
-  /// and tracks: hiking paths, forest tracks) are dashed in warm amber, which
-  /// stands out from green forest, fields and rock.
+  /// Roads, rail and trails, readable with GPS: a clean slate hierarchy on
+  /// a soft dark halo. Trails (OSM paths, bridleways and tracks: hiking
+  /// paths, forest tracks) are dashed in muted warm sand.
   static List<Object?> _lineLayers(SceneLighting lighting) {
     final palette = groundPalette(lighting);
     const round = <String, Object?>{'line-cap': 'round', 'line-join': 'round'};
@@ -1025,7 +1278,7 @@ abstract final class AuroraMapStyle {
       ),
       line(
         railLines,
-        roadsStart + 1,
+        railStart,
         _classes(const <String>['rail', 'transit']),
         round,
         <String, Object?>{
@@ -1034,24 +1287,36 @@ abstract final class AuroraMapStyle {
             'interpolate',
             <Object?>['linear'],
             <Object?>['zoom'],
-            roadsStart + 1,
-            0.6,
+            railStart,
+            0.5,
             18,
             2.4,
           ],
-          'line-opacity': _fadeIn(roadsStart + 1, 0.8),
+          'line-opacity': _fadeIn(railStart, 0.8),
         },
       ),
-      line(roadCasing, roadsStart, roadClasses, round, <String, Object?>{
+      line(roadCasing, casingStart, roadClasses, round, <String, Object?>{
         'line-color': lineHalo,
         'line-width': _roadWidth(2.0),
         'line-blur': 0.9,
-        'line-opacity': _fadeIn(roadsStart, 0.85),
+        'line-opacity': _fadeIn(casingStart, 0.85),
       }),
       line(roads, roadsStart, roadClasses, round, <String, Object?>{
         'line-color': roadColorExpression(lighting),
         'line-width': _roadWidth(0),
-        'line-opacity': _fadeIn(roadsStart, 0.96),
+        'line-opacity': <Object?>[
+          'interpolate',
+          <Object?>['linear'],
+          <Object?>['zoom'],
+          roadsStart,
+          0,
+          roadsStart + 1,
+          0.75,
+          10,
+          0.92,
+          13,
+          0.96,
+        ],
       }),
     ];
   }
@@ -1158,20 +1423,70 @@ abstract final class AuroraMapStyle {
     };
   }
 
-  /// Hillshade strength follows daylight smoothly and fades out before the
-  /// close-up, where the 3D terrain and its shadows carry the relief.
-  static List<Object?> hillshadeExaggeration(SceneLighting lighting) {
-    final e = _r(_lerp(0.36, 0.10, nightness(lighting)));
-    return <Object?>[
-      'interpolate',
-      <Object?>['linear'],
-      <Object?>['zoom'],
-      9.5,
-      e,
-      12.5,
-      0,
-    ];
+  /// Hillshade for [imagery]: over the vector ground a sculptural relief
+  /// from orbit to the street (the 3D terrain and its cast shadows take
+  /// over close in), softer at night; over the photo a light touch from the
+  /// region view, gone before the close-up, where the photo has its own.
+  static ({
+    List<Object?> exaggeration,
+    String shadow,
+    String highlight,
+    String accent,
+  })
+  hillshadeValues(SceneLighting lighting, MapImagery imagery) {
+    final n = nightness(lighting);
+    // Shared by both grounds (changed with the ground is the strength only).
+    final highlight = 'rgba(170, 190, 220, ${_r(_lerp(0.2, 0.1, n))})';
+    if (imagery == MapImagery.satellite) {
+      final e = _r(_lerp(0.36, 0.10, n));
+      return (
+        exaggeration: <Object?>[
+          'interpolate',
+          <Object?>['linear'],
+          <Object?>['zoom'],
+          5,
+          0,
+          6,
+          e,
+          9.5,
+          e,
+          12.5,
+          0,
+        ],
+        shadow: _hillShadow,
+        highlight: highlight,
+        accent: _hillAccent,
+      );
+    }
+    final e = _lerp(1.0, 0.7, n);
+    return (
+      exaggeration: <Object?>[
+        'interpolate',
+        <Object?>['linear'],
+        <Object?>['zoom'],
+        0,
+        _r(0.62 * e),
+        7,
+        _r(0.55 * e),
+        11,
+        _r(0.42 * e),
+        14,
+        _r(0.24 * e),
+        16,
+        _r(0.12 * e),
+      ],
+      shadow: _hillShadow,
+      highlight: highlight,
+      accent: _hillAccent,
+    );
   }
+
+  static const String _hillShadow = '#03060b';
+  static const String _hillAccent = '#0a0f17';
+
+  /// City lights are drawn (and their tiles fetched) only after sunset.
+  static bool cityLightsOn(SceneLighting lighting) =>
+      nightness(lighting) > 0.01;
 
   static List<Object?> cityLightsOpacity(SceneLighting lighting) {
     final n = _r(nightness(lighting));
@@ -1198,9 +1513,9 @@ abstract final class AuroraMapStyle {
       0,
       11,
       _r(n * 0.72),
-      vectorCrossfadeStart,
+      13.5,
       _r(n * 0.52),
-      vectorCrossfadeEnd,
+      15,
       _r(n * 0.24),
     ];
   }
@@ -1250,15 +1565,18 @@ abstract final class AuroraMapStyle {
   ) {
     final n = buildingNightness(lighting);
     final g = _golden(lighting);
+    // Cool white by day so the slate stays slate (warm only at golden
+    // hour); the sun's real height is the shadow layer's job: facades are
+    // lit from at most 52° off the zenith, so roofs never sink to grey.
     final dayTint = Color.lerp(
-      const Color(0xFFFFEBD2),
+      const Color(0xFFEFF3FF),
       const Color(0xFFFFC88A),
-      0.25 + 0.65 * g,
+      0.7 * g,
     )!;
     const nightTint = Color(0xFFA4BFF0);
     final color = Color.lerp(dayTint, nightTint, n)!;
-    final polar = _r((90.0 - lighting.elevation).clamp(28.0, 68.0));
-    final intensity = _r(_lerp(0.82 + 0.06 * g, 0.48, n));
+    final polar = _r((90.0 - lighting.elevation).clamp(28.0, 52.0));
+    final intensity = _r(_lerp(0.62 + 0.08 * g, 0.42, n));
     return (
       position: <double>[1.35, _r(lighting.azimuth), polar],
       color: color,
@@ -1347,7 +1665,7 @@ abstract final class AuroraMapStyle {
   }
 }
 
-/// Typed colour palette for the lines and labels over the photo.
+/// Typed colour palette for the lines and labels over the ground.
 class GroundPalette {
   const GroundPalette({
     required this.trail,

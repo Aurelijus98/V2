@@ -23,6 +23,7 @@
 (function () {
   'use strict';
 
+  var stylized = true; // the ground is the vector map (see setStylized)
   var START = 11.5; // map zoom where the surface starts…
   var FULL = 12.5; // …and where it is complete
   var REACH = 9000; // metres from the view centre with a surface (calm beyond)
@@ -865,7 +866,9 @@
     gl.uniform2f(p.u.u_wrap, m.wrap[0], m.wrap[1]);
     gl.uniform1f(p.u.u_time, ((performance.now() - this.t0) / 1000) % 3600);
     gl.uniform1f(p.u.u_opacity, opacity);
-    gl.uniform1f(p.u.u_dark_arch, smoothstep(13.5, 15.0, map.getZoom()));
+    // Over the vector map the water is dark midnight at every zoom; over
+    // the photo it keeps the photo's bright reflections.
+    gl.uniform1f(p.u.u_dark_arch, stylized ? 1 : 0);
     gl.uniform1f(p.u.u_day, L.day);
     gl.uniform3f(p.u.u_eye, eye[0], eye[1], eye[2]);
     gl.uniform3f(p.u.u_sun, Math.sin(az) * Math.cos(el), -Math.cos(az) * Math.cos(el), Math.sin(el));
@@ -970,6 +973,8 @@
   });
 
   globalThis.AuroraWater = {
+    /// true over the vector map (the default), false over the photo.
+    setStylized: function (on) { stylized = !!on; },
     /// options: {id, source ('osm'), fps}.
     create: function (options) { return new Water(options || {}); },
   };

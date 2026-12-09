@@ -18,6 +18,9 @@ bool mapTilesSettled() => true;
 /// MapLibre Native pauses through the package's `paused`.
 void setMapPaused(bool paused) {}
 
+/// MapLibre Native fetches only what its visible layers need.
+void setMapImagery(String imagery) {}
+
 /// The user puck: not drawn by these helpers on MapLibre Native (the
 /// package's own location layer can take over there).
 bool setGpsLocation(double lat, double lng, double accuracy, double? heading) =>

@@ -21,6 +21,9 @@ external void _prefetch(JSAny? destination);
 @JS('AuroraMapLibre.setPaused')
 external void _setPaused(bool paused);
 
+@JS('AuroraMapLibre.setImagery')
+external void _setImagery(String imagery);
+
 @JS('AuroraGps.set')
 external void _gpsSet(double lng, double lat, double accuracy, double heading);
 
@@ -158,6 +161,17 @@ void setMapPaused(bool paused) {
     _setPaused(paused);
   } catch (_) {
     // It keeps rendering.
+  }
+}
+
+/// 'vector' or 'satellite': photo tiles are fetched ahead only for the
+/// photo, and the water surface matches the ground.
+void setMapImagery(String imagery) {
+  if (!_available) return;
+  try {
+    _setImagery(imagery);
+  } catch (_) {
+    // Older helpers: the map still switches.
   }
 }
 

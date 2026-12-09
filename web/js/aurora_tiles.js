@@ -300,7 +300,8 @@
       var uy = speed > 1e-9 ? vy / speed : 0;
 
       // Pre-warm colour calibration cells right ahead of cursor/flight path.
-      if (globalThis.AuroraImagery && zoom >= 4.0 && zoom <= 11.5) {
+      if (globalThis.AuroraImagery && zoom >= 4.0 && zoom <= 11.5 &&
+          globalThis.AuroraMapLibre && AuroraMapLibre.imagery === 'satellite') {
         var warmX = fx + vx * 0.45, warmY = Math.max(0.01, Math.min(0.99, fy + vy * 0.45));
         var flng = ((warmX * 360 - 180) + 540) % 360 - 180;
         var flat = Math.atan(Math.sinh(Math.PI * (1 - 2 * warmY))) * 180 / Math.PI;
@@ -324,6 +325,8 @@
         if (spec.layer) {
           var ly = map.getLayer(spec.layer);
           if (!ly || (ly.maxzoom && zoom >= ly.maxzoom)) return;
+          // A hidden layer (the photo under the vector map) loads nothing.
+          if (map.getLayoutProperty(spec.layer, 'visibility') === 'none') return;
         }
         var src = resolve(spec);
         if (!src) return;
@@ -413,9 +416,10 @@
     if (!map || !config) return;
     try {
       var c = map.getCenter();
-      if (globalThis.AuroraImagery) AuroraImagery.warm(c.lng, c.lat);
+      var photo = config.imagery === 'satellite';
+      if (photo && globalThis.AuroraImagery) AuroraImagery.warm(c.lng, c.lat);
       var cx = mercX(c.lng), cy = mercY(c.lat);
-      if (config.satellite) {
+      if (config.satellite && photo) {
         for (var z = 5; z <= 9; z++) {
           var n = 1 << z;
           var tx = Math.floor(cx * n), ty = Math.floor(cy * n);

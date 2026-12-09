@@ -58,7 +58,12 @@ class MapLibreCloseupController {
   SceneLighting? _appliedLighting;
   SubsolarPoint? _subsolar;
   SubsolarPoint? _appliedSubsolar;
-  ({double brightnessMax, double saturation, double contrast, double hueRotate})?
+  ({
+    double brightnessMax,
+    double saturation,
+    double contrast,
+    double hueRotate,
+  })?
   _appliedSat;
   GroundPalette? _appliedPalette;
   double? _appliedHillshadeAz;
@@ -71,6 +76,11 @@ class MapLibreCloseupController {
   String? _overtureRelease;
 
   bool _prepared = false;
+
+  /// The ground the map draws: the vector map unless the photo is chosen.
+  MapImagery _imagery = MapImagery.vector;
+  MapImagery? _appliedImagery;
+  bool? _appliedCityLights;
 
   /// Web: the bundled MapLibre GL JS is in place (the style waits for it).
   bool _engineLoaded = !kIsWeb;
@@ -101,6 +111,8 @@ class MapLibreCloseupController {
       unawaited(
         loadBundledMapLibre(<String, Object?>{
               'satellite': AuroraMapStyle.satelliteTiles,
+              // No photo tile is fetched ahead unless the photo is shown.
+              'imagery': _imagery.name,
               'glyphs': AuroraMapStyle.glyphs,
               // Water surface and depth lines go under the roads and trails.
               'linesBelow': AuroraMapStyle.trailCasing,
@@ -119,6 +131,7 @@ class MapLibreCloseupController {
                 },
                 <String, Object?>{
                   'id': AuroraMapStyle.satelliteLow,
+                  'layer': AuroraMapStyle.satelliteLow,
                   'maxZoom': 14.5,
                   'limit': 1,
                 },
@@ -237,11 +250,14 @@ class MapLibreCloseupController {
       cloudTiles: cloudTiles,
       retina: !kIsWeb,
       enableWeb3dFeatures: kIsWeb,
+      imagery: _imagery,
       demTileUrl: _demTileUrl,
       satelliteTileUrl: _satelliteTileUrl,
       glyphsUrl: _glyphsUrl,
     );
     _facadeLight = AuroraMapStyle.facadeLight(lighting);
+    _appliedImagery = _imagery;
+    _appliedCityLights = AuroraMapStyle.cityLightsOn(lighting);
     _styleJson.value = jsonEncode(doc);
   }
 
@@ -256,6 +272,7 @@ class MapLibreCloseupController {
     _style = style;
     _styleReady = true;
     _flushLighting();
+    _applyImagery();
     if (!_ready.isCompleted) _ready.complete();
   }
 
@@ -637,11 +654,7 @@ class MapLibreCloseupController {
                   nextHillshadeAz,
                 );
               }
-              if (nightnessChanged) {
-                hillshade.exaggeration = Expression<num>.raw(
-                  AuroraMapStyle.hillshadeExaggeration(lighting),
-                );
-              }
+              if (nightnessChanged) _paintHillshade(hillshade, lighting);
             }
           }
 
@@ -673,6 +686,11 @@ class MapLibreCloseupController {
               lightsLayer.opacity = Expression<num>.raw(
                 AuroraMapStyle.cityLightsOpacity(lighting),
               );
+              final on = AuroraMapStyle.cityLightsOn(lighting);
+              if (on != _appliedCityLights) {
+                _appliedCityLights = on;
+                lightsLayer.visible = on;
+              }
             }
 
             final streetsLayer = style.layers[AuroraMapStyle.nightStreets];
@@ -721,6 +739,42 @@ class MapLibreCloseupController {
         ),
       );
     }
+  }
+
+  /// Shows the stylized vector ground or the satellite photo (without 3D
+  /// buildings). Only visibility changes: hidden layers fetch nothing.
+  void setImagery(MapImagery imagery) {
+    if (_disposed) return;
+    _imagery = imagery;
+    setMapImagery(imagery.name);
+    _applyImagery();
+  }
+
+  void _applyImagery() {
+    final style = _style;
+    final lighting = _lighting;
+    if (style == null || !_styleReady || _appliedImagery == _imagery) return;
+    _appliedImagery = _imagery;
+    final photo = _imagery == MapImagery.satellite;
+    style.batch(() {
+      for (final id in AuroraMapStyle.imageryLayers) {
+        style.layers[id]?.visible = photo;
+      }
+      for (final id in AuroraMapStyle.vectorOnlyLayers) {
+        style.layers[id]?.visible = !photo;
+      }
+      final hillshade = style.layers[AuroraMapStyle.terrainHillshade];
+      if (hillshade is HillshadeStyleLayer && lighting != null) {
+        _paintHillshade(hillshade, lighting);
+      }
+    });
+  }
+
+  /// Relief strength for the ground shown (the colours are shared).
+  void _paintHillshade(HillshadeStyleLayer layer, SceneLighting lighting) {
+    layer.exaggeration = Expression<num>.raw(
+      AuroraMapStyle.hillshadeValues(lighting, _imagery).exaggeration,
+    );
   }
 
   static double _wrap(double longitude) => (longitude + 540) % 360 - 180;

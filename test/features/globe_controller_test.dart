@@ -221,6 +221,56 @@ void main() {
     },
   );
 
+  test('the vector map is the default and loads no photo; the photo hides '
+      'the 3D buildings', () {
+    SceneLighting at(double elevation) => SceneLighting.fromSun(
+      SunPosition(
+        azimuth: 180,
+        elevation: elevation,
+        geometricElevation: elevation,
+      ),
+    );
+    String? visibility(Map<String, Object?> doc, String id) {
+      final layer = (doc['layers'] as List)
+          .cast<Map<String, Object?>>()
+          .firstWhere((l) => l['id'] == id);
+      return (layer['layout'] as Map<String, Object?>?)?['visibility']
+          as String?;
+    }
+
+    const sun = SubsolarPoint(latitude: 0, longitude: 0);
+    final vector = AuroraMapStyle.document(at(20), sun);
+    for (final id in <String>[
+      AuroraMapStyle.blueMarble,
+      AuroraMapStyle.satelliteLow,
+      AuroraMapStyle.satellite,
+    ]) {
+      expect(visibility(vector, id), 'none', reason: id);
+    }
+    for (final id in AuroraMapStyle.vectorOnlyLayers) {
+      expect(visibility(vector, id), 'visible', reason: id);
+    }
+    // City lights (NASA tiles) only after sunset.
+    expect(visibility(vector, AuroraMapStyle.cityLights), 'none');
+    expect(
+      visibility(
+        AuroraMapStyle.document(at(-12), sun),
+        AuroraMapStyle.cityLights,
+      ),
+      'visible',
+    );
+
+    final photo = AuroraMapStyle.document(
+      at(20),
+      sun,
+      imagery: MapImagery.satellite,
+    );
+    expect(visibility(photo, AuroraMapStyle.satellite), 'visible');
+    for (final id in AuroraMapStyle.buildingLayers) {
+      expect(visibility(photo, id), 'none', reason: id);
+    }
+  });
+
   test('flyTo delegates target coordinates to the attached scene', () async {
     final c = makeContainer();
     final scene = FakeScene();

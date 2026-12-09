@@ -1,8 +1,10 @@
 // Photoreal Earth seen from space, ray-cast per pixel.
 //
-// Surface: NASA Blue Marble NG albedo, VIIRS Black Marble city lights,
-// Mapterhorn relief normals, MODIS water mask (GGX sun glint), 8K clouds
-// with cast shadows. Sky: single-scattering Rayleigh + Mie + ozone
+// Surface (uStyle 0): NASA Blue Marble NG albedo, VIIRS Black Marble city
+// lights, Mapterhorn relief normals, MODIS water mask (GGX sun glint), 8K
+// clouds with cast shadows. uStyle 1: the street map's stylized dark vector
+// palette (classes read from the same albedo, water mask and relief) with
+// sculptural hillshade, the map's night bands, no clouds. Sky: single-scattering Rayleigh + Mie + ozone
 // atmosphere (Chapman-function transmittance), so the twilight band,
 // red limb sunsets and the blue rim come from the physics rather than
 // hand-picked colours. Background: Milky Way in galactic coordinates,
@@ -45,6 +47,7 @@ uniform vec3 uSunE;       // unit vector to the Sun, exact (eclipses)
 uniform float uSunDist;   // Earth centre → Sun, Earth radii
 uniform float uSunRad;    // angular radius of the Sun, radians
 uniform float uMoonOn;    // 1 once the Moon's map has loaded
+uniform float uStyle;     // 0 the photo, 1 the stylized vector palette
 uniform sampler2D uColor;  // sRGB albedo
 uniform sampler2D uClouds; // cloud cover (greyscale)
 uniform sampler2D uLights; // 0 water, else 40 + 215·lights^(1/2.2) (half res.)
@@ -245,6 +248,14 @@ vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
+// The scene-linear value aces() maps to display value y (its inverse).
+vec3 invAces(vec3 y) {
+  y = clamp(y, 0.0, 0.98);
+  vec3 a = 2.51 - 2.43 * y;
+  vec3 b = 0.03 - 0.59 * y;
+  return (-b + sqrt(b * b + 0.56 * a * y)) / (2.0 * a);
+}
+
 void main() {
   vec2 frag = FlutterFragCoord().xy;
   vec2 p = frag - uCenterPx;
@@ -333,7 +344,8 @@ void main() {
       float lod = log2(t * apx * uTexW / TAU * inversesqrt(max(cosV, 0.04)) *
                        inversesqrt(cosLat));
 
-      vec3 albedo = srgbToLinear(colorAt(uv, lod).rgb);
+      vec3 photo = colorAt(uv, lod).rgb;
+      vec3 albedo = srgbToLinear(photo);
 
       // Country borders: soft opacity (0.15–0.35), growing gently with zoom.
       float bTexel = texture(uBorders, uv).r * (255.0 / 32.0);
@@ -346,13 +358,14 @@ void main() {
       vec2 lw = lightsAt(uv, lod);
       float water = lw.y;
       float lights = lw.x;
-      float cloud = smoothstep(0.06, 0.95, cloudsAt(uv, lod));
+      float glow = lightsAt(uv, lod + 3.0).x;
 
       vec3 east = normalize(vec3(-w.y, w.x, 0.0) + vec3(1e-6, 0.0, 0.0));
       vec3 north = cross(w, east);
 
       // Relief normal from the DEM (forward differences at this level).
       vec3 n = w;
+      vec2 slope = vec2(0.0);
       if (water < 0.99) {
         float lr = lod - 1.0;
         float stepU = exp2(max(floor(lr), 0.0) + 1.0) / uTexW;
@@ -361,7 +374,7 @@ void main() {
         float hN = heightAt(uv - vec2(0.0, 2.0 * stepU), lr);
         float dxE = stepU * TAU * EARTH_M * cosLat;
         float dyN = 2.0 * stepU * PI * EARTH_M;
-        vec2 slope = vec2(hE - h0, hN - h0) / vec2(dxE, dyN) * uReliefGain;
+        slope = vec2(hE - h0, hN - h0) / vec2(dxE, dyN) * uReliefGain;
         n = normalize(w - slope.x * east - slope.y * north);
       }
 
@@ -372,51 +385,122 @@ void main() {
       // (DSCOVR) the inner penumbra reads as a clear dark smudge.
       ecl *= ecl;
       eclView = 0.12 + 0.88 * ecl;
-      vec3 tSun = sunTransmit(1.0, cs) * ecl;
-      vec3 tCloudTop = sunTransmit(1.0016, cs) * ecl; // ~10 km: lit a little longer
+      // City lights: on through civil twilight (and in totality).
+      float night = smoothstep(0.02, -0.10, cs);
+      night = max(night, smoothstep(0.75, 0.995, 1.0 - ecl));
 
-      // Cloud shadows: the cloud deck sits ~9 km up along the sun ray.
-      float sunUp = max(cs, 0.12);
-      vec2 shift = 0.0014 * vec2(dot(uSun, east), dot(uSun, north)) / sunUp;
-      float shadow = smoothstep(0.06, 0.95, cloudsAt(uv + vec2(shift.x / (TAU * cosLat), -shift.y / PI), lod));
+      if (uStyle < 1.0) {
+        vec3 tSun = sunTransmit(1.0, cs) * ecl;
+        vec3 tCloudTop = sunTransmit(1.0016, cs) * ecl; // ~10 km: lit a little longer
+        float cloud = smoothstep(0.06, 0.95, cloudsAt(uv, lod));
 
-      // Sky light (blue fill) fading through twilight.
-      vec3 ambient = SUN_E * vec3(0.010, 0.017, 0.032) * smoothstep(-0.12, 0.35, cs) * eclView;
-      vec3 direct = SUN_E * tSun * (1.0 - 0.78 * shadow);
+        // Cloud shadows: the cloud deck sits ~9 km up along the sun ray.
+        float sunUp = max(cs, 0.12);
+        vec2 shift = 0.0014 * vec2(dot(uSun, east), dot(uSun, north)) / sunUp;
+        float shadow = smoothstep(0.06, 0.95, cloudsAt(uv + vec2(shift.x / (TAU * cosLat), -shift.y / PI), lod));
 
-      // Land / ocean.
-      float nl = max(dot(n, uSun), 0.0);
-      vec3 ground = albedo / PI * (direct * nl + ambient);
-      if (water > 0.0) {
-        vec3 hv = normalize(uSun - rd);
-        float nh = max(dot(w, hv), 0.0);
-        float nv = max(cosV, 1e-3);
-        float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
-        float spec = ggx(nh, 0.22) * fres / (4.0 * nv) ;
-        vec3 skyRefl = SUN_E * vec3(0.012, 0.022, 0.045) * smoothstep(-0.1, 0.4, cs);
-        vec3 ocean = albedo / PI * (direct * max(cs, 0.0) + ambient) * (1.0 - fres) +
-                     direct * spec * step(0.0, cs) + skyRefl * fres;
-        ground = mix(ground, ocean, water);
+        // Sky light (blue fill) fading through twilight.
+        vec3 ambient = SUN_E * vec3(0.010, 0.017, 0.032) * smoothstep(-0.12, 0.35, cs) * eclView;
+        vec3 direct = SUN_E * tSun * (1.0 - 0.78 * shadow);
+
+        // Land / ocean.
+        float nl = max(dot(n, uSun), 0.0);
+        vec3 ground = albedo / PI * (direct * nl + ambient);
+        if (water > 0.0) {
+          vec3 hv = normalize(uSun - rd);
+          float nh = max(dot(w, hv), 0.0);
+          float nv = max(cosV, 1e-3);
+          float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+          float spec = ggx(nh, 0.22) * fres / (4.0 * nv) ;
+          vec3 skyRefl = SUN_E * vec3(0.012, 0.022, 0.045) * smoothstep(-0.1, 0.4, cs);
+          vec3 ocean = albedo / PI * (direct * max(cs, 0.0) + ambient) * (1.0 - fres) +
+                       direct * spec * step(0.0, cs) + skyRefl * fres;
+          ground = mix(ground, ocean, water);
+        }
+
+        // City lights, dimmed and diffused by cloud.
+        vec3 lampColor = mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.82, 0.6), clamp(lights * 3.0, 0.0, 1.0));
+        vec3 emission = 3.4 * lights * lampColor * night;
+        ground += emission * (1.0 - 0.85 * cloud);
+        ground += border * night * vec3(0.07, 0.06, 0.045); // faint at night
+
+        // Cloud tops: bright, forward-scattering, lit after ground sunset.
+        float wrap = clamp((cs + 0.08) / 1.08, 0.0, 1.0);
+        vec3 cloudCol = 0.85 / PI * (SUN_E * tCloudTop * wrap + ambient * 1.4);
+        cloudCol += 0.9 * glow * vec3(1.0, 0.6, 0.3) * night;
+        surface = mix(ground, cloudCol, cloud);
       }
 
-      // City lights: on through civil twilight, dimmed and diffused by cloud.
-      float night = smoothstep(0.02, -0.10, cs);
-      night = max(night, smoothstep(0.75, 0.995, 1.0 - ecl)); // street lights in totality
-      vec3 lampColor = mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.82, 0.6), clamp(lights * 3.0, 0.0, 1.0));
-      vec3 emission = 3.4 * lights * lampColor * night;
-      ground += emission * (1.0 - 0.85 * cloud);
-      ground += border * night * vec3(0.07, 0.06, 0.045); // faint at night
+      // The stylized vector palette, as the street map draws it: midnight
+      // ocean, navy lakes and coastal water, slate-charcoal land, pine
+      // forests, taupe sand and rock, slate-ice glaciers, sculptural relief
+      // lit from the sun's azimuth, the map's night bands and warm lights.
+      if (uStyle > 0.0) {
+        float bl = dot(photo, vec3(0.299, 0.587, 0.114));
+        float bmax = max(photo.r, max(photo.g, photo.b));
+        float bsat = (bmax - min(photo.r, min(photo.g, photo.b))) / max(bmax, 1e-3);
+        float warm = photo.r - photo.b;
+        float hgt = heightAt(uv, lod - 1.0);
+        float iceW = smoothstep(0.52, 0.76, bl) * (1.0 - smoothstep(0.14, 0.34, bsat)) *
+                     (1.0 - smoothstep(0.04, 0.12, warm));
+        iceW = max(iceW, smoothstep(4300.0, 5800.0, hgt) * smoothstep(0.32, 0.5, bl));
+        float sandW = smoothstep(0.28, 0.46, bl) * smoothstep(0.05, 0.15, warm) * (1.0 - iceW);
+        float forestW = smoothstep(0.0, 0.05, photo.g - photo.r) *
+                        (1.0 - smoothstep(0.2, 0.36, bl)) * (1.0 - iceW);
+        float meadowW = smoothstep(-0.03, 0.02, photo.g - photo.r) *
+                        (1.0 - forestW) * (1.0 - sandW) * (1.0 - iceW) * 0.6;
+        vec3 pal = vec3(14.0, 19.0, 27.0) / 255.0;                // land   #0e131b
+        pal = mix(pal, vec3(16.0, 26.0, 26.0) / 255.0, meadowW);  // meadow #101a1a
+        pal = mix(pal, vec3(18.0, 34.0, 28.0) / 255.0, forestW);  // forest #12221c
+        pal = mix(pal, vec3(24.0, 23.0, 21.0) / 255.0, sandW);    // sand   #181715
+        pal = mix(pal, vec3(35.0, 45.0, 59.0) / 255.0, iceW);     // ice    #232d3b
 
-      // Cloud tops: bright, forward-scattering, lit after ground sunset.
-      float wrap = clamp((cs + 0.08) / 1.08, 0.0, 1.0);
-      vec3 cloudCol = 0.85 / PI * (SUN_E * tCloudTop * wrap + ambient * 1.4);
-      float glow = lightsAt(uv, lod + 3.0).x;
-      cloudCol += 0.9 * glow * vec3(1.0, 0.6, 0.3) * night;
-      surface = mix(ground, cloudCol, cloud);
+        // Hillshade: the relief normal, steeper still, lit from the sun's
+        // azimuth 45° up (north-west where the sun stands overhead).
+        vec3 ns = normalize(w - (slope.x * east + slope.y * north) * 2.0);
+        vec3 sunH = uSun - w * cs;
+        float sunHL = length(sunH);
+        vec3 nw = normalize(north - east);
+        vec3 az = normalize(mix(nw, sunH / max(sunHL, 1e-4), smoothstep(0.03, 0.2, sunHL)));
+        vec3 L = normalize(w + az);
+        float shade = dot(ns, L) / dot(w, L);
+        pal = mix(pal, vec3(3.0, 6.0, 11.0) / 255.0, clamp((1.0 - shade) * 1.6, 0.0, 1.0) * 0.85);
+        pal += vec3(170.0, 190.0, 220.0) / 255.0 * clamp((shade - 1.0) * 1.6, 0.0, 1.0) * 0.2;
+
+        // Water: deep ocean, lighter navy within a few pixels of land.
+        float coastal = 1.0 - lightsAt(uv, lod + 2.5).y;
+        vec3 sea = mix(vec3(7.0, 19.0, 34.0), vec3(11.0, 29.0, 51.0),
+                       smoothstep(0.02, 0.45, coastal)) / 255.0;
+        vec3 col = mix(pal, sea, water);
+        col = mix(col, vec3(0.765, 0.808, 0.871), border * 1.15);
+
+        // Night: the street map's bands (0°, −6°, −12°, −18°) of #02040a.
+        float alt = degrees(asin(clamp(cs, -1.0, 1.0)));
+        float keep = (1.0 - 0.30 * smoothstep(0.5, -0.5, alt)) *
+                     (1.0 - 0.18 * smoothstep(-5.5, -6.5, alt)) *
+                     (1.0 - 0.14 * smoothstep(-11.5, -12.5, alt)) *
+                     (1.0 - 0.12 * smoothstep(-17.5, -18.5, alt));
+        col = mix(vec3(2.0, 4.0, 10.0) / 255.0, col, keep * mix(0.45, 1.0, ecl));
+
+        // A soft sun glint on open water, warm city lights after dusk.
+        vec3 hv = normalize(uSun - rd);
+        float nh = max(dot(w, hv), 0.0);
+        col += vec3(1.0, 0.93, 0.8) * water * step(0.0, cs) * ecl *
+               (pow(nh, 600.0) * 0.45 + pow(nh, 60.0) * 0.04);
+        vec3 lamp = mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.85, 0.62), clamp(lights * 3.0, 0.0, 1.0));
+        col += lamp * (lights * 1.6 + 0.35 * glow) * night;
+
+        // Display colour → scene-linear, so the tone curve gives it back.
+        vec3 styl = invAces(pow(clamp(col, 0.0, 0.98), vec3(2.2))) / uExposure;
+        surface = mix(surface, styl, uStyle);
+      }
 
       float edge = (1.0 - miss) * uRadius / uPxScale; // device px inside limb
       coverage = clamp(edge + 0.5, 0.0, 1.0);
       aerial = mix(AERIAL, 1.0, pow(1.0 - cosV, 4.0));
+      // The stylized globe stays crisp: haze only towards the limb glow.
+      float rimHaze = smoothstep(0.5, 1.0, 1.0 - cosV);
+      aerial = mix(aerial, 0.012 + 0.95 * rimHaze * rimHaze, uStyle);
     }
     scatter = inScatter(eye, rd, tA0, tA1, uSun, trans) * eclView;
     trans = mix(vec3(1.0), trans, aerial);

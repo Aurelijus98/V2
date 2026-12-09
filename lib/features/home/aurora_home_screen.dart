@@ -9,6 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/ui/glass_controls.dart';
 import '../../core/ui/measure_size.dart';
 import '../../core/ui/surface_panel.dart';
+import '../map/map_imagery.dart';
 import '../map/space_globe_view.dart';
 import '../map/widgets/attribution_button.dart';
 import '../moon/moon_panel.dart';
@@ -179,17 +180,26 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
               child: _overlay(rail),
             ),
 
-          // Compact right-edge controls: Zoom (+/-) + Attribution (`i`).
+          // Compact right-edge controls: 3D Map / Satellite, globe, zoom
+          // (+/-) and attribution (`i`).
           Positioned(
             right: system.right + _margin,
             bottom: bottomControlsClearance + _gap,
             child: _overlay(
               const Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  _ZoomButtons(),
+                  _ImageryToggle(),
                   SizedBox(height: 10),
-                  AttributionButton(),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _ZoomButtons(),
+                      SizedBox(height: 10),
+                      AttributionButton(),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -230,7 +240,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             system: system,
             margin: _margin,
             intercept: _intercept,
-            bottomClearance: bottomControlsClearance + _gap + 182,
+            bottomClearance: bottomControlsClearance + _gap + 230,
           ),
 
           // Restore-UI pill when controls are hidden (avoid mounting an idle
@@ -261,6 +271,32 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 /// Bottom-right map controls: the globe button, a glass `+ / −` pill (click
 /// for one eased step, hold to zoom smoothly) and the `i` button. Phones and
 /// narrow windows (< 768 px) zoom with their fingers, so the pill is hidden.
+/// "3D Map" / "Satellite": the stylized vector map (default) or the photo.
+class _ImageryToggle extends ConsumerWidget {
+  const _ImageryToggle();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return GlassSegmentedToggle<MapImagery>(
+      semanticLabel: AuroraStrings.mapLayer,
+      value: ref.watch(mapImageryProvider),
+      onChanged: ref.read(mapImageryProvider.notifier).select,
+      segments: const [
+        (
+          value: MapImagery.vector,
+          label: AuroraStrings.map3d,
+          icon: Icons.view_in_ar_rounded,
+        ),
+        (
+          value: MapImagery.satellite,
+          label: AuroraStrings.mapSatellite,
+          icon: Icons.satellite_alt_rounded,
+        ),
+      ],
+    );
+  }
+}
+
 class _ZoomButtons extends ConsumerWidget {
   const _ZoomButtons();
 

@@ -20,6 +20,7 @@ import '../moon/moon_panel.dart';
 import '../timeline/timeline_controller.dart';
 import 'gps/user_location.dart';
 import 'lighting/scene_lighting.dart';
+import 'map_imagery.dart';
 import 'map_scene_port.dart';
 import 'maplibre_closeup_view.dart';
 import 'space/celestial.dart';
@@ -186,6 +187,14 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
   ui.FragmentShader? _shader;
   EarthTextures? _textures;
+
+  /// The ground drawn: the stylized vector globe unless the photo is chosen.
+  late MapImagery _imagery;
+
+  /// 1 for the stylized palette, 0 for the photo (eased between them).
+  late final AnimationController _style;
+  bool _cloudsLoading = false;
+  ProviderSubscription<MapImagery>? _imagerySub;
   ui.Image? _borders;
   ui.Image? _moon;
   List<CountryLabel> _labels = const <CountryLabel>[];
@@ -243,6 +252,18 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       handoverZoom: AuroraMapView.maxSpaceZoom,
     );
 
+    _imagery = ref.read(mapImageryProvider);
+    _style = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+      value: _imagery == MapImagery.vector ? 1 : 0,
+    );
+    _closeup.setImagery(_imagery);
+    _imagerySub = ref.listenManual<MapImagery>(
+      mapImageryProvider,
+      (_, next) => _setImagery(next),
+    );
+
     _scene.addListener(_forwardLighting);
     _closeup.active.addListener(_onCloseupActive);
     _closeup.covered.addListener(_onCloseupCovered);
@@ -255,6 +276,8 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   void dispose() {
     _timeline.detachScene(_scene);
     _instantSub?.close();
+    _imagerySub?.close();
+    _style.dispose();
     _camera.removeListener(_onCameraChanged);
     _closeup.active.removeListener(_onCloseupActive);
     _closeup.covered.removeListener(_onCloseupCovered);
@@ -310,10 +333,12 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
   Future<void> _load() async {
     try {
-      final program = await ui.FragmentProgram.fromAsset(
-        'shaders/earth.frag',
-      ).timeout(const Duration(seconds: 15));
-      final low = await EarthTextures.load(EarthTextureTier.low);
+      final program = await ui.FragmentProgram.fromAsset('shaders/earth.frag')
+          .timeout(const Duration(seconds: 15));
+      final low = await EarthTextures.load(
+        EarthTextureTier.low,
+        clouds: _wantClouds,
+      );
       if (!mounted) {
         low.dispose();
         return;
@@ -331,13 +356,18 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       if (!mounted) return;
       unawaited(_loadBordersAndLabels());
 
-      final high = await EarthTextures.load(EarthTextureTier.high);
+      final high = await EarthTextures.load(
+        EarthTextureTier.high,
+        clouds: _wantClouds,
+      );
       if (!mounted) {
         high.dispose();
         return;
       }
+      final previous = _textures;
       setState(() => _textures = high);
-      low.dispose();
+      previous?.dispose();
+      _ensureClouds();
       _maybeLoadUltra();
 
       // Warm up MapLibre Native style discovery shortly after first frame.
@@ -347,6 +377,46 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     } catch (error) {
       if (mounted) _timeline.reportSceneError('$error');
     }
+  }
+
+  /// Cloud maps are the largest textures: loaded for the photo only.
+  bool get _wantClouds => _imagery == MapImagery.satellite;
+
+  void _setImagery(MapImagery next) {
+    if (next == _imagery) return;
+    _imagery = next;
+    _closeup.setImagery(next);
+    if (next == MapImagery.vector) {
+      unawaited(_style.forward());
+    } else {
+      unawaited(_style.reverse());
+      _ensureClouds();
+    }
+  }
+
+  /// Swaps in the current set with its cloud map once the photo is wanted.
+  void _ensureClouds() {
+    final current = _textures;
+    if (!_wantClouds || current == null || current.hasClouds) return;
+    if (_cloudsLoading) return;
+    _cloudsLoading = true;
+    unawaited(() async {
+      try {
+        final next = await current.withClouds();
+        if (!mounted || !identical(_textures, current)) {
+          next.clouds.dispose();
+          return;
+        }
+        setState(() => _textures = next);
+        current.disposeBlankClouds();
+      } catch (_) {
+        // The photo shows without clouds.
+      } finally {
+        _cloudsLoading = false;
+      }
+      // The set may have been upgraded meanwhile.
+      if (mounted) _ensureClouds();
+    }());
   }
 
   bool get _ultraWanted {
@@ -385,13 +455,16 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
         final ultra = await EarthTextures.load(
           EarthTextureTier.ultra,
           stars: current.stars,
+          clouds: _wantClouds,
         );
         if (!mounted) {
-          ultra.dispose();
+          ultra.dispose(keepStars: true);
           return;
         }
+        final previous = _textures!;
         setState(() => _textures = ultra);
-        current.dispose(keepStars: true);
+        previous.dispose(keepStars: true);
+        _ensureClouds();
       } catch (_) {
         // Keep 4K set.
       }
@@ -1072,6 +1145,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
                           context,
                         ),
                         padding: widget.ornamentInsets,
+                        style: _style,
                       ),
                     ),
                   ),
@@ -1130,6 +1204,7 @@ class _EarthPainter extends CustomPainter {
     required this.covered,
     required this.devicePixelRatio,
     required this.padding,
+    required this.style,
   }) : super(
          repaint: Listenable.merge(<Listenable>[
            camera,
@@ -1137,6 +1212,7 @@ class _EarthPainter extends CustomPainter {
            instant,
            covered,
            padding,
+           style,
          ]),
        );
 
@@ -1151,6 +1227,9 @@ class _EarthPainter extends CustomPainter {
   final ValueListenable<bool> covered;
   final double devicePixelRatio;
   final ValueListenable<EdgeInsets> padding;
+
+  /// 1 the stylized vector palette, 0 the photo.
+  final Animation<double> style;
 
   static const double exposure = 0.7;
   static const double starGain = 0.35;
@@ -1213,6 +1292,7 @@ class _EarthPainter extends CustomPainter {
     f(sky.sunDistance);
     f(sky.sunRadius);
     f(moon == null ? 0 : 1);
+    f(Curves.easeInOut.transform(style.value));
     const q = FilterQuality.low;
     shader
       ..setImageSampler(0, textures.color, filterQuality: q)
@@ -1239,5 +1319,6 @@ class _EarthPainter extends CustomPainter {
       old.sunChanges != sunChanges ||
       old.covered != covered ||
       old.devicePixelRatio != devicePixelRatio ||
-      old.padding != padding;
+      old.padding != padding ||
+      old.style != style;
 }

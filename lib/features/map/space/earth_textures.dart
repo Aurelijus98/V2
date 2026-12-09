@@ -27,8 +27,9 @@ class EarthTextures {
     this.clouds,
     this.lights,
     this.relief,
-    this.stars,
-  );
+    this.stars, {
+    this.hasClouds = true,
+  });
 
   final EarthTextureTier tier;
   final ui.Image color;
@@ -37,9 +38,14 @@ class EarthTextures {
   final ui.Image relief;
   final ui.Image stars;
 
+  /// False for the stylized globe: [clouds] is a blank pixel and the cloud
+  /// maps (the largest files) were never downloaded.
+  final bool hasClouds;
+
   static Future<EarthTextures> load(
     EarthTextureTier tier, {
     ui.Image? stars,
+    bool clouds = true,
   }) async {
     String path(String name) => 'assets/earth/$name.webp';
     // Boot (`low`): download all 5 compressed WebPs in parallel, then decode
@@ -48,7 +54,7 @@ class EarthTextures {
     if (tier == EarthTextureTier.low) {
       final assetPaths = <String>[
         path('${tier.prefix}_color'),
-        path('${tier.prefix}_clouds'),
+        if (clouds) path('${tier.prefix}_clouds'),
         path('${tier.prefix}_lights'),
         path('${tier.prefix}_relief'),
         if (stars == null) path(tier.stars),
@@ -59,6 +65,7 @@ class EarthTextures {
         images.add(await _decodeBytes(data));
         if (kIsWeb) await Future<void>.delayed(const Duration(milliseconds: 8));
       }
+      if (!clouds) images.insert(1, _blank());
       return EarthTextures._(
         tier,
         images[0],
@@ -66,14 +73,17 @@ class EarthTextures {
         images[2],
         images[3],
         stars ?? images[4],
+        hasClouds: clouds,
       );
     }
 
     const yieldFrame = Duration(milliseconds: 48);
     final color = await _decode(path('${tier.prefix}_color'));
     await Future<void>.delayed(yieldFrame);
-    final clouds = await _decode(path('${tier.prefix}_clouds'));
-    await Future<void>.delayed(yieldFrame);
+    final cloudMap = clouds
+        ? await _decode(path('${tier.prefix}_clouds'))
+        : _blank();
+    if (clouds) await Future<void>.delayed(yieldFrame);
     final lights = await _decode(path('${tier.prefix}_lights'));
     await Future<void>.delayed(yieldFrame);
     final relief = await _decode(path('${tier.prefix}_relief'));
@@ -87,11 +97,37 @@ class EarthTextures {
     return EarthTextures._(
       tier,
       color,
-      clouds,
+      cloudMap,
       lights,
       relief,
       resolvedStars,
+      hasClouds: clouds,
     );
+  }
+
+  /// The same set with its cloud map (for the photo); this set's blank
+  /// pixel is then released with [disposeBlankClouds].
+  Future<EarthTextures> withClouds() async {
+    if (hasClouds) return this;
+    final map = await _decode('assets/earth/${tier.prefix}_clouds.webp');
+    return EarthTextures._(tier, color, map, lights, relief, stars);
+  }
+
+  /// Releases the blank cloud pixel of a set replaced by [withClouds].
+  void disposeBlankClouds() {
+    if (!hasClouds) clouds.dispose();
+  }
+
+  static ui.Image _blank() {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder)
+        .drawPaint(ui.Paint()..color = const ui.Color(0xFF000000));
+    final picture = recorder.endRecording();
+    try {
+      return picture.toImageSync(1, 1);
+    } finally {
+      picture.dispose();
+    }
   }
 
   static Future<ui.Image> loadBorders() => _decode('assets/earth/borders.webp');
@@ -117,9 +153,7 @@ class EarthTextures {
 
   static Future<ByteData> _loadBytes(String asset) async {
     try {
-      return await rootBundle
-          .load(asset)
-          .timeout(const Duration(seconds: 15));
+      return await rootBundle.load(asset).timeout(const Duration(seconds: 15));
     } catch (_) {
       return rootBundle.load(asset).timeout(const Duration(seconds: 15));
     }

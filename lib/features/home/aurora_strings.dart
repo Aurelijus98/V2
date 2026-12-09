@@ -34,6 +34,9 @@ abstract final class AuroraStrings {
   static const String zoomIn = 'Priartinti';
   static const String zoomOut = 'Atitolinti';
   static const String backToGlobe = 'Grįžti į gaublį';
+  static const String mapLayer = 'Žemėlapio vaizdas';
+  static const String map3d = '3D Map';
+  static const String mapSatellite = 'Satellite';
 
   // Attribution dialog
   static const String attributionTitle = 'Žemėlapio duomenys ir šaltiniai';

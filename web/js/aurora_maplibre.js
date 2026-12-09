@@ -31,6 +31,10 @@
   var sun = null; // [azimuth, elevation, strength, tint]
   var paused = false;
 
+  /// The photo is shown ('satellite') or not ('vector', the default): no
+  /// photo tile is fetched ahead for a map that does not show it.
+  function photo() { return config.imagery === 'satellite'; }
+
   /// How much this device can take: 'high' (desktops), 'mid' (most
   /// phones), 'low' (phones with little memory or few cores).
   var tier = (function () {
@@ -138,7 +142,7 @@
         if (warmTimer) clearTimeout(warmTimer);
         warmTimer = setTimeout(function () {
           warmTimer = null;
-          if (!(map.isMoving && map.isMoving())) AuroraImagery.warmView(map);
+          if (photo() && !(map.isMoving && map.isMoving())) AuroraImagery.warmView(map);
         }, 350);
       };
       map.on('movestart', function () { if (warmTimer) { clearTimeout(warmTimer); warmTimer = null; } });
@@ -473,7 +477,7 @@
   function prefetch(d) {
     if (!globalThis.AuroraTiles || !d) return;
     var lng = d.lng, lat = d.lat;
-    if (config.satellite) {
+    if (config.satellite && photo()) {
       if (globalThis.AuroraImagery) AuroraImagery.warm(lng, lat);
       for (var z = 5; z <= 13; z++) {
         around(config.satellite, lng, lat, z + 1, z >= 10 && desktop ? 2 : 1);
@@ -510,8 +514,17 @@
     });
   }
 
+  /// 'vector' or 'satellite' (see photo()); the water surface follows.
+  function setImagery(mode) {
+    config.imagery = mode === 'satellite' ? 'satellite' : 'vector';
+    if (globalThis.AuroraWater && AuroraWater.setStylized) AuroraWater.setStylized(!photo());
+    maps.forEach(function (map) { try { map.triggerRepaint(); } catch (e) { /* removed */ } });
+  }
+
   globalThis.AuroraMapLibre = {
     load: load, settled: settled, prefetch: prefetch, setSun: setSun, setPaused: setPaused,
+    setImagery: setImagery,
     get tier() { return tier; },
+    get imagery() { return photo() ? 'satellite' : 'vector'; },
   };
 })();
