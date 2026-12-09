@@ -54,7 +54,7 @@ void main() {
   setUpAll(TimezoneService.initialize);
 
   testWidgets(
-    'mobile screen: blur only in the glass controls, centered globe, dark HUD, attribution',
+    'mobile screen: blur only in the glass controls, centered globe, single imagery toggle, attribution',
     (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.625;
@@ -92,18 +92,26 @@ void main() {
       // Blur only inside the small glass map controls, never full-screen.
       expect(_blurOutsideGlass(), findsNothing);
 
-      // Short timezone badge & city name in top HUD; symmetric centered insets.
-      expect(find.text('Vilnius'), findsWidgets);
-      expect(find.text('EET +2'), findsWidgets);
+      // No top bar: the tiny LIVE chip is the only time control by default.
+      expect(find.text('LIVE'), findsOneWidget);
+
+      // Symmetric centered insets keep the globe dead-center.
       expect(insets, isNotNull);
       expect(insets!.value.left, insets!.value.right);
       expect(insets!.value.top, insets!.value.bottom);
       expect(tester.takeException(), isNull);
 
-      // Details expand & show light phase.
-      await tester.tap(find.byTooltip('Daugiau informacijos'));
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('Auksinė valanda'), findsOneWidget);
+      // One imagery button: 3D Map by default, tap flips to Satellite,
+      // tap again returns to the vector map.
+      expect(find.text('3D Map'), findsOneWidget);
+      expect(find.text('Satellite'), findsNothing);
+      await tester.tap(find.text('3D Map'));
+      await tester.pump();
+      expect(find.text('Satellite'), findsOneWidget);
+      expect(find.text('3D Map'), findsNothing);
+      await tester.tap(find.text('Satellite'));
+      await tester.pump();
+      expect(find.text('3D Map'), findsOneWidget);
 
       // Compact `i` attribution opens dialog cleanly.
       await tester.tap(find.byTooltip('Šaltiniai ir licencijos'));
@@ -113,11 +121,6 @@ void main() {
       await tester.tap(find.text('Uždaryti'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-
-      // Hide & restore UI.
-      await tester.tap(find.byTooltip('Slėpti valdiklius'));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
 
       container.read(timelineControllerProvider.notifier).setLive(false);
       await tester.pump();

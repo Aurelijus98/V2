@@ -8,14 +8,12 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/glass_controls.dart';
 import '../../core/ui/measure_size.dart';
-import '../../core/ui/surface_panel.dart';
 import '../map/map_imagery.dart';
 import '../map/space_globe_view.dart';
 import '../map/widgets/attribution_button.dart';
 import '../moon/moon_panel.dart';
 import '../timeline/timeline_controller.dart';
 import '../timeline/widgets/timeline_bar.dart';
-import '../timeline/widgets/top_hud_bar.dart';
 import 'aurora_strings.dart';
 
 /// Builds the full-screen map stack from the symmetric HUD insets.
@@ -32,10 +30,11 @@ final auroraMapLayerProvider = Provider<AuroraMapLayerBuilder>(
 /// Main Aurora Globe screen (0-lag mandate: ZERO `BackdropFilter`, ZERO
 /// Flutter Widget markers over the map).
 ///
-/// Layout: dark high-contrast `TopHudBar`, right-edge `+ / −` & compact `i`
-/// attribution controls, and bottom solar `TimelineBar` (Play/Pause timelapse
-/// + 24h gradient scrubber + LIVE), with the 3D Earth strictly centered on
-/// every screen size.
+/// Layout: no top bar — the map owns the screen. Right-edge single imagery
+/// toggle (3D Map ⇄ Satellite), globe, `+ / −` & compact `i` attribution
+/// controls, and a bottom `TimelineBar` that is a tiny LIVE chip by default
+/// (real sun) and expands to the solar scrubber on tap. The 3D Earth stays
+/// strictly centered on every screen size.
 class AuroraHomeScreen extends ConsumerStatefulWidget {
   const AuroraHomeScreen({super.key, this.sideRail, this.bottomDock});
 
@@ -55,9 +54,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 
   final ValueNotifier<EdgeInsets> _hudInsets = ValueNotifier(EdgeInsets.zero);
 
-  double _topExtent = 60;
-  double _timelineHeight = 62;
-  bool _hidden = false;
+  double _timelineHeight = 30;
 
   late final Widget _map = ref.read(auroraMapLayerProvider)(_hudInsets);
 
@@ -67,29 +64,16 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
     super.dispose();
   }
 
-  void _setHidden(bool hidden) => setState(() => _hidden = hidden);
-
   /// Wraps interactive overlays in [PointerInterceptor] on Web only so clicks
   /// don't fall through to the underlying WebGL canvas (zero overhead on mobile).
   Widget _intercept(Widget child) =>
       kIsWeb ? PointerInterceptor(child: child) : child;
 
-  Widget _overlay(Widget child) => IgnorePointer(
-    ignoring: _hidden,
-    child: AnimatedOpacity(
-      opacity: _hidden ? 0 : 1,
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-      child: _hidden ? child : _intercept(child),
-    ),
-  );
-
   void _publishInsets({required EdgeInsets system, bool defer = false}) {
     // Symmetric insets guarantee the 3D globe and MapLibre camera stay dead
     // center (viewport.width / 2, viewport.height / 2) on every screen size.
     final horizontal = math.max(system.left, system.right);
-    final bottom = system.bottom + 12 + _timelineHeight;
-    final vertical = math.max(_topExtent, bottom);
+    final vertical = system.bottom + 12 + _timelineHeight;
     final next = EdgeInsets.symmetric(
       horizontal: horizontal,
       vertical: vertical,
@@ -119,53 +103,13 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
         children: [
           Positioned.fill(child: _map),
           Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: 112,
-            child: IgnorePointer(
-              child: AnimatedOpacity(
-                opacity: _hidden ? 0 : 1,
-                duration: const Duration(milliseconds: 240),
-                child: const _TopLegibilityScrim(),
-              ),
-            ),
-          ),
-          Positioned(
             bottom: 0,
             left: 0,
             right: 0,
             height: 156,
-            child: IgnorePointer(
-              child: AnimatedOpacity(
-                opacity: _hidden ? 0 : 1,
-                duration: const Duration(milliseconds: 240),
-                child: const _BottomLegibilityScrim(),
-              ),
-            ),
+            child: const IgnorePointer(child: _BottomLegibilityScrim()),
           ),
           const Positioned.fill(child: _LoadVeil()),
-
-          // Top HUD bar (high-contrast dark surface, short timezone label).
-          Positioned(
-            top: system.top + 8,
-            left: system.left + _margin,
-            right: system.right + _margin,
-            child: MeasureSize(
-              onChange: (size) {
-                final nextTop = system.top + 8 + size.height;
-                if ((nextTop - _topExtent).abs() > 0.5) {
-                  setState(() => _topExtent = nextTop);
-                }
-                _publishInsets(system: system);
-              },
-              child: _overlay(
-                RepaintBoundary(
-                  child: TopHudBar(onHide: () => _setHidden(true)),
-                ),
-              ),
-            ),
-          ),
 
           // Optional right-edge side rail.
           if (widget.sideRail case final rail?)
@@ -177,15 +121,15 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
                 right: system.right + _margin,
                 child: Center(child: child),
               ),
-              child: _overlay(rail),
+              child: _intercept(rail),
             ),
 
-          // Compact right-edge controls: 3D Map / Satellite, globe, zoom
-          // (+/-) and attribution (`i`).
+          // Compact right-edge controls: single 3D Map ⇄ Satellite toggle,
+          // globe, zoom (+/-) and attribution (`i`).
           Positioned(
             right: system.right + _margin,
             bottom: bottomControlsClearance + _gap,
-            child: _overlay(
+            child: _intercept(
               const Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -205,7 +149,8 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             ),
           ),
 
-          // Bottom timeline bar (Play/Pause timelapse + 24h slider + LIVE).
+          // Bottom time control: tiny LIVE chip by default, expands to the
+          // Play/Pause timelapse + 24h slider + date picker on tap.
           Positioned(
             left: system.left + _margin,
             right: system.right + _margin,
@@ -217,7 +162,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
                 }
                 _publishInsets(system: system);
               },
-              child: _overlay(
+              child: _intercept(
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -236,32 +181,12 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
           // The Moon panel: a card from the left on wide screens, a bottom
           // sheet on phones.
           _MoonPanelSlot(
-            top: _topExtent + _gap,
+            top: system.top + _margin,
             system: system,
             margin: _margin,
             intercept: _intercept,
             bottomClearance: bottomControlsClearance + _gap + 230,
           ),
-
-          // Restore-UI pill when controls are hidden (avoid mounting an idle
-          // HTML PointerInterceptor PlatformView while controls are visible).
-          if (_hidden)
-            Positioned(
-              top: system.top + 10,
-              right: system.right + _margin,
-              child: _intercept(
-                SurfacePill(
-                  semanticLabel: AuroraStrings.showInterface,
-                  padding: const EdgeInsets.all(9),
-                  onTap: () => _setHidden(false),
-                  child: const Icon(
-                    Icons.visibility_outlined,
-                    size: 20,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -271,28 +196,23 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 /// Bottom-right map controls: the globe button, a glass `+ / −` pill (click
 /// for one eased step, hold to zoom smoothly) and the `i` button. Phones and
 /// narrow windows (< 768 px) zoom with their fingers, so the pill is hidden.
-/// "3D Map" / "Satellite": the stylized vector map (default) or the photo.
+/// One imagery button: shows the active layer — the stylized "3D Map"
+/// (always the default) — and flips to the satellite photo on tap.
 class _ImageryToggle extends ConsumerWidget {
   const _ImageryToggle();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return GlassSegmentedToggle<MapImagery>(
-      semanticLabel: AuroraStrings.mapLayer,
-      value: ref.watch(mapImageryProvider),
-      onChanged: ref.read(mapImageryProvider.notifier).select,
-      segments: const [
-        (
-          value: MapImagery.vector,
-          label: AuroraStrings.map3d,
-          icon: Icons.view_in_ar_rounded,
-        ),
-        (
-          value: MapImagery.satellite,
-          label: AuroraStrings.mapSatellite,
-          icon: Icons.satellite_alt_rounded,
-        ),
-      ],
+    final vector = ref.watch(mapImageryProvider) == MapImagery.vector;
+    return GlassToggleButton(
+      icon: vector
+          ? Icons.view_in_ar_rounded
+          : Icons.satellite_alt_rounded,
+      label: vector ? AuroraStrings.map3d : AuroraStrings.mapSatellite,
+      tooltip: vector
+          ? AuroraStrings.switchToSatellite
+          : AuroraStrings.switchTo3dMap,
+      onTap: () => ref.read(mapImageryProvider.notifier).toggle(),
     );
   }
 }
@@ -394,23 +314,6 @@ class _MoonPanelSlot extends ConsumerWidget {
           maxHeight: size.height - top - (right ? bottomClearance : 24),
         ),
         child: panel,
-      ),
-    );
-  }
-}
-
-class _TopLegibilityScrim extends StatelessWidget {
-  const _TopLegibilityScrim();
-
-  @override
-  Widget build(BuildContext context) {
-    return const DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0x52000000), Color(0x00000000)],
-        ),
       ),
     );
   }

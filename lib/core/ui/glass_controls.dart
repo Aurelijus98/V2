@@ -260,138 +260,98 @@ class _GlassZoomPillState extends State<GlassZoomPill> {
   }
 }
 
-/// One choice of a [GlassSegmentedToggle].
-typedef GlassSegment<T> = ({T value, String label, IconData icon});
-
-/// A compact glass pill of two or three choices, the chosen one lit.
-class GlassSegmentedToggle<T> extends StatelessWidget {
-  const GlassSegmentedToggle({
+/// A single glass pill button (icon + label) that flips between two modes
+/// on every tap. The icon and label always show the ACTIVE mode; the tooltip
+/// says what a tap will switch to.
+class GlassToggleButton extends StatefulWidget {
+  const GlassToggleButton({
     super.key,
-    required this.value,
-    required this.segments,
-    required this.onChanged,
-    this.semanticLabel,
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    required this.onTap,
   });
 
-  final T value;
-  final List<GlassSegment<T>> segments;
-  final ValueChanged<T> onChanged;
-  final String? semanticLabel;
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final VoidCallback onTap;
 
   static const double height = 38;
 
   @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      container: true,
-      label: semanticLabel,
-      child: GlassSurface(
-        radius: height / 2,
-        child: Padding(
-          padding: const EdgeInsets.all(3),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final s in segments)
-                _GlassSegmentButton(
-                  label: s.label,
-                  icon: s.icon,
-                  selected: s.value == value,
-                  onTap: () {
-                    if (s.value == value) return;
-                    HapticFeedback.selectionClick();
-                    onChanged(s.value);
-                  },
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  State<GlassToggleButton> createState() => _GlassToggleButtonState();
 }
 
-class _GlassSegmentButton extends StatefulWidget {
-  const _GlassSegmentButton({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  State<_GlassSegmentButton> createState() => _GlassSegmentButtonState();
-}
-
-class _GlassSegmentButtonState extends State<_GlassSegmentButton> {
+class _GlassToggleButtonState extends State<GlassToggleButton> {
   bool _hover = false;
   bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
-    final selected = widget.selected;
-    final fill = selected
-        ? const Color(0x33FFFFFF)
-        : _pressed
-        ? const Color(0x24FFFFFF)
+    final fill = _pressed
+        ? const Color(0x2EFFFFFF)
         : _hover
-        ? const Color(0x14FFFFFF)
+        ? const Color(0x17FFFFFF)
         : const Color(0x00FFFFFF);
-    final ink = selected ? const Color(0xFFF5F7FA) : const Color(0xB3D5DCE6);
+    const ink = Color(0xFFF5F7FA);
     return Semantics(
       button: true,
-      selected: selected,
-      label: widget.label,
-      excludeSemantics: true,
-      child: MouseRegion(
-        cursor: selected ? MouseCursor.defer : SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() {
-          _hover = false;
-          _pressed = false;
-        }),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapCancel: () => setState(() => _pressed = false),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOut,
-            height: GlassSegmentedToggle.height - 6,
-            padding: const EdgeInsets.symmetric(horizontal: 11),
-            decoration: BoxDecoration(
-              color: fill,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: selected
-                    ? const Color(0x29FFFFFF)
-                    : const Color(0x00FFFFFF),
-                width: 0.8,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(widget.icon, size: 15, color: ink),
-                const SizedBox(width: 6),
-                Text(
-                  widget.label,
-                  style: TextStyle(
-                    color: ink,
-                    fontSize: 12.5,
-                    height: 1,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    letterSpacing: 0.2,
+      label: widget.tooltip,
+      child: Tooltip(
+        message: widget.tooltip,
+        child: GlassSurface(
+          radius: GlassToggleButton.height / 2,
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => setState(() => _hover = true),
+              onExit: (_) => setState(() {
+                _hover = false;
+                _pressed = false;
+              }),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (_) => setState(() => _pressed = true),
+                onTapCancel: () => setState(() => _pressed = false),
+                onTapUp: (_) => setState(() => _pressed = false),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  widget.onTap();
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  curve: Curves.easeOut,
+                  height: GlassToggleButton.height - 6,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: fill,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: const Color(0x29FFFFFF),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(widget.icon, size: 15, color: ink),
+                      const SizedBox(width: 6),
+                      Text(
+                        widget.label,
+                        style: const TextStyle(
+                          color: ink,
+                          fontSize: 12.5,
+                          height: 1,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
           ),
         ),

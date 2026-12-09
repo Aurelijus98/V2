@@ -3,7 +3,6 @@ import 'package:aurora_globe/core/timezone_service.dart';
 import 'package:aurora_globe/features/timeline/timeline_controller.dart';
 import 'package:aurora_globe/features/timeline/widgets/solar_time_slider.dart';
 import 'package:aurora_globe/features/timeline/widgets/timeline_bar.dart';
-import 'package:aurora_globe/features/timeline/widgets/top_hud_bar.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,7 +13,7 @@ void main() {
 
   final fixedNow = DateTime.utc(2026, 12, 7, 10, 15, 30);
 
-  Future<ProviderContainer> pumpHud(
+  Future<ProviderContainer> pumpTimeline(
     WidgetTester tester, {
     Size physicalSize = const Size(1080, 2400),
     double devicePixelRatio = 2.75,
@@ -37,7 +36,6 @@ void main() {
             body: SafeArea(
               child: Column(
                 children: [
-                  Padding(padding: EdgeInsets.all(14), child: TopHudBar()),
                   Spacer(),
                   Padding(padding: EdgeInsets.all(14), child: TimelineBar()),
                 ],
@@ -63,23 +61,24 @@ void main() {
     }
   });
 
-  testWidgets('HUD shows short zone, tabular clock, timelapse and solar events', (
+  testWidgets('tiny LIVE chip by default; expands to timelapse, folds back', (
     tester,
   ) async {
-    final container = await pumpHud(tester);
-    expect(find.text('Vilnius'), findsOneWidget);
-    expect(find.text('EET +2'), findsOneWidget);
-    expect(find.text('12:15:30'), findsOneWidget);
+    final container = await pumpTimeline(tester);
+
+    // Default: the whole bar is one small LIVE chip following the real sun.
+    expect(container.read(timelineControllerProvider).isLive, isTrue);
     expect(find.text('LIVE'), findsOneWidget);
+    expect(find.byType(SolarTimeSlider), findsNothing);
     expect(find.byType(BackdropFilter), findsNothing);
 
-    // Compact by default: details open from the chevron.
-    expect(find.text('Saulėtekis'), findsNothing);
-    await tester.tap(find.byTooltip('Daugiau informacijos'));
+    // Tapping the chip opens the time controls. Two pumps: the first starts
+    // the AnimatedSize expansion, the second finishes it (a single timed pump
+    // would leave the bar hit-testable only at its old, chip-sized bounds).
+    await tester.tap(find.byTooltip('Keisti laiką'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Pr, 2026-12-07'), findsOneWidget);
-    expect(find.text('Saulėtekis'), findsOneWidget);
-    expect(find.text('Saulėlydis'), findsOneWidget);
+    expect(find.byType(SolarTimeSlider), findsOneWidget);
 
     // Play / Pause timelapse toggle leaves LIVE and pauses cleanly.
     await tester.tap(find.byTooltip('Paleisti paros animaciją (Timelapse)'));
@@ -90,13 +89,21 @@ void main() {
     await tester.tap(find.byTooltip('Pristabdyti paros animaciją'));
     await tester.pump();
     expect(container.read(timelineControllerProvider).isPlaying, isFalse);
+
+    // Re-syncing to LIVE folds the bar back to the tiny chip.
+    await tester.tap(find.text('LIVE'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(container.read(timelineControllerProvider).isLive, isTrue);
+    expect(find.byType(SolarTimeSlider), findsNothing);
+    expect(find.text('LIVE'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
     'dragging the slider leaves LIVE, moves time and clicks at sunrise',
     (tester) async {
-      final container = await pumpHud(tester);
+      final container = await pumpTimeline(tester);
       final clicks = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
@@ -107,6 +114,11 @@ void main() {
           return null;
         },
       );
+
+      // Open the time controls first (start + finish the expansion animation).
+      await tester.tap(find.byTooltip('Keisti laiką'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
 
       final day = container.read(timelineControllerProvider).day;
       expect(day.sunriseSecond, isNotNull);
@@ -138,16 +150,22 @@ void main() {
   testWidgets('lays out without overflow on a 320 dp wide phone', (
     tester,
   ) async {
-    await pumpHud(
+    await pumpTimeline(
       tester,
       physicalSize: const Size(640, 1280),
       devicePixelRatio: 2,
     );
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byTooltip('Daugiau informacijos'));
+
+    // Expanded bar (play + slider + LIVE + date + collapse) must fit too.
+    await tester.tap(find.byTooltip('Keisti laiką'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(tester.takeException(), isNull);
+
     await tester.tap(find.text('LIVE'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
+    expect(tester.takeException(), isNull);
   });
 }
