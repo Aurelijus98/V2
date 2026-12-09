@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
+import '../../core/analytics/analytics.dart';
 import '../../../core/async/latest_only_runner.dart';
 import '../../../core/theme/app_theme.dart';
 import '../home/aurora_strings.dart';
@@ -83,6 +84,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
 
   void _onFocusChanged() {
     if (!mounted) return;
+    if (_focus.hasFocus) searchAnalytics.focus();
     setState(() {});
     _syncOverlay();
   }
@@ -165,6 +167,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
         client: ref.read(photonClientProvider),
       );
       if (!mounted || query != _controller.text.trim()) return;
+      searchAnalytics.results(query, results.length);
       final autoPick = _pickFirstOnLoad && results.isNotEmpty;
       _pickFirstOnLoad = false;
       setState(() {
@@ -178,6 +181,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
     } catch (_) {
       if (!mounted || query != _controller.text.trim()) return;
       _pickFirstOnLoad = false;
+      searchAnalytics.failed(query);
       setState(() {
         _results = const [];
         _setLoading(false);
@@ -187,6 +191,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
   }
 
   void _pick(PhotonResult result) {
+    searchAnalytics.select(result.name, _results.indexOf(result));
     _debounceTimer?.cancel();
     _pickFirstOnLoad = false;
     _controller.text = result.name;

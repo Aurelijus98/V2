@@ -11,6 +11,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/analytics/detectors.dart' show CameraSample;
+import '../../core/analytics/runtime.dart' show AnalyticsBoot;
 import '../../core/async/latest_only_runner.dart';
 import '../../core/geo/geo_point.dart';
 import '../../core/moon_calculator.dart';
@@ -18,6 +20,7 @@ import '../../core/sun_calculator.dart';
 import '../../core/theme/app_theme.dart';
 import '../moon/moon_panel.dart';
 import '../timeline/timeline_controller.dart';
+import 'analytics_map_bridge.dart';
 import 'gps/user_location.dart';
 import 'lighting/scene_lighting.dart';
 import 'map_imagery.dart';
@@ -269,11 +272,13 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     _closeup.covered.addListener(_onCloseupCovered);
     _camera.addListener(_onCameraChanged);
     _motion.start();
+    AnalyticsMapBridge.instance.probe = _analyticsProbe();
     unawaited(_load());
   }
 
   @override
   void dispose() {
+    AnalyticsMapBridge.instance.probe = null;
     _timeline.detachScene(_scene);
     _instantSub?.close();
     _imagerySub?.close();
@@ -470,6 +475,31 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       }
     }());
   }
+
+  /// What analytics may ask the globe (taps, camera). Read-only.
+  MapProbe _analyticsProbe() => MapProbe(
+    box: () => context.findRenderObject() as RenderBox?,
+    camera: () => CameraSample(
+      lat: _camera.value.center.latitude,
+      lng: _camera.value.center.longitude,
+      zoom: _camera.value.zoom,
+    ),
+    isGlobe: () => !_closeup.active.value,
+    tapAt: (local) {
+      final moon = _moonUnder(local);
+      final geo = _camera.value.unproject(
+        local,
+        _viewportSize,
+        padding: widget.ornamentInsets.value,
+      );
+      return (
+        lat: geo?.latitude,
+        lng: geo?.longitude,
+        hit: moon != null ? 'moon' : (geo != null ? 'globe' : null),
+        reacted: moon != null,
+      );
+    },
+  );
 
   // --------------------------------------------------------------- camera
 
@@ -1107,6 +1137,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     if (shader == null || textures == null) {
       return const ColoredBox(color: AppColors.oled);
     }
+    AnalyticsBoot.markGlobeFirstRender();
     return LayoutBuilder(
       builder: (context, constraints) {
         _viewportSize = constraints.biggest;

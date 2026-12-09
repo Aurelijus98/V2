@@ -9,6 +9,7 @@ import 'package:maplibre/maplibre.dart';
 
 import '../../core/geo/geo_point.dart';
 import '../../core/sun_calculator.dart';
+import 'analytics_map_bridge.dart';
 import 'aurora_map_style.dart';
 import 'lighting/night_overlay.dart';
 import 'lighting/scene_lighting.dart';
@@ -277,6 +278,7 @@ class MapLibreCloseupController {
   void handleMapCreated(MapController controller) {
     if (_disposed) return;
     _controller = controller;
+    AnalyticsMapBridge.instance.closeupController = controller;
     _applyPadding();
   }
 
@@ -304,6 +306,7 @@ class MapLibreCloseupController {
   double? _prevSpaceZoom;
 
   void handleCameraMove(MapEventCameraMove event) {
+    AnalyticsMapBridge.instance.onCloseupCamera(event);
     if (_disposed || !active.value || _settling) return;
     final cam = event.camera;
     final spaceZoom = AuroraMapStyle.toSpaceZoom(cam.zoom, cam.center.lat);
@@ -1012,6 +1015,8 @@ class MapLibreCloseupView extends StatelessWidget {
               onMapCreated: controller.handleMapCreated,
               onStyleLoaded: controller.handleStyleLoaded,
               onCameraMove: controller.handleCameraMove,
+              onClick: AnalyticsMapBridge.instance.onCloseupClick,
+              onLongClick: AnalyticsMapBridge.instance.onCloseupLongClick,
               onError: (error) {
                 // Expected missing high-zoom tiles (404): stay quiet in release.
                 if (kDebugMode) debugPrint('[MapLibre] $error');
