@@ -12,6 +12,8 @@ const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || 'https://aurelijus98.github
 const DATASET = process.env.BQ_DATASET || 'v2_analytics';
 const TABLE = process.env.BQ_TABLE || 'events';
 const PORT = Number(process.env.PORT || 8080);
+// Local testing only: append rows to this file instead of calling BigQuery.
+const DRY_RUN_FILE = process.env.DRY_RUN_FILE || '';
 
 const geo = GeoDb.load(path.join(__dirname, '..', 'data', 'dbip-country-lite.csv.gz'));
 const dcRanges = RangeSet.load(path.join(__dirname, '..', 'data', 'dc-ranges.txt'));
@@ -96,7 +98,11 @@ async function handle(req, res) {
   if (!v.ok) return send(res, 400, cors, v.error);
 
   try {
-    await getTable().insert(v.rows, { raw: true, skipInvalidRows: true });
+    if (DRY_RUN_FILE) {
+      require('fs').appendFileSync(DRY_RUN_FILE, v.rows.map((r) => JSON.stringify(r.json)).join('\n') + '\n');
+    } else {
+      await getTable().insert(v.rows, { raw: true, skipInvalidRows: true });
+    }
   } catch (e) {
     const rowErrors = e && e.name === 'PartialFailureError' ? (e.errors || []).length : -1;
     if (rowErrors >= 0 && rowErrors < v.rows.length) {
