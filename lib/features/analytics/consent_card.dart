@@ -36,6 +36,7 @@ class _ConsentCardState extends State<ConsentCard>
   void initState() {
     super.initState();
     SidebarPin.pinned.addListener(_relayout);
+    DrawerOpen.count.addListener(_relayout);
     WidgetsBinding.instance.addPostFrameCallback((_) => widget.onShown?.call());
   }
 
@@ -46,6 +47,7 @@ class _ConsentCardState extends State<ConsentCard>
   @override
   void dispose() {
     SidebarPin.pinned.removeListener(_relayout);
+    DrawerOpen.count.removeListener(_relayout);
     _c.dispose();
     super.dispose();
   }
@@ -86,6 +88,7 @@ class _ConsentCardState extends State<ConsentCard>
 
   @override
   Widget build(BuildContext context) {
+    if (DrawerOpen.any) return const SizedBox.shrink();
     final bottom = MediaQuery.viewPaddingOf(context).bottom;
     Widget card = Container(
       constraints: const BoxConstraints(maxWidth: 420),

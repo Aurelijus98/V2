@@ -930,6 +930,7 @@ class _NavBarItem extends StatelessWidget {
 /// Esc or the system back closes it.
 Future<void> showPhoneDrawer(BuildContext context, WidgetRef ref) {
   FocusManager.instance.primaryFocus?.unfocus();
+  DrawerOpen.count.value++;
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -997,7 +998,7 @@ Future<void> showPhoneDrawer(BuildContext context, WidgetRef ref) {
         ],
       );
     },
-  );
+  ).whenComplete(() => DrawerOpen.count.value--);
 }
 
 class _PhoneDrawerPanel extends ConsumerWidget {

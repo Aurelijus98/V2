@@ -58,3 +58,10 @@ abstract final class SidebarPin {
 
   static void resetForTest() => pinned.value = false;
 }
+
+/// How many phone drawers are open. Things that float above every route (the
+/// analytics consent card) step aside while one is.
+abstract final class DrawerOpen {
+  static final ValueNotifier<int> count = ValueNotifier<int>(0);
+  static bool get any => count.value > 0;
+}
