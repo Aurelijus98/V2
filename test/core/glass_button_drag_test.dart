@@ -3,6 +3,7 @@ import 'package:aurora_globe/features/map/maplibre_closeup_view.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre/maplibre.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// A drag that happens to start on a map button (the globe button sits right
@@ -16,7 +17,7 @@ void main() {
         home: Scaffold(
           body: Center(
             child: GlassCircleButton(
-              icon: Icons.public_rounded,
+              icon: LucideIcons.globe,
               tooltip: 'Globe',
               size: 42,
               onTap: () => taps++,

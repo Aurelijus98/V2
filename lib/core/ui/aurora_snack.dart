@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
@@ -23,7 +24,7 @@ abstract final class AuroraSnack {
   static SnackBar build(
     BuildContext context,
     String message, {
-    IconData icon = Icons.info_outline_rounded,
+    IconData icon = LucideIcons.info,
   }) {
     final width = MediaQuery.sizeOf(context).width;
     // Clear of the round buttons on the right (and centred): 14 px margin
@@ -42,7 +43,7 @@ abstract final class AuroraSnack {
       duration: const Duration(milliseconds: 3200),
       content: Row(
         children: [
-          Icon(icon, size: 18, color: AppColors.sun),
+          Icon(icon, size: 20, color: AppColors.sun),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -63,7 +64,7 @@ abstract final class AuroraSnack {
   static void show(
     BuildContext context,
     String message, {
-    IconData icon = Icons.info_outline_rounded,
+    IconData icon = LucideIcons.info,
   }) {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;

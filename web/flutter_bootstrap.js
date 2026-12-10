@@ -3,14 +3,22 @@
 
 (function () {
   var started = false;
+  var hidden = false;
+  // ONE splash: this page's, kept until the app reports its first globe
+  // frame (it calls auroraHideBoot), then faded out once (~300 ms).
   function hideBoot() {
+    if (hidden) return;
+    hidden = true;
     started = true;
     var boot = document.getElementById('boot');
     if (boot) {
       boot.classList.add('gone');
-      setTimeout(function () { boot.remove(); }, 160);
+      setTimeout(function () { boot.remove(); }, 400);
     }
   }
+  window.auroraHideBoot = hideBoot;
+  // Safety net: never leave the splash up for good if the app never says.
+  setTimeout(hideBoot, 90000);
   function showBootError(err) {
     if (started) return;
     var boot = document.getElementById('boot');
@@ -34,7 +42,7 @@
       try {
         var appRunner = await engineInitializer.initializeEngine({});
         await appRunner.runApp();
-        hideBoot();
+        started = true;
       } catch (err) {
         showBootError(err);
       }

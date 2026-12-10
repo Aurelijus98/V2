@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
@@ -20,7 +21,7 @@ class AccountButton extends ConsumerWidget {
       children: [
         GlassCircleButton(
           key: const Key('account-button'),
-          icon: signedIn ? Icons.person_rounded : Icons.person_outline_rounded,
+          icon: signedIn ? LucideIcons.user : LucideIcons.user,
           tooltip: signedIn ? 'Account' : 'Sign in',
           size: 42,
           onTap: () => open(context, ref),

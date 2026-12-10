@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OLED splash: pure black, no flash before the globe fades in. -->
+<!-- The ONE splash: black with the VeroMaps mark centred (96 dp). Flutter's
+     own first screen (BootSplash) draws the same thing in the same place and
+     fades out when the globe is ready. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@android:color/black" />
+    <item>
+        <bitmap
+            android:gravity="center"
+            android:src="@drawable/splash_logo" />
+    </item>
 </layer-list>

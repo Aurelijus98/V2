@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -12,6 +13,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 import '../../core/analytics/analytics.dart';
 import '../../../core/async/latest_only_runner.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/aurora_snack.dart';
 import '../home/aurora_strings.dart';
 import '../map/gps/my_location_button.dart';
@@ -35,7 +37,8 @@ class AuroraSearchBar extends ConsumerStatefulWidget {
   const AuroraSearchBar({
     super.key,
     this.dropUp = false,
-    this.showLocationAndMenu = true,
+    this.showLocation = true,
+    this.showMenu = false,
     this.autofocus = false,
     this.height = 44,
   });
@@ -43,9 +46,12 @@ class AuroraSearchBar extends ConsumerStatefulWidget {
   /// Results open above the bar (the phone's bottom search pill).
   final bool dropUp;
 
-  /// The My Location and menu buttons inside the bar. The app layouts put
-  /// them elsewhere (the map controls, the menu button, the sidebar).
-  final bool showLocationAndMenu;
+  /// My Location inside the bar, after the mic and a hairline (the phone
+  /// pill and the sidebar search; the wide map keeps its own button too).
+  final bool showLocation;
+
+  /// The main menu button at the end of the bar.
+  final bool showMenu;
 
   /// Takes the keyboard focus when it appears (the sidebar's search icon).
   final bool autofocus;
@@ -252,7 +258,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
       if (_pickFirstOnLoad && results.isEmpty && !_focus.hasFocus) {
         _snack(
           '${AuroraStrings.searchNoResults} for “$query”',
-          icon: Icons.search_off_rounded,
+          icon: LucideIcons.searchX,
         );
       }
       _pickFirstOnLoad = false;
@@ -267,7 +273,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
     } catch (_) {
       if (!mounted || query != _controller.text.trim()) return;
       if (_pickFirstOnLoad && !_focus.hasFocus) {
-        _snack(AuroraStrings.searchError, icon: Icons.wifi_off_rounded);
+        _snack(AuroraStrings.searchError, icon: LucideIcons.wifiOff);
       }
       _pickFirstOnLoad = false;
       searchAnalytics.failed(query);
@@ -368,7 +374,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
     }
   }
 
-  void _snack(String message, {IconData icon = Icons.info_outline_rounded}) {
+  void _snack(String message, {IconData icon = LucideIcons.info}) {
     if (!mounted) return;
     AuroraSnack.show(context, message, icon: icon);
   }
@@ -468,12 +474,10 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
                           AnimatedSwitcher(
                             duration: const Duration(milliseconds: 160),
                             child: Icon(
-                              Icons.search_rounded,
+                              LucideIcons.search,
                               key: ValueKey<bool>(focused),
-                              size: 18,
-                              color: focused
-                                  ? _emerald
-                                  : const Color(0xB8D5DCE6),
+                              size: AppIcon.small,
+                              color: focused ? AppIcon.active : AppIcon.idle,
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -506,44 +510,45 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
                           ),
                           if (query.isNotEmpty)
                             _BarIcon(
-                              icon: Icons.close_rounded,
+                              icon: LucideIcons.x,
                               tooltip: AuroraStrings.clearSearch,
                               onTap: _clear,
                             ),
                           _BarIcon(
                             icon: _listening
-                                ? Icons.graphic_eq_rounded
-                                : Icons.mic_none_rounded,
+                                ? LucideIcons.audioLines
+                                : LucideIcons.mic,
                             tooltip: _listening
                                 ? AuroraStrings.voiceListening
                                 : AuroraStrings.voiceInput,
                             color: _listening
                                 ? const Color(0xFFFF6B6B)
-                                : const Color(0xB8D5DCE6),
+                                : AppIcon.idle,
                             activeFill: _listening
                                 ? const Color(0x2EFF5A5F)
                                 : null,
                             onTap: _toggleVoice,
                           ),
-                          if (widget.showLocationAndMenu) ...[
+                          if (widget.showLocation) ...[
                             Container(
+                              key: const Key('pill-divider'),
                               width: 1,
                               height: 18,
                               margin: const EdgeInsets.symmetric(horizontal: 4),
                               color: const Color(0x22FFFFFF),
                             ),
                             const MyLocationButton(embedded: true),
+                          ],
+                          if (widget.showMenu)
                             // Menu: My Pins, My Spots, Notifications.
                             _BarIcon(
-                              icon: Icons.menu_rounded,
+                              icon: LucideIcons.menu,
                               tooltip: 'Menu',
-                              color: const Color(0xB8D5DCE6),
                               onTap: () {
                                 _focus.unfocus();
                                 showMainMenu(context, ref);
                               },
                             ),
-                          ],
                         ],
                       ),
                     ),
@@ -612,15 +617,15 @@ class _EmeraldLoadingRail extends StatelessWidget {
 }
 
 IconData _iconForCategory(String category) => switch (category) {
-  'place' => Icons.location_city_rounded,
-  'highway' => Icons.route_rounded,
-  'building' => Icons.home_rounded,
-  'amenity' || 'shop' => Icons.storefront_rounded,
-  'tourism' => Icons.photo_camera_rounded,
-  'leisure' => Icons.park_rounded,
-  'natural' => Icons.terrain_rounded,
-  'boundary' => Icons.public_rounded,
-  _ => Icons.place_rounded,
+  'place' => LucideIcons.building2,
+  'highway' => LucideIcons.route,
+  'building' => LucideIcons.house,
+  'amenity' || 'shop' => LucideIcons.store,
+  'tourism' => LucideIcons.camera,
+  'leisure' => LucideIcons.trees,
+  'natural' => LucideIcons.mountain,
+  'boundary' => LucideIcons.globe,
+  _ => LucideIcons.mapPin,
 };
 
 class _BarIcon extends StatefulWidget {
@@ -628,7 +633,7 @@ class _BarIcon extends StatefulWidget {
     required this.icon,
     required this.tooltip,
     required this.onTap,
-    this.color = AppColors.textSecondary,
+    this.color = AppIcon.idle,
     this.activeFill,
   });
 
@@ -668,7 +673,7 @@ class _BarIconState extends State<_BarIcon> {
             height: 32,
             decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
             alignment: Alignment.center,
-            child: Icon(widget.icon, size: 17.5, color: widget.color),
+            child: Icon(widget.icon, size: AppIcon.small, color: widget.color),
           ),
         ),
       ),
@@ -698,7 +703,7 @@ class _ResultsDropdownCard extends StatelessWidget {
     final Widget body;
     if (failed) {
       body = const _HintRow(
-        icon: Icons.cloud_off_rounded,
+        icon: LucideIcons.cloudOff,
         iconColor: Color(0xFFFF6B6B),
         text: AuroraStrings.searchError,
       );
@@ -706,7 +711,7 @@ class _ResultsDropdownCard extends StatelessWidget {
       body = _SearchingPlaceholder(pulse: pulse);
     } else if (results.isEmpty) {
       body = const _HintRow(
-        icon: Icons.search_off_rounded,
+        icon: LucideIcons.searchX,
         iconColor: Color(0x999BA8B8),
         text: AuroraStrings.searchNoResults,
       );
@@ -857,7 +862,7 @@ class _ResultRowState extends State<_ResultRow> {
               ),
               const SizedBox(width: 8),
               Icon(
-                Icons.north_east_rounded,
+                LucideIcons.arrowUpRight,
                 size: 14,
                 color: _hover ? _emerald : const Color(0x669BA8B8),
               ),

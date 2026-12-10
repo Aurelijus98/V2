@@ -1,6 +1,7 @@
 import 'package:aurora_globe/core/geo/geo_point.dart';
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
+import 'package:aurora_globe/core/ui/app_icons.dart';
 import 'package:aurora_globe/core/ui/layout.dart';
 import 'package:aurora_globe/features/home/aurora_home_screen.dart';
 import 'package:aurora_globe/features/map/gps/user_location.dart';
@@ -15,6 +16,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -205,6 +207,88 @@ void main() {
       },
     );
 
+    testWidgets('My Location sits in the pill after the mic, not the stack', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size, top: 24, bottom: 16);
+      final pill = find.byKey(const Key('phone-search'));
+      final loc = find.descendant(
+        of: pill,
+        matching: find.byTooltip('My location'),
+      );
+      expect(loc, findsOneWidget);
+      // Not in the right-hand button stack any more.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('map-controls')),
+          matching: find.byTooltip('My location'),
+        ),
+        findsNothing,
+      );
+      final mic = find.descendant(
+        of: pill,
+        matching: find.byTooltip('Voice input'),
+      );
+      expect(mic, findsOneWidget);
+      final divider = find.byKey(const Key('pill-divider'));
+      expect(divider, findsOneWidget);
+      // Order, left to right: mic, divider, My Location, at the pill's end.
+      final m = _rect(tester, mic);
+      final d = _rect(tester, divider);
+      final l = _rect(tester, loc);
+      final p = _rect(tester, pill);
+      expect(m.right, lessThanOrEqualTo(d.left + 4));
+      expect(d.right, lessThanOrEqualTo(l.left + 4));
+      expect(l.right, greaterThan(p.right - 16));
+      expect(l.right, lessThanOrEqualTo(p.right));
+      // Same toggle behaviour as before: the icon is white 70 % until lit.
+      final icon = tester.widget<Icon>(
+        find.descendant(of: loc, matching: find.byType(Icon)),
+      );
+      expect(icon.icon, LucideIcons.locateFixed);
+      expect(icon.size, AppIcon.small);
+      expect(icon.color, AppIcon.idle);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('one icon set: Lucide, 22 px in the nav, 20 px elsewhere', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size, top: 24, bottom: 16);
+      final icons = tester.widgetList<Icon>(
+        find.descendant(
+          of: find.byKey(const Key('phone-nav')),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(icons, hasLength(4));
+      for (final i in icons) {
+        expect(i.size, AppIcon.nav);
+        expect(i.icon!.fontFamily, startsWith('Lucide'));
+      }
+      // Active (Map) in the accent, the rest white 70 %.
+      expect(icons.first.color, AppIcon.active);
+      expect(icons.skip(1).every((i) => i.color == AppIcon.idle), isTrue);
+      // The top menu and the right-hand buttons: the same glass circle.
+      final menu = _rect(tester, find.byKey(const Key('top-menu')));
+      final add = _rect(tester, find.byTooltip('Add'));
+      final globe = _rect(tester, find.byTooltip('Back to the globe'));
+      expect(menu.size, add.size);
+      expect(globe.size, add.size);
+      for (final f in [
+        find.byKey(const Key('top-menu')),
+        find.byTooltip('Add'),
+        find.byTooltip('Back to the globe'),
+      ]) {
+        final i = tester.widget<Icon>(
+          find.descendant(of: f, matching: find.byType(Icon)),
+        );
+        expect(i.size, AppIcon.small);
+        expect(i.color, AppIcon.idle);
+        expect(i.icon!.fontFamily, startsWith('Lucide'));
+      }
+    });
+
     testWidgets('results open upward above the pill', (tester) async {
       await _pumpApp(tester, size, top: 24, bottom: 16);
       final field = find.descendant(
@@ -231,13 +315,10 @@ void main() {
       final pill = _rect(tester, find.byKey(const Key('phone-search')));
       expect(pill.bottom, lessThanOrEqualTo(size.height - 320));
       // Controls and LIVE step aside while typing.
-      expect(find.byKey(const Key('map-controls')).hitTestable(), findsNothing);
+      expect(find.byTooltip('Add').hitTestable(), findsNothing);
       tester.view.resetViewInsets();
       await tester.pump();
-      expect(
-        find.byKey(const Key('map-controls')).hitTestable(),
-        findsOneWidget,
-      );
+      expect(find.byTooltip('Add').hitTestable(), findsOneWidget);
     });
 
     testWidgets('My places opens a bottom sheet; back closes it first', (

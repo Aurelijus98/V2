@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'app_icons.dart';
 
 /// Dark glass for the small map controls: a translucent dark gradient, a
 /// hairline rim and a soft drop shadow. No backdrop blur: over the web's
@@ -151,7 +154,7 @@ class GlassCircleButton extends StatelessWidget {
     required this.tooltip,
     required this.onTap,
     this.size = 40,
-    this.iconSize = 19,
+    this.iconSize = AppIcon.small,
   });
 
   final IconData icon;
@@ -175,7 +178,7 @@ class GlassCircleButton extends StatelessWidget {
               HapticFeedback.selectionClick();
               onTap();
             },
-            child: Icon(icon, size: iconSize, color: const Color(0xE6F5F7FA)),
+            child: Icon(icon, size: iconSize, color: AppIcon.idle),
           ),
         ),
       ),
@@ -258,7 +261,7 @@ class _GlassZoomPillState extends State<GlassZoomPill> {
         onDown: () => _down(sign),
         onUp: () => _up(sign),
         onCancel: _cancel,
-        child: Icon(icon, size: 21, color: const Color(0xF2F5F7FA)),
+        child: Icon(icon, size: AppIcon.small, color: AppIcon.idle),
       ),
     ),
   );
@@ -270,9 +273,9 @@ class _GlassZoomPillState extends State<GlassZoomPill> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _half(1, Icons.add_rounded, widget.zoomInLabel),
+          _half(1, LucideIcons.plus, widget.zoomInLabel),
           Container(width: 20, height: 0.8, color: const Color(0x33FFFFFF)),
-          _half(-1, Icons.remove_rounded, widget.zoomOutLabel),
+          _half(-1, LucideIcons.minus, widget.zoomOutLabel),
         ],
       ),
     );
