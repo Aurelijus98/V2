@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/app_icons.dart';
@@ -430,11 +432,15 @@ class _SidebarHeader extends StatelessWidget {
     required this.open,
     required this.pinned,
     required this.onPin,
+    this.onClose,
   });
 
   final bool open;
   final bool pinned;
   final VoidCallback onPin;
+
+  /// The phone drawer: a close button instead of the pin.
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -464,37 +470,60 @@ class _SidebarHeader extends StatelessWidget {
             ),
           ),
         ),
-        Semantics(
-          button: true,
-          toggled: pinned,
-          label: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
-          child: Tooltip(
-            message: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
+        if (onClose != null)
+          Semantics(
+            button: true,
+            label: 'Close menu',
             child: MouseRegion(
               cursor: SystemMouseCursors.click,
               child: GestureDetector(
-                key: const Key('sidebar-pin'),
+                key: const Key('drawer-close'),
                 behavior: HitTestBehavior.opaque,
-                onTap: onPin,
-                child: Container(
+                onTap: onClose,
+                child: const SizedBox(
                   width: 34,
                   height: 34,
-                  decoration: BoxDecoration(
-                    color: pinned
-                        ? _accent.withValues(alpha: 0.16)
-                        : const Color(0x00FFFFFF),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
                   child: Icon(
-                    LucideIcons.panelLeft,
+                    LucideIcons.x,
                     size: AppIcon.small,
-                    color: pinned ? _accent : _inkSoft,
+                    color: _inkSoft,
+                  ),
+                ),
+              ),
+            ),
+          )
+        else
+          Semantics(
+            button: true,
+            toggled: pinned,
+            label: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
+            child: Tooltip(
+              message: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  key: const Key('sidebar-pin'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onPin,
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: pinned
+                          ? _accent.withValues(alpha: 0.16)
+                          : const Color(0x00FFFFFF),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      LucideIcons.panelLeft,
+                      size: AppIcon.small,
+                      color: pinned ? _accent : _inkSoft,
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -745,6 +774,161 @@ class _NavBarItem extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// ----------------------------------------------------------- phone drawer
+
+/// Phones: the menu button opens the same sidebar as the PC one, as a drawer
+/// sliding in from the left over a dimmed map: logo and name, the sections,
+/// and at the bottom the account and About. A tap outside, the close button,
+/// Esc or the system back closes it.
+Future<void> showPhoneDrawer(BuildContext context, WidgetRef ref) {
+  FocusManager.instance.primaryFocus?.unfocus();
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close menu',
+    barrierColor: const Color(0x8C000000),
+    transitionDuration: const Duration(milliseconds: 220),
+    pageBuilder: (sheet, _, _) {
+      final media = MediaQuery.of(sheet);
+      final width = math.min(AppLayout.sidebar + 20, media.size.width * 0.84);
+      Future<void> go(AppSection section) async {
+        Navigator.of(sheet).pop();
+        if (section == AppSection.map) return;
+        // Let the drawer start leaving, then open the section over the map.
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        if (context.mounted) await openSection(context, ref, section);
+      }
+
+      final page = Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: width,
+          child: _PhoneDrawerPanel(
+            onSection: go,
+            onAbout: () {
+              Navigator.of(sheet).pop();
+              AttributionButton.showAttributionDialog(context);
+            },
+            onClose: () => Navigator.of(sheet).pop(),
+          ),
+        ),
+      );
+      return kIsWeb ? PointerInterceptor(child: page) : page;
+    },
+    transitionBuilder: (context, animation, _, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(-1, 0),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      );
+    },
+  );
+}
+
+class _PhoneDrawerPanel extends ConsumerWidget {
+  const _PhoneDrawerPanel({
+    required this.onSection,
+    required this.onAbout,
+    required this.onClose,
+  });
+
+  final ValueChanged<AppSection> onSection;
+  final VoidCallback onAbout;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authControllerProvider);
+    final signedIn = auth is AuthAuthenticated;
+    final system = MediaQuery.paddingOf(context);
+
+    Widget item(AppSection section, IconData icon, String label) => _SideItem(
+      key: Key('drawer-${section.name}'),
+      icon: icon,
+      label: label,
+      open: true,
+      selected: section == AppSection.map,
+      onTap: () => onSection(section),
+    );
+
+    return Material(
+      key: const Key('phone-drawer'),
+      type: MaterialType.transparency,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: _chromeGlass,
+          border: Border(
+            right: BorderSide(color: Color(0x1FFFFFFF), width: 0.8),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x99000000),
+              blurRadius: 30,
+              offset: Offset(6, 0),
+            ),
+          ],
+        ),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            12,
+            system.top + 14,
+            12,
+            system.bottom + 14,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _SidebarHeader(
+                open: true,
+                pinned: false,
+                onPin: () {},
+                onClose: onClose,
+              ),
+              const SizedBox(height: 22),
+              item(AppSection.map, LucideIcons.globe, 'Map'),
+              item(AppSection.places, LucideIcons.mapPin, 'My places'),
+              item(AppSection.spots, LucideIcons.images, 'My spots'),
+              item(AppSection.saved, LucideIcons.bookmark, 'Saved'),
+              item(AppSection.news, LucideIcons.bell, 'News'),
+              const Spacer(),
+              const Divider(
+                height: 1,
+                thickness: 0.6,
+                color: Color(0x1FFFFFFF),
+              ),
+              const SizedBox(height: 10),
+              _SideItem(
+                key: const Key('drawer-account'),
+                icon: LucideIcons.user,
+                label: signedIn ? auth.identity.email : 'Sign in',
+                open: true,
+                selected: false,
+                dot: signedIn,
+                onTap: () => onSection(AppSection.account),
+              ),
+              _SideItem(
+                key: const Key('drawer-about'),
+                icon: LucideIcons.info,
+                label: 'About & map data',
+                open: true,
+                selected: false,
+                onTap: onAbout,
+              ),
+            ],
+          ),
         ),
       ),
     );

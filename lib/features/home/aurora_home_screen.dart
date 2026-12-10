@@ -166,18 +166,19 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
           child: const IgnorePointer(child: _BottomLegibilityScrim()),
         ),
 
-        // Phone: only the menu at the top (the account is in the nav bar).
+        // Phone: only the menu button at the top left; it opens the side
+        // drawer (the same sidebar as on the PC).
         if (!wide)
           Positioned(
             top: system.top + 8,
-            right: system.right + _margin,
+            left: system.left + _margin,
             child: _intercept(
               GlassCircleButton(
                 key: const Key('top-menu'),
                 icon: LucideIcons.menu,
                 tooltip: 'Menu',
                 size: 42,
-                onTap: () => showMainMenu(context, ref),
+                onTap: () => showPhoneDrawer(context, ref),
               ),
             ),
           ),
