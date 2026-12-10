@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
@@ -345,7 +346,7 @@ Future<void> showAddMenu(BuildContext context, WidgetRef ref) {
         title: 'Add to the map',
         children: [
           MenuTile(
-            icon: Icons.add_a_photo_rounded,
+            icon: LucideIcons.imagePlus,
             color: MenuColors.spot,
             title: 'Add Spot',
             subtitle: 'Discover a public place with photos',
@@ -360,14 +361,14 @@ Future<void> showAddMenu(BuildContext context, WidgetRef ref) {
             ),
           ),
           MenuTile(
-            icon: Icons.push_pin_rounded,
+            icon: LucideIcons.mapPin,
             color: MenuColors.pin,
             title: 'Add Pin',
             subtitle: 'Drop a private point for yourself',
             onTap: () => then(MapTool.dropPin),
           ),
           MenuTile(
-            icon: Icons.directions_car_rounded,
+            icon: LucideIcons.car,
             color: MenuColors.car,
             title: 'Park Car',
             subtitle: car == null
@@ -380,14 +381,14 @@ Future<void> showAddMenu(BuildContext context, WidgetRef ref) {
             ),
           ),
           MenuTile(
-            icon: Icons.gps_fixed_rounded,
+            icon: LucideIcons.locateFixed,
             color: MenuColors.coords,
             title: 'Get coordinates',
             subtitle: 'Of the map centre, or long-press any point',
             onTap: () => then(MapTool.coordinates),
           ),
           MenuTile(
-            icon: Icons.report_gmailerrorred_rounded,
+            icon: LucideIcons.triangleAlert,
             color: MenuColors.report,
             title: 'Report a map error',
             subtitle: 'A wrong road, name or limit',
@@ -431,7 +432,7 @@ Future<void> parkCar(BuildContext context) async {
     AuroraSnack.show(
       context,
       'Could not save: no position and no map view yet.',
-      icon: Icons.error_outline_rounded,
+      icon: LucideIcons.circleAlert,
     );
     return;
   }
@@ -442,7 +443,7 @@ Future<void> parkCar(BuildContext context) async {
     fromGps
         ? 'Car parked at your position.'
         : 'Location unavailable: car saved at the map centre.',
-    icon: Icons.directions_car_rounded,
+    icon: LucideIcons.car,
   );
 }
 
@@ -463,7 +464,7 @@ Future<void> showCarSheet(BuildContext context, WidgetRef ref) {
         children: [
           if (car != null)
             MenuTile(
-              icon: Icons.near_me_rounded,
+              icon: LucideIcons.navigation,
               color: MenuColors.car,
               title: 'Show my car',
               subtitle:
@@ -471,14 +472,14 @@ Future<void> showCarSheet(BuildContext context, WidgetRef ref) {
               onTap: () => then(() => flyToPlace(ref, car)),
             ),
           MenuTile(
-            icon: Icons.local_parking_rounded,
+            icon: LucideIcons.squareParking,
             color: MenuColors.coords,
             title: 'Park here again',
             subtitle: 'Replace it with your position now',
             onTap: () => then(() => unawaited(parkCar(outer))),
           ),
           MenuTile(
-            icon: Icons.delete_outline_rounded,
+            icon: LucideIcons.trash2,
             color: MenuColors.report,
             title: 'Clear parked car',
             subtitle: 'Remove the car marker',
@@ -519,7 +520,7 @@ Future<void> showMainMenu(BuildContext context, WidgetRef ref) {
         title: 'Menu',
         children: [
           MenuTile(
-            icon: Icons.push_pin_rounded,
+            icon: LucideIcons.mapPin,
             color: MenuColors.pin,
             title: 'My Pins',
             subtitle: count == 0
@@ -528,21 +529,21 @@ Future<void> showMainMenu(BuildContext context, WidgetRef ref) {
             onTap: () => then(() => unawaited(showMyPins(outer, ref))),
           ),
           MenuTile(
-            icon: Icons.photo_library_rounded,
+            icon: LucideIcons.images,
             color: MenuColors.spot,
             title: 'My Spots',
             subtitle: 'Public places you shared',
             onTap: () => then(() => unawaited(showMySpots(outer))),
           ),
           MenuTile(
-            icon: Icons.notifications_rounded,
+            icon: LucideIcons.bell,
             color: MenuColors.bell,
             title: 'Notifications',
             subtitle: 'News about your spots and pins',
             onTap: () => then(() => unawaited(showNotifications(outer))),
           ),
           MenuTile(
-            icon: Icons.info_outline_rounded,
+            icon: LucideIcons.info,
             color: MenuColors.subtitle,
             title: 'About & map data',
             subtitle: 'Sources and licenses',
@@ -560,7 +561,7 @@ Future<void> showMainMenu(BuildContext context, WidgetRef ref) {
 Future<void> showMySpots(BuildContext context) => _showEmpty(
   context,
   title: 'My Spots',
-  icon: Icons.photo_library_rounded,
+  icon: LucideIcons.images,
   color: MenuColors.spot,
   heading: 'No spots yet',
   text: 'Spots you add will appear here.',
@@ -570,7 +571,7 @@ Future<void> showMySpots(BuildContext context) => _showEmpty(
 Future<void> showNotifications(BuildContext context) => _showEmpty(
   context,
   title: 'Notifications',
-  icon: Icons.notifications_none_rounded,
+  icon: LucideIcons.bell,
   color: MenuColors.bell,
   heading: 'No notifications',
   text: 'You are all caught up.',
@@ -581,7 +582,7 @@ Future<void> showNotifications(BuildContext context) => _showEmpty(
 Future<void> showSaved(BuildContext context) => _showEmpty(
   context,
   title: 'Saved',
-  icon: Icons.bookmark_border_rounded,
+  icon: LucideIcons.bookmark,
   color: MenuColors.spot,
   heading: 'Nothing saved yet',
   text: 'Saving public spots is coming soon. Your own pins and parked car are in My places.',
@@ -628,7 +629,7 @@ Future<void> showMyPins(BuildContext context, WidgetRef ref) {
           children: [
             if (sorted.isEmpty)
               const EmptyState(
-                icon: Icons.push_pin_outlined,
+                icon: LucideIcons.mapPin,
                 color: MenuColors.pin,
                 title: 'No pins yet',
                 text: 'Use + → Add Pin or Park Car to save a place.',
@@ -636,8 +637,8 @@ Future<void> showMyPins(BuildContext context, WidgetRef ref) {
             for (final place in sorted)
               MenuTile(
                 icon: place.kind == MyPlaceKind.car
-                    ? Icons.directions_car_rounded
-                    : Icons.push_pin_rounded,
+                    ? LucideIcons.car
+                    : LucideIcons.mapPin,
                 color: place.kind == MyPlaceKind.car
                     ? MenuColors.car
                     : MenuColors.pin,
@@ -652,7 +653,7 @@ Future<void> showMyPins(BuildContext context, WidgetRef ref) {
                   tooltip: 'Options',
                   color: const Color(0xFF161C27),
                   icon: const Icon(
-                    Icons.more_vert_rounded,
+                    LucideIcons.ellipsisVertical,
                     color: MenuColors.subtitle,
                   ),
                   onSelected: (action) {
@@ -856,7 +857,7 @@ class _DropPinCard extends StatelessWidget {
     return _ToolCard(
       child: Row(
         children: [
-          const Icon(Icons.push_pin_rounded, color: MenuColors.pin, size: 22),
+          const Icon(LucideIcons.mapPin, color: MenuColors.pin, size: 22),
           const SizedBox(width: 10),
           const Expanded(
             child: Text(
@@ -890,7 +891,7 @@ class _DropPinCard extends StatelessWidget {
                 AuroraSnack.show(
                   context,
                   'Pin saved at ${formatCoordinates(at)}',
-                  icon: Icons.push_pin_rounded,
+                  icon: LucideIcons.mapPin,
                 );
               }
             },
@@ -952,7 +953,7 @@ class _CoordinatesCardState extends State<_CoordinatesCard> {
           child: Row(
             children: [
               const Icon(
-                Icons.gps_fixed_rounded,
+                LucideIcons.locateFixed,
                 color: MenuColors.coords,
                 size: 22,
               ),
@@ -996,8 +997,8 @@ class _CoordinatesCardState extends State<_CoordinatesCard> {
                 ),
                 onPressed: at == null ? null : () => _copy(text),
                 icon: Icon(
-                  _copied ? Icons.check_rounded : Icons.copy_rounded,
-                  size: 18,
+                  _copied ? LucideIcons.check : LucideIcons.copy,
+                  size: 20,
                 ),
                 label: Text(
                   _copied ? 'Copied' : 'Copy',
@@ -1007,10 +1008,7 @@ class _CoordinatesCardState extends State<_CoordinatesCard> {
               IconButton(
                 tooltip: 'Close',
                 onPressed: MapTool.close,
-                icon: const Icon(
-                  Icons.close_rounded,
-                  color: MenuColors.subtitle,
-                ),
+                icon: const Icon(LucideIcons.x, color: MenuColors.subtitle),
               ),
             ],
           ),

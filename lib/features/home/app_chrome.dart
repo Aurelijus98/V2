@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/app_icons.dart';
 import '../../core/ui/glass_controls.dart';
 import '../../core/ui/layout.dart';
 import '../auth/state/auth_controller.dart';
@@ -21,9 +23,9 @@ import 'aurora_strings.dart';
 enum AppSection { map, places, spots, saved, news, account }
 
 /// The one accent of the app chrome.
-const Color _accent = Color(0xFF19B86B);
+const Color _accent = AppIcon.active;
 const Color _ink = Color(0xFFF5F7FA);
-const Color _inkSoft = Color(0xB8D5DCE6);
+const Color _inkSoft = AppIcon.idle;
 
 /// Glass of the sidebar and the nav bar: the search bar's dark gradient.
 const LinearGradient _chromeGlass = LinearGradient(
@@ -62,9 +64,16 @@ Future<void> openSection(
 /// `+` (add to the map), the globe toggle and My Location; on wide screens
 /// also the `+ / −` zoom pill.
 class MapControls extends ConsumerWidget {
-  const MapControls({super.key, this.zoomPill = false});
+  const MapControls({
+    super.key,
+    this.zoomPill = false,
+    this.showLocation = true,
+  });
 
   final bool zoomPill;
+
+  /// My Location in the stack. Off on phones: it lives in the search pill.
+  final bool showLocation;
 
   static const double _holdRate = 1.7;
 
@@ -77,20 +86,22 @@ class MapControls extends ConsumerWidget {
       children: [
         // `+`: add a pin, park the car, get coordinates (and soon spots).
         GlassCircleButton(
-          icon: Icons.add_rounded,
+          icon: LucideIcons.plus,
           tooltip: 'Add',
           size: 42,
           onTap: () => showAddMenu(context, ref),
         ),
         const SizedBox(height: 10),
         GlassCircleButton(
-          icon: Icons.public_rounded,
+          icon: LucideIcons.globe,
           tooltip: AuroraStrings.backToGlobe,
           size: 42,
           onTap: timeline.returnToGlobe,
         ),
-        const SizedBox(height: 10),
-        const MyLocationButton(),
+        if (showLocation) ...[
+          const SizedBox(height: 10),
+          const MyLocationButton(),
+        ],
         if (zoomPill) ...[
           const SizedBox(height: 10),
           GlassZoomPill(
@@ -303,7 +314,6 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                 if (full)
                   AuroraSearchBar(
                     key: const Key('sidebar-search'),
-                    showLocationAndMenu: false,
                     autofocus: _focusSearch,
                     height: 42,
                   )
@@ -312,7 +322,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                     key: _searchKey,
                     child: _SideItem(
                       key: const Key('nav-search'),
-                      icon: Icons.search_rounded,
+                      icon: LucideIcons.search,
                       label: 'Search',
                       open: false,
                       selected: false,
@@ -323,15 +333,11 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                     ),
                   ),
                 const SizedBox(height: 16),
-                item(AppSection.map, Icons.public_rounded, 'Map'),
-                item(AppSection.places, Icons.push_pin_outlined, 'My places'),
-                item(
-                  AppSection.spots,
-                  Icons.photo_library_outlined,
-                  'My spots',
-                ),
-                item(AppSection.saved, Icons.bookmark_border_rounded, 'Saved'),
-                item(AppSection.news, Icons.notifications_none_rounded, 'News'),
+                item(AppSection.map, LucideIcons.globe, 'Map'),
+                item(AppSection.places, LucideIcons.mapPin, 'My places'),
+                item(AppSection.spots, LucideIcons.images, 'My spots'),
+                item(AppSection.saved, LucideIcons.bookmark, 'Saved'),
+                item(AppSection.news, LucideIcons.bell, 'News'),
                 const Spacer(),
                 const Divider(
                   height: 1,
@@ -341,9 +347,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                 const SizedBox(height: 10),
                 _SideItem(
                   key: const Key('nav-account'),
-                  icon: signedIn
-                      ? Icons.person_rounded
-                      : Icons.person_outline_rounded,
+                  icon: LucideIcons.user,
                   label: signedIn ? auth.identity.email : 'Sign in',
                   open: full,
                   selected: _current == AppSection.account,
@@ -352,7 +356,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                 ),
                 _SideItem(
                   key: const Key('nav-about'),
-                  icon: Icons.info_outline_rounded,
+                  icon: LucideIcons.info,
                   label: 'About & map data',
                   open: full,
                   selected: false,
@@ -482,8 +486,8 @@ class _SidebarHeader extends StatelessWidget {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
-                    pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-                    size: 18,
+                    LucideIcons.panelLeft,
+                    size: AppIcon.small,
                     color: pinned ? _accent : _inkSoft,
                   ),
                 ),
@@ -530,7 +534,7 @@ class _SideItemState extends State<_SideItem> {
     final icon = Stack(
       clipBehavior: Clip.none,
       children: [
-        Icon(widget.icon, size: 20, color: color),
+        Icon(widget.icon, size: AppIcon.nav, color: color),
         if (widget.dot) const Positioned(right: -2, top: -2, child: _Dot()),
       ],
     );
@@ -653,28 +657,23 @@ class _PhoneNavBarState extends ConsumerState<PhoneNavBar> {
       ),
       child: Row(
         children: [
-          item(
-            AppSection.map,
-            Icons.public_rounded,
-            Icons.public_rounded,
-            'Map',
-          ),
+          item(AppSection.map, LucideIcons.globe, LucideIcons.globe, 'Map'),
           item(
             AppSection.places,
-            Icons.push_pin_outlined,
-            Icons.push_pin_rounded,
+            LucideIcons.mapPin,
+            LucideIcons.mapPin,
             'My places',
           ),
           item(
             AppSection.saved,
-            Icons.bookmark_border_rounded,
-            Icons.bookmark_rounded,
+            LucideIcons.bookmark,
+            LucideIcons.bookmark,
             'Saved',
           ),
           item(
             AppSection.account,
-            signedIn ? Icons.person_rounded : Icons.person_outline_rounded,
-            Icons.person_rounded,
+            LucideIcons.user,
+            LucideIcons.user,
             signedIn ? 'Account' : 'Sign in',
             dot: signedIn,
           ),
@@ -727,7 +726,7 @@ class _NavBarItem extends StatelessWidget {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    Icon(icon, size: 21, color: color),
+                    Icon(icon, size: AppIcon.nav, color: color),
                     if (dot)
                       const Positioned(right: -3, top: -2, child: _Dot()),
                   ],

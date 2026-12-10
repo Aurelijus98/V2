@@ -6,7 +6,7 @@ import 'package:aurora_globe/features/home/aurora_home_screen.dart';
 import 'package:aurora_globe/features/map/gps/user_location.dart';
 import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
 import 'package:aurora_globe/features/map/map_scene_port.dart';
-import 'package:aurora_globe/features/splash/veromaps_minimal_splash.dart';
+import 'package:aurora_globe/features/splash/boot_splash.dart';
 import 'package:aurora_globe/features/timeline/timeline_controller.dart';
 import 'package:aurora_globe/main.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -83,8 +83,7 @@ void main() {
           child: const AuroraGlobeApp(),
         ),
       );
-      expect(find.byType(VeroMapsMinimalSplash), findsOneWidget);
-      expect(find.text('CARTOGRAPHY OF TRUTH'), findsOneWidget);
+      expect(find.byType(BootSplash), findsOneWidget);
 
       container
           .read(timelineControllerProvider.notifier)
@@ -92,7 +91,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 2700));
       await tester.pump();
-      expect(find.byType(VeroMapsMinimalSplash), findsNothing);
+      expect(find.byType(BootSplash), findsNothing);
 
       // Blur only inside the small glass map controls, never full-screen.
       expect(_blurOutsideGlass(), findsNothing);

@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/aurora_snack.dart';
 import '../../../core/ui/glass_controls.dart';
 import '../../home/aurora_strings.dart';
@@ -29,7 +31,7 @@ class MyLocationButton extends ConsumerStatefulWidget {
 }
 
 class _MyLocationButtonState extends ConsumerState<MyLocationButton> {
-  static const Color _emerald = Color(0xFF19CC74);
+  static const Color _emerald = AppIcon.active;
   bool _hover = false;
 
   @override
@@ -47,7 +49,7 @@ class _MyLocationButtonState extends ConsumerState<MyLocationButton> {
     ) {
       if (error == null || !context.mounted) return;
       ref.read(locationServiceProvider.notifier).clearError();
-      AuroraSnack.show(context, error, icon: Icons.location_off_rounded);
+      AuroraSnack.show(context, error, icon: LucideIcons.mapPinOff);
     });
 
     return ValueListenableBuilder<bool>(
@@ -70,20 +72,16 @@ class _MyLocationButtonState extends ConsumerState<MyLocationButton> {
 
         final iconChild = state.locating
             ? SizedBox.square(
-                dimension: widget.embedded ? 15 : 17,
+                dimension: AppIcon.small - 4,
                 child: const CircularProgressIndicator(
                   strokeWidth: 1.6,
                   color: _emerald,
                 ),
               )
             : Icon(
-                Icons.my_location_rounded,
-                size: widget.embedded ? 17.5 : 19,
-                color: lit
-                    ? _emerald
-                    : (widget.embedded
-                          ? const Color(0xB8D5DCE6)
-                          : const Color(0xE6F5F7FA)),
+                LucideIcons.locateFixed,
+                size: AppIcon.small,
+                color: lit ? _emerald : AppIcon.idle,
               );
 
         if (widget.embedded) {

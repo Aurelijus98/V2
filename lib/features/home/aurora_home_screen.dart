@@ -3,10 +3,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import '../../core/geo/geo_point.dart';
+import '../../core/platform/boot_splash.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/aurora_snack.dart';
 import '../../core/ui/glass_controls.dart';
@@ -18,7 +20,7 @@ import '../moon/moon_panel.dart';
 import '../places/my_places.dart';
 import '../places/place_menus.dart';
 import '../search/search_bar.dart';
-import '../splash/veromaps_minimal_splash.dart';
+import '../splash/boot_splash.dart';
 import '../timeline/timeline_controller.dart';
 import '../timeline/widgets/timeline_bar.dart';
 import 'app_chrome.dart';
@@ -172,7 +174,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             child: _intercept(
               GlassCircleButton(
                 key: const Key('top-menu'),
-                icon: Icons.menu_rounded,
+                icon: LucideIcons.menu,
                 tooltip: 'Menu',
                 size: 42,
                 onTap: () => showMainMenu(context, ref),
@@ -187,7 +189,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
           child: Visibility(
             visible: !typing,
             maintainState: true,
-            child: _intercept(MapControls(zoomPill: wide)),
+            child: _intercept(MapControls(zoomPill: wide, showLocation: wide)),
           ),
         ),
 
@@ -239,7 +241,6 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
                 child: AuroraSearchBar(
                   key: Key('phone-search'),
                   dropUp: true,
-                  showLocationAndMenu: false,
                   height: AppLayout.searchPill,
                 ),
               ),
@@ -396,6 +397,14 @@ class _LoadVeil extends ConsumerStatefulWidget {
 
 class _LoadVeilState extends ConsumerState<_LoadVeil> {
   bool _dismissed = false;
+  bool _htmlHidden = false;
+
+  /// Web: the HTML splash fades out once the globe is ready (or failed).
+  void _hideHtmlSplash() {
+    if (_htmlHidden) return;
+    _htmlHidden = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => hideBootSplash());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -404,7 +413,18 @@ class _LoadVeilState extends ConsumerState<_LoadVeil> {
     );
     if (ready && _dismissed) return const SizedBox.shrink();
 
-    final splash = VeroMapsMinimalSplash(
+    if (kIsWeb) {
+      // The HTML splash is the only loading screen on the web: it stays
+      // until the first globe frame, then fades out. Flutter draws nothing
+      // of its own, except an error.
+      if (error == null) {
+        if (ready) _hideHtmlSplash();
+        return const SizedBox.shrink();
+      }
+      _hideHtmlSplash();
+    }
+
+    final splash = BootSplash(
       ready: ready,
       error: error,
       onComplete: () {

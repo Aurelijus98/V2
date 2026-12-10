@@ -1,3 +1,4 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
@@ -12,7 +13,7 @@ class AttributionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GlassCircleButton(
-      icon: Icons.info_outline_rounded,
+      icon: LucideIcons.info,
       tooltip: AuroraStrings.attributionTooltip,
       size: 34,
       iconSize: 17,
@@ -31,7 +32,7 @@ class AttributionButton extends StatelessWidget {
         ),
         title: const Row(
           children: [
-            Icon(Icons.public_rounded, size: 18, color: AppColors.sun),
+            Icon(LucideIcons.globe, size: 20, color: AppColors.sun),
             SizedBox(width: 8),
             Expanded(
               child: Text(

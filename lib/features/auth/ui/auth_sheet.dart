@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
@@ -383,7 +384,7 @@ class _AuthSheetState extends ConsumerState<AuthSheet> {
     alignment: Alignment.centerLeft,
     child: TextButton.icon(
       onPressed: _busy ? null : () => _go(to),
-      icon: const Icon(Icons.arrow_back_rounded, size: 18),
+      icon: const Icon(LucideIcons.arrowLeft, size: 20),
       label: const Text('Back'),
       style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
     ),
@@ -496,7 +497,7 @@ class _AuthSheetState extends ConsumerState<AuthSheet> {
         'Password',
         suffix: IconButton(
           icon: Icon(
-            _obscure ? Icons.visibility : Icons.visibility_off,
+            _obscure ? LucideIcons.eye : LucideIcons.eyeOff,
             color: AppColors.textTertiary,
           ),
           onPressed: () => setState(() => _obscure = !_obscure),

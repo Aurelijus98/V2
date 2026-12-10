@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/format/time_format.dart';
@@ -130,7 +131,7 @@ class _TimelapseButton extends ConsumerWidget {
           ref.read(timelineControllerProvider.notifier).togglePlayback();
         },
         child: Icon(
-          isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          isPlaying ? LucideIcons.pause : LucideIcons.play,
           size: 20,
           color: isPlaying ? AppColors.sun : AppColors.textPrimary,
         ),
@@ -158,11 +159,7 @@ class _DateButton extends ConsumerWidget {
         semanticLabel: AuroraStrings.pickDate,
         padding: const EdgeInsets.all(8),
         onTap: () => _pickDate(context, ref, date),
-        child: const Icon(
-          Icons.calendar_month_rounded,
-          size: 18,
-          color: AppColors.sun,
-        ),
+        child: const Icon(LucideIcons.calendar, size: 20, color: AppColors.sun),
       ),
     );
   }
@@ -202,7 +199,7 @@ class _CollapseButton extends StatelessWidget {
           onTap();
         },
         child: const Icon(
-          Icons.expand_more_rounded,
+          LucideIcons.chevronDown,
           size: 20,
           color: AppColors.textSecondary,
         ),
