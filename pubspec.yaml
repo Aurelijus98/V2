@@ -42,6 +42,10 @@ dependencies:
   # Browser APIs for the web build (GPU capability probe, pointer interception).
   web: ^1.1.1
   pointer_interceptor: ^0.10.1+3
+  # First-party analytics (lib/core/analytics): device model / OS for the
+  # Android session_start and an own, backup-excluded prefs file for the ids.
+  device_info_plus: ^13.3.0
+  shared_preferences_android: ^2.5.5
 
   # The user's own pins and parked car, kept on the device (web: localStorage).
   shared_preferences: ^2.5.6
@@ -53,6 +57,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  fake_async: ^1.3.3
 
 flutter:
   uses-material-design: true

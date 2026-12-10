@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: the analytics ids are never backed up, so a
+     reinstall (or a restore to a new phone) is counted as a new install. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="v2_analytics.xml" />
+</full-backup-content>

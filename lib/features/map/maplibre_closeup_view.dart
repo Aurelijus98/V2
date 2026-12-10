@@ -11,6 +11,7 @@ import '../../core/geo/geo_point.dart';
 import '../../core/sun_calculator.dart';
 import '../places/my_places.dart';
 import '../search/search_pin.dart';
+import 'analytics_map_bridge.dart';
 import 'aurora_map_style.dart';
 import 'lighting/night_overlay.dart';
 import 'lighting/scene_lighting.dart';
@@ -296,6 +297,7 @@ class MapLibreCloseupController {
   void handleMapCreated(MapController controller) {
     if (_disposed) return;
     _controller = controller;
+    AnalyticsMapBridge.instance.closeupController = controller;
     _applyPadding();
   }
 
@@ -334,6 +336,7 @@ class MapLibreCloseupController {
   }
 
   void handleCameraMove(MapEventCameraMove event) {
+    AnalyticsMapBridge.instance.onCloseupCamera(event);
     if (_disposed || !active.value || _settling) return;
     final cam = event.camera;
     final spaceZoom = AuroraMapStyle.toSpaceZoom(cam.zoom, cam.center.lat);
@@ -1099,9 +1102,13 @@ class MapLibreCloseupView extends StatelessWidget {
                   onCameraMoveStart: controller.handleCameraMoveStart,
                   onCameraMove: controller.handleCameraMove,
                   // A long press anywhere on the street map: its coordinates.
-                  onLongClick: (event) => MapLongPress.report(
-                    GeoPoint(event.point.lat, event.point.lon),
-                  ),
+                  onClick: AnalyticsMapBridge.instance.onCloseupClick,
+                  onLongClick: (event) {
+                    AnalyticsMapBridge.instance.onCloseupLongClick(event);
+                    MapLongPress.report(
+                      GeoPoint(event.point.lat, event.point.lon),
+                    );
+                  },
                   onError: (error) {
                     // Expected missing high-zoom tiles (404): stay quiet in release.
                     if (kDebugMode) debugPrint('[MapLibre] $error');

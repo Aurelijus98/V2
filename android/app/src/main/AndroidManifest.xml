@@ -16,7 +16,9 @@
         android:label="VeroMaps"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round">
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:fullBackupContent="@xml/analytics_backup_rules"
+        android:dataExtractionRules="@xml/analytics_data_extraction_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"
