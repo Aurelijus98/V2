@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/ui/app_icons.dart';
 
 /// The one loading screen after the native one (Android / iOS): the same
@@ -85,7 +86,7 @@ class _BootSplashState extends State<BootSplash>
         ),
         child: ColoredBox(
           key: const Key('boot-splash'),
-          color: const Color(0xFF000000),
+          color: AppColors.neutral,
           child: Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,

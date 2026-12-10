@@ -5,22 +5,34 @@ import 'package:material_ui/material_ui.dart';
 /// Design tokens of the OLED dark theme (zero-blur high-FPS surfaces).
 abstract final class AppColors {
   static const Color oled = Color(0xFF000000);
-  static const Color surface = Color(0xFF07090D);
+  static const Color surface = neutral;
+
+  /// The owner's surface colour: a neutral near-black, #181817 (no blue
+  /// tint). Every chrome surface (sidebar, drawer, pill, nav bar, map
+  /// buttons, sheets, panels, splash) is this; the shades below are derived
+  /// from the same neutral grey.
+  static const Color neutral = Color(0xFF181817);
+
+  /// Raised one step (hover, chips, fields, snack bars).
+  static const Color neutralRaised = Color(0xFF222221);
+
+  /// Fields set into a surface.
+  static const Color neutralField = Color(0xFF1E1E1D);
 
   /// Clean semi-transparent dark panels (no BackdropFilter for 60-120 FPS).
-  static const Color panelFill = Color(0xD60C0E12);
-  static const Color hudFill = Color(0xEA090B0F);
-  static const Color pillFill = Color(0xD612161E);
-  static const Color pillActiveFill = Color(0xEB1C2330);
-  static const Color sheetFill = Color(0xE80B0D12);
+  static const Color panelFill = neutral;
+  static const Color hudFill = neutral;
+  static const Color pillFill = neutral;
+  static const Color pillActiveFill = neutralRaised;
+  static const Color sheetFill = neutral;
 
-  static const Color textPrimary = Color(0xFFF5F7FA);
+  static const Color textPrimary = Color(0xFFF5F5F4);
   static const Color textSecondary = Color(0xB8F5F7FA);
   static const Color textTertiary = Color(0x7AF5F7FA);
 
   static const Color glassHighlight = Color(0x24FFFFFF);
   static const Color glassFillTop = panelFill;
-  static const Color glassFillBottom = Color(0xE0090B0F);
+  static const Color glassFillBottom = neutral;
   static const Color glassBorder = Color(0x28FFFFFF);
   static const Color glassBorderStrong = Color(0x3DFFFFFF);
   static const Color glassShadow = Color(0x70000000);
@@ -64,7 +76,7 @@ abstract final class AppTheme {
       tertiary: AppColors.spotViolet,
       surface: AppColors.surface,
       onSurface: AppColors.textPrimary,
-      surfaceContainerHighest: Color(0xFF12161D),
+      surfaceContainerHighest: AppColors.neutralRaised,
       outline: AppColors.glassBorder,
       error: AppColors.live,
     );

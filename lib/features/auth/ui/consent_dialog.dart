@@ -10,7 +10,7 @@ Future<bool?> showConsentDialog(BuildContext context) {
     context: context,
     barrierColor: const Color(0xB3000000),
     builder: (context) => AlertDialog(
-      backgroundColor: const Color(0xFF0E1217),
+      backgroundColor: AppColors.neutral,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(22),

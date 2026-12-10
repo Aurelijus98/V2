@@ -6,8 +6,8 @@ import '../../../core/theme/app_theme.dart';
 abstract final class AuthStyle {
   static const Color emerald = Color(0xFF19B86B);
   static const Color emeraldSoft = Color(0x3319B86B);
-  static const Color sheet = Color(0xF20A0D11);
-  static const Color field = Color(0xFF12161D);
+  static const Color sheet = AppColors.neutral;
+  static const Color field = AppColors.neutralField;
   static const Color error = Color(0xFFFF6B6B);
 
   static InputDecoration input(String label, {String? hint, Widget? suffix}) =>

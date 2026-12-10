@@ -76,7 +76,7 @@ class LiveGlass extends StatelessWidget {
     gradient: LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: [Color(0xE8161C26), Color(0xF20B0F16)],
+      colors: [AppColors.neutral, AppColors.neutral],
     ),
     border: Border.fromBorderSide(
       BorderSide(color: Color(0x2BFFFFFF), width: 0.85),

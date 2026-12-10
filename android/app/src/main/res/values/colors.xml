@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The surface colour of the app (#181817), also the splash. -->
+    <color name="splash_background">#181817</color>
+</resources>
