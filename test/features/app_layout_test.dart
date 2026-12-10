@@ -520,6 +520,19 @@ void main() {
 
       expect(find.byKey(const Key('app-sidebar')), findsOneWidget);
       expect(_sidebarWidth(tester), AppLayout.rail);
+      // Collapsed rail: active pill stays tightly wrapped around the icon
+      // (40 px wide, centred inside the 64 px rail, never clipped to the right
+      // border).
+      final activeMapBox = _rect(
+        tester,
+        find.descendant(
+          of: find.byKey(const Key('nav-map')),
+          matching: find.byType(Container),
+        ),
+      );
+      expect(activeMapBox.width, closeTo(40, 0.5));
+      expect(activeMapBox.left, closeTo(12, 0.5));
+      expect(activeMapBox.right, closeTo(AppLayout.rail - 12, 0.5));
       // One tree, never swapped: the sidebar's parts are there but clipped
       // away and invisible on the rail (nothing to hit).
       expect(find.byKey(const Key('nav-search')), findsOneWidget);

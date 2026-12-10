@@ -718,7 +718,8 @@ class _SideItemState extends State<_SideItem> {
         final width = w == null
             ? null
             : _railIcon + (w - _railIcon) * widget.reveal.value;
-        return Container(
+        final inner = Row(children: [icon, label]);
+        final box = Container(
           width: width,
           height: 42,
           margin: const EdgeInsets.only(bottom: 4),
@@ -728,8 +729,20 @@ class _SideItemState extends State<_SideItem> {
                 : (_hover ? const Color(0x14FFFFFF) : const Color(0x00FFFFFF)),
             borderRadius: BorderRadius.circular(12),
           ),
-          child: ClipRect(child: Row(children: [icon, label])),
+          child: ClipRect(
+            child: w == null
+                ? inner
+                : OverflowBox(
+                    alignment: Alignment.centerLeft,
+                    minWidth: w,
+                    maxWidth: w,
+                    child: inner,
+                  ),
+          ),
         );
+        return width == null
+            ? box
+            : Align(alignment: Alignment.centerLeft, child: box);
       },
     );
     final hit = MouseRegion(
