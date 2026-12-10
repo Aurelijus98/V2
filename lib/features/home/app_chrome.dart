@@ -107,14 +107,22 @@ class MapControls extends ConsumerWidget {
 
 // --------------------------------------------------------------- sidebar
 
-/// Wide screens: the left sidebar like a chat app's. Logo and name, the
-/// search, the sections, and at the bottom the account and About. Folds to
-/// an icon rail.
+/// Wide screens: the left sidebar, like kimi.ai's. By default a slim icon
+/// rail; the mouse over the rail slides the full sidebar out over the map
+/// (it hides ~300 ms after the mouse leaves); the pin in its header locks it
+/// open, and then the map area shrinks next to it. On touch: tap the rail to
+/// open, tap outside to close. Esc closes the overlay.
+///
+/// Fills its parent: it draws the rail / sidebar at the left and, while the
+/// overlay is out, a transparent barrier over the rest so a tap there closes.
 class AppSidebar extends ConsumerStatefulWidget {
-  const AppSidebar({super.key, required this.open, required this.onToggle});
+  const AppSidebar({super.key});
 
-  final bool open;
-  final VoidCallback onToggle;
+  /// The slide-out animation.
+  static const Duration slide = Duration(milliseconds: 180);
+
+  /// Time the mouse may be away before the overlay hides again.
+  static const Duration hideDelay = Duration(milliseconds: 300);
 
   @override
   ConsumerState<AppSidebar> createState() => _AppSidebarState();
@@ -123,57 +131,176 @@ class AppSidebar extends ConsumerStatefulWidget {
 class _AppSidebarState extends ConsumerState<AppSidebar> {
   AppSection _current = AppSection.map;
   bool _focusSearch = false;
+  final GlobalKey _searchKey = GlobalKey();
 
-  Future<void> _open(AppSection section) async {
+  /// The overlay is out (hover or touch), whether or not it is pinned.
+  bool _out = false;
+
+  /// Content shown in its full form: follows [_out] / pinned at once when
+  /// opening, after the slide when closing (so the rail layout never shows
+  /// in a still-wide box).
+  bool _fullContent = false;
+
+  Timer? _hideTimer;
+  Timer? _contentTimer;
+  final FocusScopeNode _scope = FocusScopeNode(debugLabel: 'sidebar');
+
+  bool get _pinned => SidebarPin.pinned.value;
+  bool get _open => _pinned || _out;
+
+  @override
+  void initState() {
+    super.initState();
+    _fullContent = _open;
+    SidebarPin.pinned.addListener(_changed);
+    HardwareKeyboard.instance.addHandler(_key);
+    _scope.addListener(_focusChanged);
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    _contentTimer?.cancel();
+    SidebarPin.pinned.removeListener(_changed);
+    HardwareKeyboard.instance.removeHandler(_key);
+    _scope
+      ..removeListener(_focusChanged)
+      ..dispose();
+    super.dispose();
+  }
+
+  /// Esc closes the overlay (when no sheet or dialog is above it).
+  bool _key(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        !_out ||
+        _pinned) {
+      return false;
+    }
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    // The mouse may still be over it: stay folded until it has left.
+    _escaped = _hover;
+    _close();
+    return true;
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    if (_pinned) _hideTimer?.cancel();
+    _syncContent();
+    setState(() {});
+  }
+
+  void _focusChanged() {
+    // Typing in the search keeps the overlay out; when it lets go and the
+    // mouse is away, the overlay goes too.
+    if (!_scope.hasFocus && _out && !_hover && !_pinned) _scheduleHide();
+  }
+
+  bool _hover = false;
+
+  /// Esc folded it with the mouse still over it; no re-opening until the
+  /// mouse has left.
+  bool _escaped = false;
+
+  void _syncContent() {
+    _contentTimer?.cancel();
+    if (_open) {
+      _fullContent = true;
+    } else {
+      _contentTimer = Timer(AppSidebar.slide, () {
+        if (mounted && !_open) setState(() => _fullContent = false);
+      });
+    }
+  }
+
+  void _openOut() {
+    _hideTimer?.cancel();
+    if (_out) return;
+    setState(() => _out = true);
+    _syncContent();
+  }
+
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    _hideTimer = Timer(AppSidebar.hideDelay, () {
+      if (!mounted || _hover || _pinned) return;
+      // Still typing in the search: stay.
+      if (_scope.hasFocus) return;
+      _close();
+    });
+  }
+
+  void _close() {
+    _hideTimer?.cancel();
+    if (!_out) return;
+    setState(() => _out = false);
+    _syncContent();
+  }
+
+  Future<void> _openSection(AppSection section) async {
     setState(() => _current = section);
     await openSection(context, ref, section);
     if (mounted) setState(() => _current = AppSection.map);
   }
 
   @override
-  void didUpdateWidget(AppSidebar old) {
-    super.didUpdateWidget(old);
-    if (!widget.open) _focusSearch = false;
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final open = widget.open;
+    final pinned = _pinned;
+    final open = _open;
+    final full = _fullContent || open;
+    final overlay = open && !pinned;
     final auth = ref.watch(authControllerProvider);
     final signedIn = auth is AuthAuthenticated;
     final system = MediaQuery.paddingOf(context);
+    final width = open ? AppLayout.sidebar : AppLayout.rail;
 
     Widget item(AppSection section, IconData icon, String label) => _SideItem(
       key: Key('nav-${section.name}'),
       icon: icon,
       label: label,
-      open: open,
+      open: full,
       selected: _current == section,
-      onTap: () => _open(section),
+      onTap: () => _openSection(section),
     );
 
-    return AnimatedContainer(
+    final bar = AnimatedContainer(
       key: const Key('app-sidebar'),
-      duration: const Duration(milliseconds: 220),
+      duration: AppSidebar.slide,
       curve: Curves.easeOutCubic,
-      width: open ? AppLayout.sidebar : AppLayout.rail,
-      decoration: const BoxDecoration(
+      width: width,
+      decoration: BoxDecoration(
         gradient: _chromeGlass,
-        border: Border(right: BorderSide(color: Color(0x1FFFFFFF), width: 0.8)),
+        border: const Border(
+          right: BorderSide(color: Color(0x1FFFFFFF), width: 0.8),
+        ),
+        boxShadow: overlay
+            ? const [
+                BoxShadow(
+                  color: Color(0x99000000),
+                  blurRadius: 30,
+                  offset: Offset(6, 0),
+                ),
+              ]
+            : const [],
       ),
       child: ClipRect(
         child: OverflowBox(
           alignment: Alignment.topLeft,
-          minWidth: open ? AppLayout.sidebar : AppLayout.rail,
-          maxWidth: open ? AppLayout.sidebar : AppLayout.rail,
+          minWidth: full ? AppLayout.sidebar : AppLayout.rail,
+          maxWidth: full ? AppLayout.sidebar : AppLayout.rail,
           child: Padding(
             padding: EdgeInsets.fromLTRB(12, system.top + 14, 12, 14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _SidebarHeader(open: open, onToggle: widget.onToggle),
+                _SidebarHeader(
+                  open: full,
+                  pinned: pinned,
+                  onPin: () => unawaited(SidebarPin.set(!pinned)),
+                ),
                 const SizedBox(height: 16),
-                if (open)
+                if (full)
                   AuroraSearchBar(
                     key: const Key('sidebar-search'),
                     showLocationAndMenu: false,
@@ -181,16 +308,19 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                     height: 42,
                   )
                 else
-                  _SideItem(
-                    key: const Key('nav-search'),
-                    icon: Icons.search_rounded,
-                    label: 'Search',
-                    open: false,
-                    selected: false,
-                    onTap: () {
-                      _focusSearch = true;
-                      widget.onToggle();
-                    },
+                  KeyedSubtree(
+                    key: _searchKey,
+                    child: _SideItem(
+                      key: const Key('nav-search'),
+                      icon: Icons.search_rounded,
+                      label: 'Search',
+                      open: false,
+                      selected: false,
+                      onTap: () {
+                        _focusSearch = true;
+                        _openOut();
+                      },
+                    ),
                   ),
                 const SizedBox(height: 16),
                 item(AppSection.map, Icons.public_rounded, 'Map'),
@@ -215,16 +345,16 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                       ? Icons.person_rounded
                       : Icons.person_outline_rounded,
                   label: signedIn ? auth.identity.email : 'Sign in',
-                  open: open,
+                  open: full,
                   selected: _current == AppSection.account,
                   dot: signedIn,
-                  onTap: () => _open(AppSection.account),
+                  onTap: () => _openSection(AppSection.account),
                 ),
                 _SideItem(
                   key: const Key('nav-about'),
                   icon: Icons.info_outline_rounded,
                   label: 'About & map data',
-                  open: open,
+                  open: full,
                   selected: false,
                   onTap: () => AttributionButton.showAttributionDialog(context),
                 ),
@@ -234,27 +364,76 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
         ),
       ),
     );
+
+    // Touch has no hover: a tap on the folded rail opens it (the tap does
+    // not also hit what is under the finger). The mouse region wraps both
+    // so the tap layer never hides the hover.
+    final content = Stack(
+      children: [
+        bar,
+        if (!open)
+          Positioned.fill(
+            child: GestureDetector(
+              key: const Key('rail-tap'),
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (d) {
+                final box = _searchKey.currentContext?.findRenderObject();
+                if (box is RenderBox && box.attached) {
+                  final local = box.globalToLocal(d.globalPosition);
+                  if (box.paintBounds.contains(local)) _focusSearch = true;
+                }
+                _openOut();
+              },
+            ),
+          ),
+      ],
+    );
+
+    // The mouse: over the rail or the open sidebar. One region that grows
+    // with the sidebar, so sliding out never counts as leaving.
+    final rail = MouseRegion(
+      onEnter: (_) {
+        _hover = true;
+        if (!_escaped) _openOut();
+      },
+      onExit: (_) {
+        _hover = false;
+        _escaped = false;
+        if (_out && !_pinned) _scheduleHide();
+      },
+      child: FocusScope(node: _scope, child: content),
+    );
+
+    return Stack(
+      children: [
+        // Tap outside closes the overlay (touch; the mouse leaves anyway).
+        if (overlay)
+          Positioned.fill(
+            child: GestureDetector(
+              key: const Key('sidebar-barrier'),
+              behavior: HitTestBehavior.translucent,
+              onTapDown: (_) => _close(),
+            ),
+          ),
+        Positioned(left: 0, top: 0, bottom: 0, child: rail),
+      ],
+    );
   }
 }
 
 class _SidebarHeader extends StatelessWidget {
-  const _SidebarHeader({required this.open, required this.onToggle});
+  const _SidebarHeader({
+    required this.open,
+    required this.pinned,
+    required this.onPin,
+  });
 
   final bool open;
-  final VoidCallback onToggle;
+  final bool pinned;
+  final VoidCallback onPin;
 
   @override
   Widget build(BuildContext context) {
-    final toggle = _SideItem(
-      key: const Key('sidebar-toggle'),
-      icon: open
-          ? Icons.keyboard_double_arrow_left_rounded
-          : Icons.keyboard_double_arrow_right_rounded,
-      label: open ? 'Collapse sidebar' : 'Expand sidebar',
-      open: false,
-      selected: false,
-      onTap: onToggle,
-    );
     const logo = ClipRRect(
       borderRadius: BorderRadius.all(Radius.circular(10)),
       child: Image(
@@ -264,16 +443,7 @@ class _SidebarHeader extends StatelessWidget {
         filterQuality: FilterQuality.medium,
       ),
     );
-    if (!open) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Center(child: logo),
-          const SizedBox(height: 10),
-          toggle,
-        ],
-      );
-    }
+    if (!open) return const SizedBox(height: 34, child: Center(child: logo));
     return Row(
       children: [
         logo,
@@ -290,7 +460,37 @@ class _SidebarHeader extends StatelessWidget {
             ),
           ),
         ),
-        SizedBox(width: 40, child: toggle),
+        Semantics(
+          button: true,
+          toggled: pinned,
+          label: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
+          child: Tooltip(
+            message: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                key: const Key('sidebar-pin'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onPin,
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: pinned
+                        ? _accent.withValues(alpha: 0.16)
+                        : const Color(0x00FFFFFF),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                    size: 18,
+                    color: pinned ? _accent : _inkSoft,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }

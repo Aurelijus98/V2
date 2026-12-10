@@ -71,12 +71,20 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
     super.initState();
     // The user's pins and parked car, back from the device.
     unawaited(MyPlaces.load());
+    // The sidebar pin (wide layout), back from the device.
+    unawaited(SidebarPin.load());
+    SidebarPin.pinned.addListener(_pinChanged);
     // A long press on the street map: the coordinates of that point.
     _longPress = MapLongPress.events.listen(MapTool.coordinates);
   }
 
+  void _pinChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    SidebarPin.pinned.removeListener(_pinChanged);
     _longPress?.cancel();
     _hudInsets.dispose();
     super.dispose();
@@ -86,8 +94,6 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
   /// don't fall through to the underlying WebGL canvas (zero overhead on mobile).
   Widget _intercept(Widget child) =>
       kIsWeb ? PointerInterceptor(child: child) : child;
-
-  bool _sidebarOpen = true;
 
   void _publishInsets({
     required EdgeInsets system,
@@ -131,9 +137,9 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
         : pillBottom + AppLayout.searchPill + 10;
     final aboveTimeline = timelineBottom + _timelineHeight + _gap;
     final topExtent = wide ? system.top + 16 : system.top + 8 + 42;
-    final mapLeft = wide
-        ? (_sidebarOpen ? AppLayout.sidebar : AppLayout.rail)
-        : 0.0;
+    // The sidebar slides out over the map; only pinning makes the map give
+    // way (and the rail's width is always kept).
+    final mapLeft = wide ? SidebarPin.reserved : 0.0;
 
     // Snack bars float just above the LIVE chip / timeline, never on it.
     AuroraSnack.bottomClearance.value = aboveTimeline - system.bottom;
@@ -276,16 +282,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
             bottom: 0,
             child: mapArea,
           ),
-          if (wide)
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: 0,
-              child: AppSidebar(
-                open: _sidebarOpen,
-                onToggle: () => setState(() => _sidebarOpen = !_sidebarOpen),
-              ),
-            ),
+          if (wide) const Positioned.fill(child: AppSidebar()),
 
           // Full-screen VeroMaps animated splash while the 3D globe loads in
           // parallel underneath; unmounts completely once finished (0 overhead).
