@@ -156,4 +156,64 @@ void main() {
     expect(results.first.name, 'Elisadonk 161');
     expect(results.first.zoom, 17);
   });
+
+  test('queryVariants splits joined street+number queries intelligently', () {
+    expect(PhotonSearch.queryVariants('elisadonk161').first, 'elisadonk 161');
+    expect(
+      PhotonSearch.queryVariants('elisadonk161a'),
+      containsAllInOrder(['elisadonk 161a', 'elisadonk161a', 'elisadonk 161 a']),
+    );
+    expect(PhotonSearch.queryVariants('gedimino9').first, 'gedimino 9');
+    expect(PhotonSearch.queryVariants('žalgirio105').first, 'žalgirio 105');
+    expect(PhotonSearch.queryVariants('161elisadonk').first, '161 elisadonk');
+    expect(
+      PhotonSearch.queryVariants('elisadonk161roosendaal').first,
+      'elisadonk 161 roosendaal',
+    );
+    // Highway codes & postcodes try raw first, split as fallback.
+    expect(PhotonSearch.queryVariants('4707EK'), ['4707EK', '4707 EK']);
+    expect(PhotonSearch.queryVariants('A1'), ['A1', 'A 1']);
+    expect(PhotonSearch.queryVariants('Vilnius'), ['Vilnius']);
+  });
+
+  test('search resolves joined elisadonk161 without space on first hit', () async {
+    const nominatim = '''
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {"type": "Point","coordinates": [4.477038, 51.5193887]},
+      "properties": {
+        "category": "place",
+        "type": "house",
+        "addresstype": "place",
+        "name": "",
+        "display_name": "161, Elisadonk, Roosendaal, Netherlands",
+        "address": {
+          "house_number": "161",
+          "road": "Elisadonk",
+          "town": "Roosendaal",
+          "country": "Netherlands"
+        }
+      }
+    }
+  ]
+}
+''';
+    final seenQueries = <String>[];
+    final client = MockClient((req) async {
+      final q = req.url.queryParameters['q'] ?? '';
+      seenQueries.add(q);
+      if (q == 'elisadonk 161') {
+        return http.Response(nominatim, 200);
+      }
+      return http.Response('{"type":"FeatureCollection","features":[]}', 200);
+    });
+    final results = await PhotonSearch.search('elisadonk161', client: client);
+    expect(seenQueries, ['elisadonk 161']);
+    expect(results, hasLength(1));
+    expect(results.first.name, 'Elisadonk 161');
+    expect(results.first.zoom, 17);
+  });
 }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:aurora_globe/core/geo/geo_point.dart';
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/features/map/gps/location_service.dart';
+import 'package:aurora_globe/features/map/gps/my_location_button.dart';
 import 'package:aurora_globe/features/map/gps/user_location.dart';
 import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
 import 'package:aurora_globe/features/map/map_scene_port.dart';
@@ -11,6 +12,8 @@ import 'package:aurora_globe/core/timezone_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A map that follows like the real one: setFollowUser/recenter turn Follow
 /// Mode on, [pan] turns it off, a null location hides the puck.
@@ -191,5 +194,35 @@ void main() {
     );
     await Future<void>.delayed(Duration.zero);
     expect(scene.puck?.position, const GeoPoint(51.6, 4.5));
+  });
+
+  testWidgets('MyLocationButton keeps locateFixed icon while locating', (
+    tester,
+  ) async {
+    source.gate = Completer<void>();
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: const MaterialApp(
+          home: Scaffold(body: Center(child: MyLocationButton(embedded: true))),
+        ),
+      ),
+    );
+    expect(find.byIcon(LucideIcons.locateFixed), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    await tester.tap(find.byType(MyLocationButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(mode(), MyLocationMode.locating);
+    // Icon stays locateFixed (pulsing emerald), never replaced by a spinner.
+    expect(find.byIcon(LucideIcons.locateFixed), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    source.gate!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(mode(), MyLocationMode.centered);
+    expect(find.byIcon(LucideIcons.locateFixed), findsOneWidget);
   });
 }

@@ -74,76 +74,173 @@ abstract final class PhotonSearch {
     }
   }
 
+  /// Generates ordered, deduplicated query candidates so concatenated inputs
+  /// without spaces (e.g. `elisadonk161`, `elisadonk161a`, `gedimino9`,
+  /// `žalgirio105`, `161elisadonk`, `elisadonk161roosendaal`) resolve cleanly
+  /// while preserving highway codes (`A1`, `M25`) and postcodes (`4707EK`).
+  static List<String> queryVariants(String raw) {
+    final trimmed = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (trimmed.length < 2) return const [];
+
+    // Split street word (3+ Unicode letters) glued to digits (`elisadonk161`
+    // -> `elisadonk 161`, `žalgirio105` -> `žalgirio 105`), digits glued to a
+    // 3+ letter word (`161elisadonk` -> `161 elisadonk`,
+    // `elisadonk161roosendaal` -> `elisadonk 161 roosendaal`), and tight
+    // separators (`elisadonk,161` / `elisadonk-161` -> `elisadonk 161`).
+    final split = trimmed
+        .replaceAllMapped(
+          RegExp(r'([\p{L}]{3,})(\d+)', unicode: true),
+          (m) => '${m[1]} ${m[2]}',
+        )
+        .replaceAllMapped(
+          RegExp(r'(\d+)([\p{L}]{3,})', unicode: true),
+          (m) => '${m[1]} ${m[2]}',
+        )
+        .replaceAllMapped(
+          RegExp(r'([\p{L}]{2,})[.,/-]+(\d+)', unicode: true),
+          (m) => '${m[1]} ${m[2]}',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    // Secondary relaxed split for house-number letter suffixes (`161a` ->
+    // `161 a`) or postcode / highway splits (`4707EK` -> `4707 EK`).
+    final relaxedSplit = split
+        .replaceAllMapped(
+          RegExp(r'(\d+)([\p{L}]+)', unicode: true),
+          (m) => '${m[1]} ${m[2]}',
+        )
+        .replaceAllMapped(
+          RegExp(r'([\p{L}]+)(\d+)', unicode: true),
+          (m) => '${m[1]} ${m[2]}',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    final out = <String>[];
+    void add(String candidate) {
+      final c = candidate.trim();
+      if (c.length >= 2 &&
+          !out.any((e) => e.toLowerCase() == c.toLowerCase())) {
+        out.add(c);
+      }
+    }
+
+    // Put the normalized street+number form FIRST when a 3+ letter word was
+    // glued to digits, so the very first Nominatim request hits directly.
+    if (split.toLowerCase() != trimmed.toLowerCase()) {
+      add(split);
+      add(trimmed);
+    } else {
+      add(trimmed);
+    }
+    if (relaxedSplit.toLowerCase() != split.toLowerCase()) {
+      add(relaxedSplit);
+    }
+
+    // Last-resort street-only fallback if a specific house number has no match.
+    final strippedHouse = split
+        .replaceFirst(
+          RegExp(r'(?:^|\s)\d+[\p{L}]?(?:\s|$)', unicode: true),
+          ' ',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (strippedHouse.length >= 3 &&
+        strippedHouse.toLowerCase() != split.toLowerCase() &&
+        RegExp(r'[\p{L}]{3,}', unicode: true).hasMatch(strippedHouse)) {
+      add(strippedHouse);
+    }
+
+    return out;
+  }
+
   /// Resilient multi-provider search used by the search bar UI.
   ///
-  /// Tries Nominatim first (~200 ms), then ArcGIS World Geocoder (~400 ms),
-  /// then Photon. Throws only if every provider errors out.
+  /// Automatically normalizes joined street+number queries (like
+  /// `elisadonk161` -> `elisadonk 161`), then tries Nominatim (~200 ms),
+  /// ArcGIS World Geocoder (~400 ms), and Photon. Throws only if every
+  /// provider errors out.
   static Future<List<PhotonResult>> search(
     String text, {
     http.Client? client,
   }) async {
-    final q = text.trim();
-    if (q.length < 2) return const [];
+    final variants = queryVariants(text);
+    if (variants.isEmpty) return const [];
     final own = client == null;
     final c = client ?? http.Client();
     Object? lastError;
     var anySuccess = false;
 
     try {
-      // 1. Nominatim GeoJSON (fast, accurate on streets & house numbers).
-      try {
-        final uri = Uri.parse(nominatimEndpoint).replace(
-          queryParameters: {
-            'q': q,
-            'format': 'geojson',
-            'addressdetails': '1',
-            'limit': '6',
-            'accept-language': 'en',
-          },
-        );
-        final res = await c
-            .get(uri, headers: _nominatimHeaders)
-            .timeout(const Duration(seconds: 4));
-        if (res.statusCode == 200) {
-          anySuccess = true;
-          final hits = parse(res.body);
-          if (hits.isNotEmpty) return hits;
-        } else {
-          lastError = StateError('Nominatim HTTP ${res.statusCode}');
-        }
-      } catch (e) {
-        lastError = e;
-      }
+      for (final q in variants) {
+        var variantSuccess = false;
 
-      // 2. ArcGIS World Geocoder (strong fuzzy matching & street addresses).
-      try {
-        final uri = Uri.parse(arcGisEndpoint).replace(
-          queryParameters: {
-            'SingleLine': q,
-            'maxLocations': '6',
-            'outFields': 'PlaceName,Place_addr,Type,City,Region,CntryName,Addr_type',
-            'f': 'pjson',
-          },
-        );
-        final res = await c.get(uri).timeout(const Duration(seconds: 4));
-        if (res.statusCode == 200) {
-          anySuccess = true;
-          final hits = parseArcGis(res.body);
-          if (hits.isNotEmpty) return hits;
-        } else {
-          lastError = StateError('ArcGIS HTTP ${res.statusCode}');
+        // 1. Nominatim GeoJSON (fast, accurate on streets & house numbers).
+        try {
+          final uri = Uri.parse(nominatimEndpoint).replace(
+            queryParameters: {
+              'q': q,
+              'format': 'geojson',
+              'addressdetails': '1',
+              'limit': '6',
+              'accept-language': 'en',
+            },
+          );
+          final res = await c
+              .get(uri, headers: _nominatimHeaders)
+              .timeout(const Duration(seconds: 4));
+          if (res.statusCode == 200) {
+            anySuccess = true;
+            variantSuccess = true;
+            final hits = parse(res.body);
+            if (hits.isNotEmpty) return hits;
+          } else {
+            lastError = StateError('Nominatim HTTP ${res.statusCode}');
+          }
+        } catch (e) {
+          lastError = e;
         }
-      } catch (e) {
-        lastError = e;
-      }
 
-      // 3. Photon (Komoot) fallback.
-      try {
-        final hits = await query(q, client: c);
-        anySuccess = true;
-        if (hits.isNotEmpty) return hits;
-      } catch (e) {
-        lastError = e;
+        // 2. ArcGIS World Geocoder (strong fuzzy matching & street addresses).
+        try {
+          final uri = Uri.parse(arcGisEndpoint).replace(
+            queryParameters: {
+              'SingleLine': q,
+              'maxLocations': '6',
+              'outFields':
+                  'PlaceName,Place_addr,Type,City,Region,CntryName,Addr_type',
+              'f': 'pjson',
+            },
+          );
+          final res = await c.get(uri).timeout(const Duration(seconds: 4));
+          if (res.statusCode == 200) {
+            anySuccess = true;
+            variantSuccess = true;
+            final hits = parseArcGis(res.body);
+            if (hits.isNotEmpty) return hits;
+          } else {
+            lastError = StateError('ArcGIS HTTP ${res.statusCode}');
+          }
+        } catch (e) {
+          lastError = e;
+        }
+
+        // 3. Photon (Komoot) fallback.
+        try {
+          final hits = await query(q, client: c);
+          anySuccess = true;
+          variantSuccess = true;
+          if (hits.isNotEmpty) return hits;
+        } catch (e) {
+          lastError = e;
+        }
+
+        // If every provider errored (e.g. offline), fail fast instead of
+        // repeating failed requests for fallback variants.
+        if (!variantSuccess && lastError != null) {
+          throw lastError;
+        }
       }
 
       if (!anySuccess && lastError != null) {

@@ -38,13 +38,35 @@ class MyLocationButton extends ConsumerStatefulWidget {
   ConsumerState<MyLocationButton> createState() => _MyLocationButtonState();
 }
 
-class _MyLocationButtonState extends ConsumerState<MyLocationButton> {
+class _MyLocationButtonState extends ConsumerState<MyLocationButton>
+    with SingleTickerProviderStateMixin {
   static const Color _emerald = AppIcon.active;
   bool _hover = false;
+
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  void _syncPulse(bool locating) {
+    if (locating) {
+      if (!_pulse.isAnimating) _pulse.repeat(reverse: true);
+    } else if (_pulse.isAnimating) {
+      _pulse.stop();
+      _pulse.value = 0;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(locationServiceProvider);
+    _syncPulse(state.locating);
     // Rebuild when a scene attaches so the live follow listenable is picked up.
     ref.watch(timelineControllerProvider.select((s) => s.cameraReady));
     final following =
@@ -78,13 +100,19 @@ class _MyLocationButtonState extends ConsumerState<MyLocationButton> {
           ref.read(locationServiceProvider.notifier).tap();
         }
 
+        // Always keep the locateFixed crosshair icon (never swap it out for a
+        // spinner): while acquiring GPS, pulse it smoothly in emerald.
         final iconChild = state.locating
-            ? SizedBox.square(
-                dimension: AppIcon.small - 4,
-                child: const CircularProgressIndicator(
-                  strokeWidth: 1.6,
-                  color: _emerald,
-                ),
+            ? AnimatedBuilder(
+                animation: _pulse,
+                builder: (context, _) {
+                  final alpha = (0.45 + 0.55 * _pulse.value).clamp(0.0, 1.0);
+                  return Icon(
+                    LucideIcons.locateFixed,
+                    size: AppIcon.small,
+                    color: _emerald.withValues(alpha: alpha),
+                  );
+                },
               )
             : Icon(
                 LucideIcons.locateFixed,

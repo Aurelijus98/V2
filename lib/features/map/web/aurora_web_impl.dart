@@ -41,6 +41,9 @@ external void _gpsClear();
 @JS('AuroraGps.follow')
 external void _gpsFollow(bool on, bool withHeading);
 
+@JS('AuroraGps.setBusy')
+external void _gpsSetBusy(bool busy);
+
 @JS('AuroraGps.recenter')
 external bool _gpsRecenter();
 
@@ -79,6 +82,17 @@ void setGpsFollow(bool on, {bool withHeading = false}) {
     _gpsFollow(on, withHeading);
   } catch (_) {
     // No Follow Mode.
+  }
+}
+
+/// Pauses automatic Follow Mode camera jumps while a programmatic camera
+/// flight (`flyTo`) is in progress so `map.jumpTo` never aborts `map.flyTo`.
+void setGpsFlightActive(bool busy) {
+  if (!_gps) return;
+  try {
+    _gpsSetBusy(busy);
+  } catch (_) {
+    // No GPS helper loaded yet.
   }
 }
 

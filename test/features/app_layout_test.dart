@@ -143,25 +143,22 @@ void main() {
     const size = Size(412, 915);
 
     testWidgets(
-      'chat-app layout: menu on top, search pill + nav at the bottom',
+      'chat-app layout: menu on top, search pill at the bottom (no tabbar)',
       (tester) async {
         await _pumpApp(tester, size, top: 24, bottom: 16);
 
         // Present.
         expect(find.byKey(const Key('top-menu')), findsOneWidget);
         expect(find.byKey(const Key('phone-search')), findsOneWidget);
-        expect(find.byKey(const Key('phone-nav')), findsOneWidget);
         expect(find.byKey(const Key('map-controls')), findsOneWidget);
-        for (final s in ['map', 'places', 'saved', 'account']) {
-          expect(find.byKey(Key('nav-$s')), findsOneWidget, reason: s);
-        }
         expect(find.byTooltip('Add'), findsOneWidget);
         expect(find.byTooltip('Back to the globe'), findsOneWidget);
         expect(find.byTooltip('My location'), findsOneWidget);
         expect(find.text('LIVE'), findsOneWidget);
 
-        // Gone: the sidebar, the floating account button, the `i`, the zoom
-        // pill, and My Location / menu inside the search bar.
+        // Gone: bottom tabbar (all sections live in the sidebar drawer),
+        // wide sidebar, floating account button, `i`, zoom pill, menu in bar.
+        expect(find.byKey(const Key('phone-nav')), findsNothing);
         expect(find.byKey(const Key('app-sidebar')), findsNothing);
         expect(find.byKey(const Key('account-button')), findsNothing);
         expect(find.byTooltip('Sources & licenses'), findsNothing);
@@ -175,30 +172,27 @@ void main() {
           findsNothing,
         );
 
-        final nav = _rect(tester, find.byKey(const Key('phone-nav')));
         final pill = _rect(tester, find.byKey(const Key('phone-search')));
         final controls = _rect(tester, find.byKey(const Key('map-controls')));
         final menu = _rect(tester, find.byKey(const Key('top-menu')));
         final live = _rect(tester, find.text('LIVE'));
 
-        // Nav bar on the bottom edge, above the safe area; pill above it;
-        // controls on the right above the pill; menu top left.
-        expect(nav.bottom, size.height);
-        expect(nav.height, AppLayout.navBar + 16);
-        expect(pill.bottom, lessThanOrEqualTo(nav.top));
+        // Pill directly above the bottom safe area; controls on the right
+        // above the pill; menu top left.
+        expect(pill.bottom, lessThanOrEqualTo(size.height - 16));
+        expect(pill.bottom, greaterThan(size.height - 40));
         expect(controls.bottom, lessThanOrEqualTo(pill.top));
         expect(controls.right, greaterThan(size.width - 70));
         expect(menu.top, greaterThanOrEqualTo(24));
         expect(menu.left, lessThan(70));
         expect(live.bottom, lessThanOrEqualTo(pill.top));
         _expectNoOverlap({
-          'nav': nav,
           'pill': pill,
           'controls': controls,
           'menu': menu,
           'live': live,
         });
-        for (final r in [nav, pill, controls, menu, live]) {
+        for (final r in [pill, controls, menu, live]) {
           expect(
             Offset.zero & size,
             isNot(predicate<Rect>((s) => !s.contains(r.topLeft))),
@@ -252,24 +246,10 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('one icon set: Lucide, 22 px in the nav, 20 px elsewhere', (
+    testWidgets('one icon set: Lucide, 20 px on map chrome, 22 px in drawer', (
       tester,
     ) async {
       await _pumpApp(tester, size, top: 24, bottom: 16);
-      final icons = tester.widgetList<Icon>(
-        find.descendant(
-          of: find.byKey(const Key('phone-nav')),
-          matching: find.byType(Icon),
-        ),
-      );
-      expect(icons, hasLength(4));
-      for (final i in icons) {
-        expect(i.size, AppIcon.nav);
-        expect(i.icon!.fontFamily, startsWith('Lucide'));
-      }
-      // Active (Map) in the accent, the rest white 70 %.
-      expect(icons.first.color, AppIcon.active);
-      expect(icons.skip(1).every((i) => i.color == AppIcon.idle), isTrue);
       // The top menu and the right-hand buttons: the same glass circle.
       final menu = _rect(tester, find.byKey(const Key('top-menu')));
       final add = _rect(tester, find.byTooltip('Add'));
@@ -288,6 +268,27 @@ void main() {
         expect(i.color, AppIcon.idle);
         expect(i.icon!.fontFamily, startsWith('Lucide'));
       }
+      // Drawer icons are 22 px Lucide outline icons; Map is active emerald.
+      await tester.tap(find.byKey(const Key('top-menu')));
+      await _settle(tester);
+      final mapIcon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(const Key('drawer-map')),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(mapIcon.size, AppIcon.nav);
+      expect(mapIcon.color, AppIcon.active);
+      expect(mapIcon.icon!.fontFamily, startsWith('Lucide'));
+      final placesIcon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(const Key('drawer-places')),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(placesIcon.size, AppIcon.nav);
+      expect(placesIcon.color, AppIcon.idle);
+      expect(placesIcon.icon!.fontFamily, startsWith('Lucide'));
     });
 
     testWidgets(
@@ -362,13 +363,15 @@ void main() {
       expect(find.byTooltip('Add').hitTestable(), findsOneWidget);
     });
 
-    testWidgets('My places opens a bottom sheet; back closes it first', (
+    testWidgets('My places opens a bottom sheet via drawer; back closes it', (
       tester,
     ) async {
       await _pumpApp(tester, size, top: 24, bottom: 16);
-      await tester.tap(find.byKey(const Key('nav-places')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.byKey(const Key('top-menu')));
+      await _settle(tester);
+      await tester.tap(find.byKey(const Key('drawer-places')));
+      await _settle(tester, 300);
+      await _settle(tester);
       expect(find.text('My Pins'), findsOneWidget);
       expect(find.byKey(const Key('side-panel')), findsNothing);
       final sheet = _rect(tester, find.text('My Pins'));
@@ -380,14 +383,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       expect(popped, isTrue);
       expect(find.text('My Pins'), findsNothing);
-      expect(find.byKey(const Key('phone-nav')), findsOneWidget);
+      expect(find.byKey(const Key('phone-search')), findsOneWidget);
     });
 
-    testWidgets('Saved shows an honest empty state', (tester) async {
+    testWidgets('Saved opens via drawer and shows an honest empty state', (
+      tester,
+    ) async {
       await _pumpApp(tester, size, top: 24, bottom: 16);
-      await tester.tap(find.byKey(const Key('nav-saved')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.byKey(const Key('top-menu')));
+      await _settle(tester);
+      await tester.tap(find.byKey(const Key('drawer-saved')));
+      await _settle(tester, 300);
+      await _settle(tester);
       expect(find.text('Nothing saved yet'), findsOneWidget);
       await tester.tap(find.text('Close'));
       await tester.pump();
@@ -439,9 +446,9 @@ void main() {
       )) {
         expect(i.icon!.fontFamily, startsWith('Lucide'));
       }
-      // The bottom pill and nav stay put underneath.
+      // The bottom search pill stays put underneath (no bottom tabbar).
       expect(find.byKey(const Key('phone-search')), findsOneWidget);
-      expect(find.byKey(const Key('phone-nav')), findsOneWidget);
+      expect(find.byKey(const Key('phone-nav')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

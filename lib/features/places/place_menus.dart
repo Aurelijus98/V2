@@ -495,11 +495,9 @@ Future<void> showCarSheet(BuildContext context, WidgetRef ref) {
 }
 
 void flyToPlace(WidgetRef ref, MyPlace place) {
-  unawaited(
-    ref
-        .read(timelineControllerProvider.notifier)
-        .flyTo(place.point, zoom: 17, pitch: 50),
-  );
+  final timeline = ref.read(timelineControllerProvider.notifier);
+  timeline.followUser(false);
+  unawaited(timeline.flyTo(place.point, zoom: 17, pitch: 50));
 }
 
 // ------------------------------------------------------------ ≡ menu

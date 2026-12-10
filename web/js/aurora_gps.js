@@ -45,6 +45,7 @@
   var from = null, start = 0, span = 0;
   var raf = 0;
   var following = false, withHeading = false;
+  var busy = false;
   var easingUntil = 0;
   var listeners = [];
 
@@ -106,7 +107,7 @@
     el.classList.toggle('heading', hasHeading);
     if (hasHeading) marker.setRotation(shown.heading);
     sizeAccuracy();
-    if (following && map && performance.now() > easingUntil) {
+    if (following && !busy && map && !map.isMoving() && performance.now() > easingUntil) {
       var camera = { center: [shown.lng, shown.lat] };
       if (withHeading && hasHeading) camera.bearing = shown.heading;
       try { map.jumpTo(camera); } catch (e) { /* map gone */ }
@@ -185,7 +186,13 @@
   function follow(on, heading) {
     withHeading = !!heading;
     setFollowing(!!on && !!fix);
-    if (following) draw();
+    ensureMarker();
+  }
+
+  /// Suspends automatic Follow Mode camera jumps while a programmatic flight
+  /// (flyTo / handover) is running so jumpTo never aborts flyTo mid-descent.
+  function setBusy(value) {
+    busy = !!value;
   }
 
   /// Back on the user: Follow Mode on, and a smooth glide to the puck
@@ -216,6 +223,7 @@
     set: set,
     clear: clear,
     follow: follow,
+    setBusy: setBusy,
     recenter: recenter,
     onFollow: onFollow,
     get following() { return following; },

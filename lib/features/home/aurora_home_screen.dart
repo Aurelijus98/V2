@@ -128,12 +128,11 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final typing = !wide && keyboard > 0;
 
-    // Phone: nav bar at the bottom, the search pill above it (above the
-    // keyboard while typing), then the LIVE chip / timeline, and the map
-    // controls on the right above that. Wide: the sidebar holds search and
-    // sections; LIVE and the controls sit at the bottom of the map area.
-    final navHeight = AppLayout.navBar + system.bottom;
-    final pillBottom = typing ? keyboard + 8 : navHeight + 10;
+    // Phone: search pill at the bottom (above the keyboard while typing), then
+    // the LIVE chip / timeline, and the map controls on the right above that;
+    // all navigation sections live in the left sidebar drawer. Wide: the
+    // sidebar holds search and sections; LIVE and controls sit bottom-right.
+    final pillBottom = typing ? keyboard + 8 : system.bottom + 14;
     final timelineBottom = wide
         ? system.bottom + 16
         : pillBottom + AppLayout.searchPill + 10;
@@ -245,15 +244,6 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
                 ),
               ),
             ),
-          ),
-
-        // Phone: the bottom nav bar.
-        if (!wide)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: _intercept(const PhoneNavBar()),
           ),
 
         // The Moon panel: a card from the left on wide screens, a bottom

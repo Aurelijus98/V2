@@ -36,6 +36,8 @@ void clearGpsLocation() {}
 
 void setGpsFollow(bool on, {bool withHeading = false}) {}
 
+void setGpsFlightActive(bool busy) {}
+
 bool gpsRecenter() => false;
 
 bool listenGpsFollow(void Function(bool following) onChange) => false;

@@ -120,8 +120,11 @@ class MapLibreCloseupController {
   String _glyphsUrl = AuroraMapStyle.glyphs;
   bool _styleReady = false;
   bool _flying = false;
+  int _flightToken = 0;
   bool _settling = false;
   bool _disposed = false;
+  EdgeInsets? _appliedPadding;
+  bool _paddingDirty = false;
 
   bool get available => _styleReady && !_disposed && _controller != null;
   ValueListenable<String?> get styleJson => _styleJson;
@@ -315,9 +318,21 @@ class MapLibreCloseupController {
   void _applyPadding() {
     final controller = _controller;
     if (controller == null || !_styleReady || _disposed) return;
-    unawaited(
-      controller.moveCamera(CameraUpdate.position(padding: _insets.value)),
-    );
+    final next = _insets.value;
+    if (next == _appliedPadding) {
+      _paddingDirty = false;
+      return;
+    }
+    // Never call moveCamera/jumpTo during an active flight or exit ease:
+    // MapLibre's jumpTo cancels running flyTo/easeTo animations immediately
+    // (e.g., when the phone keyboard animates down after picking a search hit).
+    if (_flying || _settling) {
+      _paddingDirty = true;
+      return;
+    }
+    _paddingDirty = false;
+    _appliedPadding = next;
+    unawaited(controller.moveCamera(CameraUpdate.position(padding: next)));
   }
 
   // ---------------------------------------------------------------- camera
@@ -404,6 +419,9 @@ class MapLibreCloseupController {
     final controller = _controller;
     if (controller == null || active.value || _disposed) return;
     final lat = camera.center.latitude;
+    final padding = _insets.value;
+    _appliedPadding = padding;
+    _paddingDirty = false;
     unawaited(
       controller.moveCamera(
         CameraUpdate.position(
@@ -411,7 +429,7 @@ class MapLibreCloseupController {
           zoom: AuroraMapStyle.toMapLibreZoom(camera.zoom, lat),
           pitch: 0,
           bearing: 0,
-          padding: _insets.value,
+          padding: padding,
         ),
       ),
     );
@@ -468,10 +486,15 @@ class MapLibreCloseupController {
   }) async {
     final controller = _controller;
     if (controller == null || !active.value || _disposed) return;
+    final token = ++_flightToken;
     _flying = true;
+    setGpsFlightActive(true);
     final duration = continuing
         ? null
         : _flightDuration(controller, target, zoom);
+    final padding = _insets.value;
+    _appliedPadding = padding;
+    _paddingDirty = false;
     try {
       await controller.animateCamera(
         CameraUpdate.position(
@@ -479,7 +502,7 @@ class MapLibreCloseupController {
           zoom: zoom,
           pitch: pitch.clamp(0.0, maxPitch),
           bearing: bearing,
-          padding: _insets.value,
+          padding: padding,
         ),
         // Carrying on from the globe's dive: quick, then a long soft
         // landing (ease-out quint). City to city: a gentle lift-off too.
@@ -494,7 +517,11 @@ class MapLibreCloseupController {
               ),
       );
     } finally {
-      _flying = false;
+      if (token == _flightToken) {
+        _flying = false;
+        setGpsFlightActive(false);
+        if (_paddingDirty) _applyPadding();
+      }
     }
   }
 

@@ -85,8 +85,13 @@ abstract interface class LocationSource {
 class DeviceLocationSource implements LocationSource {
   const DeviceLocationSource();
 
+  static const Duration _highAccuracyTimeout = Duration(seconds: 7);
+  static const Duration _fallbackTimeout = Duration(seconds: 7);
+
   @override
   Future<UserLocation> current() async {
+    if (kIsWeb) return _currentWeb();
+
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw const LocationError(AuroraStrings.locationServicesOff);
     }
@@ -98,9 +103,82 @@ class DeviceLocationSource implements LocationSource {
         permission == LocationPermission.deniedForever) {
       throw const LocationError(AuroraStrings.locationDenied);
     }
-    final pos = await Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(accuracy: LocationAccuracy.best),
+    Position pos;
+    try {
+      pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.best,
+        ),
+      ).timeout(_highAccuracyTimeout);
+    } catch (_) {
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null) {
+        pos = last;
+      } else {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+          ),
+        ).timeout(_fallbackTimeout);
+      }
+    }
+    return UserLocation(
+      position: GeoPoint(pos.latitude, pos.longitude),
+      accuracy: pos.accuracy,
     );
+  }
+
+  /// On Web, avoid calling `requestPermission()` separately (geolocator_web
+  /// performs an extra untimed `getCurrentPosition()` and discards the result,
+  /// misreporting timeouts/unavailable fixes as `deniedForever`). Request the
+  /// position directly in one pass with strict Dart timeouts and automatic
+  /// low-accuracy fallback for desktop PCs without GPS hardware.
+  Future<UserLocation> _currentWeb() async {
+    try {
+      final permission = await Geolocator.checkPermission().timeout(
+        const Duration(seconds: 2),
+      );
+      if (permission == LocationPermission.deniedForever) {
+        throw const LocationError(AuroraStrings.locationDenied);
+      }
+    } on LocationError {
+      rethrow;
+    } catch (_) {
+      // Permissions API unavailable in some browsers; fall through to fix call.
+    }
+
+    Future<Position> request({
+      required LocationAccuracy accuracy,
+      required Duration maximumAge,
+      required Duration timeout,
+    }) => Geolocator.getCurrentPosition(
+      locationSettings: WebSettings(accuracy: accuracy, maximumAge: maximumAge),
+    ).timeout(timeout);
+
+    Position pos;
+    try {
+      pos = await request(
+        accuracy: LocationAccuracy.high,
+        maximumAge: const Duration(seconds: 30),
+        timeout: _highAccuracyTimeout,
+      );
+    } on PermissionDeniedException {
+      throw const LocationError(AuroraStrings.locationDenied);
+    } on LocationServiceDisabledException {
+      throw const LocationError(AuroraStrings.locationServicesOff);
+    } catch (_) {
+      try {
+        pos = await request(
+          accuracy: LocationAccuracy.low,
+          maximumAge: const Duration(minutes: 2),
+          timeout: _fallbackTimeout,
+        );
+      } on PermissionDeniedException {
+        throw const LocationError(AuroraStrings.locationDenied);
+      } on LocationServiceDisabledException {
+        throw const LocationError(AuroraStrings.locationServicesOff);
+      }
+    }
     return UserLocation(
       position: GeoPoint(pos.latitude, pos.longitude),
       accuracy: pos.accuracy,
@@ -110,10 +188,16 @@ class DeviceLocationSource implements LocationSource {
   @override
   Stream<UserLocation> positions() =>
       Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.best,
-          distanceFilter: 5,
-        ),
+        locationSettings: kIsWeb
+            ? WebSettings(
+                accuracy: LocationAccuracy.high,
+                distanceFilter: 5,
+                maximumAge: const Duration(seconds: 10),
+              )
+            : const LocationSettings(
+                accuracy: LocationAccuracy.best,
+                distanceFilter: 5,
+              ),
       ).map(
         (pos) => UserLocation(
           position: GeoPoint(pos.latitude, pos.longitude),

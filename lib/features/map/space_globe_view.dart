@@ -218,6 +218,8 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   late final MapLibreCloseupController _closeup;
   bool _closeupMounted = false;
   bool _flightNeedsCloseup = false;
+  int _flightToken = 0;
+  bool _flightActive = false;
 
   @override
   void initState() {
@@ -578,7 +580,11 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
 
   void _onCloseupActive() {
     if (_closeup.active.value) {
+      setGpsFlightActive(_flightActive);
       _pushUserLocation();
+      if (_wantFollow && _userLocation != null) {
+        setGpsFollow(true, withHeading: _followHeading);
+      }
     } else {
       _handoverOutAt = DateTime.now();
       _zoomAnchor = null;
@@ -982,52 +988,78 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
     double pitch = 56,
     double bearing = 0,
   }) async {
-    if (_closeup.active.value) {
-      await _closeup.flyTo(target, zoom: zoom, pitch: pitch, bearing: bearing);
-      return;
-    }
-    _zoomTarget = null;
-    _zoomAnchor = null;
-    _flightNeedsCloseup = true;
-    _updateCloseupMount();
-    _closeup.prefetch(target, zoom: zoom, pitch: pitch, bearing: bearing);
+    final token = ++_flightToken;
+    _flightActive = true;
+    setGpsFlightActive(true);
     try {
-      // The dive keeps some speed at the end: the street map carries it on.
-      final arrived = await _animateTo(
-        GlobeCamera(
-          center: target,
-          zoom: math.min(zoom, AuroraMapView.maxSpaceZoom),
-        ),
-        curve: const Cubic(0.5, 0.0, 0.7, 0.8),
-      );
-      if (!arrived || !mounted) return;
-      if (!await _closeup.whenReady(const Duration(seconds: 20)) || !mounted) {
+      if (_closeup.active.value) {
+        await _closeup.flyTo(
+          target,
+          zoom: zoom,
+          pitch: pitch,
+          bearing: bearing,
+        );
         return;
       }
-      _closeup.enter(_camera.value);
+      _zoomTarget = null;
+      _zoomAnchor = null;
+      _flightNeedsCloseup = true;
+      _updateCloseupMount();
+      _closeup.prefetch(target, zoom: zoom, pitch: pitch, bearing: bearing);
+      try {
+        // The dive keeps some speed at the end: the street map carries it on.
+        final arrived = await _animateTo(
+          GlobeCamera(
+            center: target,
+            zoom: math.min(zoom, AuroraMapView.maxSpaceZoom),
+          ),
+          curve: const Cubic(0.5, 0.0, 0.7, 0.8),
+        );
+        if (!arrived || !mounted || token != _flightToken) return;
+        if (!await _closeup.whenReady(const Duration(seconds: 20)) ||
+            !mounted ||
+            token != _flightToken) {
+          return;
+        }
+        // Re-assert busy now that aurora_gps.js has finished loading with MapLibre.
+        setGpsFlightActive(true);
+        _closeup.enter(_camera.value);
+      } finally {
+        if (token == _flightToken) {
+          _flightNeedsCloseup = false;
+          if (mounted) _updateCloseupMount();
+        }
+      }
+      if (!mounted || token != _flightToken) return;
+      await _closeup.flyTo(
+        target,
+        zoom: zoom,
+        pitch: pitch,
+        bearing: bearing,
+        continuing: true,
+      );
     } finally {
-      _flightNeedsCloseup = false;
-      if (mounted) _updateCloseupMount();
+      if (token == _flightToken) {
+        _flightActive = false;
+        setGpsFlightActive(false);
+      }
     }
-    await _closeup.flyTo(
-      target,
-      zoom: zoom,
-      pitch: pitch,
-      bearing: bearing,
-      continuing: true,
-    );
   }
 
   // ------------------------------------------------------------------ GPS
 
   UserLocation? _userLocation;
+  bool _wantFollow = false;
   bool _followHeading = false;
   bool _gpsListening = false;
 
   void _setUserLocation(UserLocation? location) {
     _userLocation = location;
+    if (location == null) {
+      _wantFollow = false;
+      _scene.reportFollowing(false);
+    }
     _pushUserLocation();
-    if (location == null) _scene.reportFollowing(false);
   }
 
   /// Sends the newest fix to the street map's puck (it glides there).
@@ -1044,13 +1076,17 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       location.heading,
     );
     if (!_gpsListening) {
-      _gpsListening = listenGpsFollow(_scene.reportFollowing);
+      _gpsListening = listenGpsFollow((following) {
+        _wantFollow = following;
+        _scene.reportFollowing(following);
+      });
     }
   }
 
   void _setFollow(bool follow, bool withHeading) {
     _followHeading = withHeading;
     final on = follow && _userLocation != null;
+    _wantFollow = on;
     _pushUserLocation();
     setGpsFollow(on, withHeading: withHeading);
     _scene.reportFollowing(on);
@@ -1061,24 +1097,33 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   Future<void> _recenter() async {
     final location = _userLocation;
     if (location == null) return;
+    final bearing = _followHeading ? location.heading ?? 0 : 0.0;
+    _wantFollow = true;
     if (!_closeup.active.value) {
-      await _flyTo(
-        location.position,
-        zoom: 16.5,
-        pitch: 50,
-        bearing: _followHeading ? location.heading ?? 0 : 0,
-      );
+      await _flyTo(location.position, zoom: 16.5, pitch: 50, bearing: bearing);
       if (!mounted || !_closeup.active.value) return;
+      _pushUserLocation();
+      setGpsFollow(true, withHeading: _followHeading);
+      _scene.reportFollowing(true);
+      return;
     }
     _pushUserLocation();
     setGpsFollow(true, withHeading: _followHeading);
-    gpsRecenter();
+    if (!gpsRecenter()) {
+      await _closeup.flyTo(
+        location.position,
+        zoom: 16.5,
+        pitch: 50,
+        bearing: bearing,
+      );
+    }
     _scene.reportFollowing(true);
   }
 
   /// The globe button (or Home): level the street view, hand back to the
   /// globe and fly out until the whole Earth is in view.
   Future<void> _returnToGlobe() async {
+    _setFollow(false, false);
     if (_closeup.active.value) {
       await _closeup.exitToGlobe();
       if (!mounted || _closeup.active.value) return;

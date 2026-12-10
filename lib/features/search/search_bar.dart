@@ -309,9 +309,12 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
     // The pin waits at the place, hidden, and drops in when the flight
     // lands; a newer search replaces it.
     final pin = SearchPin.show(result.point);
+    final timeline = ref.read(timelineControllerProvider.notifier);
+    // Release GPS Follow Mode before flying to a searched place so live GPS
+    // ticks never yank the camera back or abort the flight.
+    timeline.followUser(false);
     unawaited(
-      ref
-          .read(timelineControllerProvider.notifier)
+      timeline
           .flyTo(
             result.point,
             zoom: result.zoom,
