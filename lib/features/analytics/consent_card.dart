@@ -127,17 +127,18 @@ class _ConsentCardState extends State<ConsentCard>
       ),
     );
     if (kIsWeb) card = PointerInterceptor(child: card);
-    // Phones: above the bottom nav bar and the search pill. Wide: in the map
-    // area (right of the sidebar), above the LIVE chip.
+    // Phones: at the top, under the menu button, so it never covers the
+    // search pill, its results (which open upward) or the bottom sheets.
+    // Wide: in the map area (right of the sidebar), above the LIVE chip.
     final wide = AppLayout.isWide(context);
+    final top = MediaQuery.viewPaddingOf(context).top;
     return Positioned(
       left: wide ? AppLayout.sidebar + 14 : 14,
-      right: 66, // keeps the map controls on the right edge reachable
-      bottom: wide
-          ? bottom + 58
-          : bottom + AppLayout.navBar + 10 + AppLayout.searchPill + 12,
+      right: wide ? 66 : 14,
+      top: wide ? null : top + 62,
+      bottom: wide ? bottom + 58 : null,
       child: Align(
-        alignment: Alignment.bottomCenter,
+        alignment: wide ? Alignment.bottomCenter : Alignment.topCenter,
         child: FadeTransition(
           opacity: CurvedAnimation(parent: _c, curve: Curves.easeOut),
           child: SlideTransition(
