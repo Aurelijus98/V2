@@ -110,8 +110,12 @@ void main() {
       expect(find.text('Satellite'), findsNothing);
       expect(find.text('3D Map'), findsNothing);
 
-      // Compact `i` attribution opens dialog cleanly.
-      await tester.tap(find.byTooltip('Sources & licenses'));
+      // Attribution (the old `i`) lives in the menu on phones.
+      expect(find.byTooltip('Sources & licenses'), findsNothing);
+      await tester.tap(find.byKey(const Key('top-menu')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.text('About & map data'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Map data & sources'), findsOneWidget);

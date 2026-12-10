@@ -1,0 +1,378 @@
+import 'package:aurora_globe/core/geo/geo_point.dart';
+import 'package:aurora_globe/core/sun_calculator.dart';
+import 'package:aurora_globe/core/timezone_service.dart';
+import 'package:aurora_globe/core/ui/layout.dart';
+import 'package:aurora_globe/features/home/aurora_home_screen.dart';
+import 'package:aurora_globe/features/map/gps/user_location.dart';
+import 'package:aurora_globe/features/map/lighting/scene_lighting.dart';
+import 'package:aurora_globe/features/map/map_scene_port.dart';
+import 'package:aurora_globe/features/places/my_places.dart';
+import 'package:aurora_globe/features/search/search_bar.dart';
+import 'package:aurora_globe/features/timeline/timeline_controller.dart';
+import 'package:aurora_globe/main.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _NoopScene implements MapScenePort {
+  @override
+  void applyLighting(SceneLighting lighting) {}
+  @override
+  void applyNightOverlay(SubsolarPoint subsolar) {}
+  @override
+  Future<void> flyTo(
+    GeoPoint target, {
+    double zoom = 15.2,
+    double pitch = 56,
+    double bearing = 0,
+  }) async {}
+  @override
+  void zoomBy(double delta) {}
+  @override
+  void zoomVelocity(double levelsPerSecond) {}
+  @override
+  void setUserLocation(UserLocation? location) {}
+  @override
+  void setFollowUser(bool follow, {bool withHeading = false}) {}
+  @override
+  Future<void> recenter() async {}
+  @override
+  ValueListenable<bool> get followingUser => ValueNotifier<bool>(false);
+  @override
+  Future<void> returnToGlobe() async {}
+}
+
+const _photon = '''
+{"type":"FeatureCollection","features":[
+  {"type":"Feature","geometry":{"type":"Point","coordinates":[25.2797,54.6872]},
+   "properties":{"name":"Vilnius","country":"Lithuania","osm_key":"place","osm_value":"city"}}
+]}
+''';
+
+/// Pumps the whole app at [size] (logical px) past the splash.
+Future<ProviderContainer> _pumpApp(
+  WidgetTester tester,
+  Size size, {
+  double top = 0,
+  double bottom = 0,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  tester.view.viewPadding = FakeViewPadding(top: top, bottom: bottom);
+  tester.view.padding = FakeViewPadding(top: top, bottom: bottom);
+  addTearDown(tester.view.reset);
+  final container = ProviderContainer(
+    overrides: [
+      clockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 7, 13)),
+      photonClientProvider.overrideWithValue(
+        MockClient((_) async => http.Response(_photon, 200)),
+      ),
+      auroraMapLayerProvider.overrideWithValue(
+        (_) => const ColoredBox(color: Color(0xFF000000)),
+      ),
+    ],
+  );
+  addTearDown(container.dispose);
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const AuroraGlobeApp(),
+    ),
+  );
+  container.read(timelineControllerProvider.notifier).attachScene(_NoopScene());
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 2700));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+  return container;
+}
+
+Rect _rect(WidgetTester tester, Finder f) => tester.getRect(f);
+
+/// No two of [rects] overlap (a 1 px touch is allowed).
+void _expectNoOverlap(Map<String, Rect> rects) {
+  final names = rects.keys.toList();
+  for (var i = 0; i < names.length; i++) {
+    for (var j = i + 1; j < names.length; j++) {
+      final a = rects[names[i]]!.deflate(0.5);
+      final b = rects[names[j]]!.deflate(0.5);
+      expect(
+        a.overlaps(b),
+        isFalse,
+        reason: '${names[i]} $a overlaps ${names[j]} $b',
+      );
+    }
+  }
+}
+
+void main() {
+  setUpAll(TimezoneService.initialize);
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    MyPlaces.resetForTest();
+  });
+
+  group('phone (412 x 915)', () {
+    const size = Size(412, 915);
+
+    testWidgets(
+      'chat-app layout: menu on top, search pill + nav at the bottom',
+      (tester) async {
+        await _pumpApp(tester, size, top: 24, bottom: 16);
+
+        // Present.
+        expect(find.byKey(const Key('top-menu')), findsOneWidget);
+        expect(find.byKey(const Key('phone-search')), findsOneWidget);
+        expect(find.byKey(const Key('phone-nav')), findsOneWidget);
+        expect(find.byKey(const Key('map-controls')), findsOneWidget);
+        for (final s in ['map', 'places', 'saved', 'account']) {
+          expect(find.byKey(Key('nav-$s')), findsOneWidget, reason: s);
+        }
+        expect(find.byTooltip('Add'), findsOneWidget);
+        expect(find.byTooltip('Back to the globe'), findsOneWidget);
+        expect(find.byTooltip('My location'), findsOneWidget);
+        expect(find.text('LIVE'), findsOneWidget);
+
+        // Gone: the sidebar, the floating account button, the `i`, the zoom
+        // pill, and My Location / menu inside the search bar.
+        expect(find.byKey(const Key('app-sidebar')), findsNothing);
+        expect(find.byKey(const Key('account-button')), findsNothing);
+        expect(find.byTooltip('Sources & licenses'), findsNothing);
+        expect(find.byTooltip('Zoom in'), findsNothing);
+        expect(find.byType(AuroraSearchBar), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(AuroraSearchBar),
+            matching: find.byTooltip('Menu'),
+          ),
+          findsNothing,
+        );
+
+        final nav = _rect(tester, find.byKey(const Key('phone-nav')));
+        final pill = _rect(tester, find.byKey(const Key('phone-search')));
+        final controls = _rect(tester, find.byKey(const Key('map-controls')));
+        final menu = _rect(tester, find.byKey(const Key('top-menu')));
+        final live = _rect(tester, find.text('LIVE'));
+
+        // Nav bar on the bottom edge, above the safe area; pill above it;
+        // controls on the right above the pill; menu top right.
+        expect(nav.bottom, size.height);
+        expect(nav.height, AppLayout.navBar + 16);
+        expect(pill.bottom, lessThanOrEqualTo(nav.top));
+        expect(controls.bottom, lessThanOrEqualTo(pill.top));
+        expect(controls.right, greaterThan(size.width - 70));
+        expect(menu.top, greaterThanOrEqualTo(24));
+        expect(menu.right, greaterThan(size.width - 70));
+        expect(live.bottom, lessThanOrEqualTo(pill.top));
+        _expectNoOverlap({
+          'nav': nav,
+          'pill': pill,
+          'controls': controls,
+          'menu': menu,
+          'live': live,
+        });
+        for (final r in [nav, pill, controls, menu, live]) {
+          expect(
+            Offset.zero & size,
+            isNot(predicate<Rect>((s) => !s.contains(r.topLeft))),
+          );
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('results open upward above the pill', (tester) async {
+      await _pumpApp(tester, size, top: 24, bottom: 16);
+      final field = find.descendant(
+        of: find.byKey(const Key('phone-search')),
+        matching: find.byType(TextField),
+      );
+      await tester.tap(field);
+      await tester.pump();
+      await tester.enterText(field, 'Vilnius');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 100));
+      final pill = _rect(tester, find.byKey(const Key('phone-search')));
+      final hit = _rect(tester, find.text('Lithuania'));
+      expect(hit.bottom, lessThanOrEqualTo(pill.top));
+      expect(hit.top, greaterThanOrEqualTo(24));
+      expect(hit.left, greaterThanOrEqualTo(pill.left));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the keyboard never covers the search pill', (tester) async {
+      await _pumpApp(tester, size, top: 24, bottom: 16);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+      await tester.pump();
+      final pill = _rect(tester, find.byKey(const Key('phone-search')));
+      expect(pill.bottom, lessThanOrEqualTo(size.height - 320));
+      // Controls and LIVE step aside while typing.
+      expect(find.byKey(const Key('map-controls')).hitTestable(), findsNothing);
+      tester.view.resetViewInsets();
+      await tester.pump();
+      expect(
+        find.byKey(const Key('map-controls')).hitTestable(),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('My places opens a bottom sheet; back closes it first', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size, top: 24, bottom: 16);
+      await tester.tap(find.byKey(const Key('nav-places')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('My Pins'), findsOneWidget);
+      expect(find.byKey(const Key('side-panel')), findsNothing);
+      final sheet = _rect(tester, find.text('My Pins'));
+      expect(sheet.top, greaterThan(size.height / 3));
+
+      // Android back: the sheet closes, the app stays.
+      final popped = await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(popped, isTrue);
+      expect(find.text('My Pins'), findsNothing);
+      expect(find.byKey(const Key('phone-nav')), findsOneWidget);
+    });
+
+    testWidgets('Saved shows an honest empty state; About sits in the menu', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size, top: 24, bottom: 16);
+      await tester.tap(find.byKey(const Key('nav-saved')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('Nothing saved yet'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+
+      await tester.tap(find.byKey(const Key('top-menu')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('About & map data'), findsOneWidget);
+      expect(find.text('My Pins'), findsOneWidget);
+    });
+  });
+
+  group('wide (1440 x 900)', () {
+    const size = Size(1440, 900);
+
+    testWidgets('sidebar with search and sections; map controls bottom right', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size);
+
+      expect(find.byKey(const Key('app-sidebar')), findsOneWidget);
+      expect(find.byKey(const Key('sidebar-search')), findsOneWidget);
+      expect(find.text('VeroMaps'), findsOneWidget);
+      for (final s in [
+        'map',
+        'places',
+        'spots',
+        'saved',
+        'news',
+        'account',
+        'about',
+      ]) {
+        expect(find.byKey(Key('nav-$s')), findsOneWidget, reason: s);
+      }
+      expect(find.byKey(const Key('phone-nav')), findsNothing);
+      expect(find.byKey(const Key('phone-search')), findsNothing);
+      expect(find.byKey(const Key('top-menu')), findsNothing);
+      expect(find.byKey(const Key('account-button')), findsNothing);
+      expect(find.byTooltip('Zoom in'), findsOneWidget);
+
+      final sidebar = _rect(tester, find.byKey(const Key('app-sidebar')));
+      final controls = _rect(tester, find.byKey(const Key('map-controls')));
+      final live = _rect(tester, find.text('LIVE'));
+      expect(sidebar.left, 0);
+      expect(sidebar.width, AppLayout.sidebar);
+      expect(sidebar.height, size.height);
+      expect(controls.right, greaterThan(size.width - 70));
+      expect(controls.bottom, greaterThan(size.height - 40));
+      // LIVE centred in the map area (right of the sidebar).
+      final mapCentre = (AppLayout.sidebar + size.width) / 2;
+      expect((live.center.dx - mapCentre).abs(), lessThan(12));
+      _expectNoOverlap({
+        'sidebar': sidebar,
+        'controls': controls,
+        'live': live,
+      });
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the sidebar folds to an icon rail and back', (tester) async {
+      await _pumpApp(tester, size);
+      await tester.tap(find.byKey(const Key('sidebar-toggle')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(
+        _rect(tester, find.byKey(const Key('app-sidebar'))).width,
+        AppLayout.rail,
+      );
+      expect(find.byKey(const Key('sidebar-search')), findsNothing);
+      expect(find.byKey(const Key('nav-search')), findsOneWidget);
+      expect(find.text('VeroMaps'), findsNothing);
+      // The search icon opens the sidebar again with the field.
+      await tester.tap(find.byKey(const Key('nav-search')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(
+        _rect(tester, find.byKey(const Key('app-sidebar'))).width,
+        AppLayout.sidebar,
+      );
+      expect(find.byKey(const Key('sidebar-search')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('My places opens as a right side panel', (tester) async {
+      await _pumpApp(tester, size);
+      await tester.tap(find.byKey(const Key('nav-places')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      final panel = _rect(tester, find.byKey(const Key('side-panel')));
+      expect(panel.width, AppLayout.sidePanel);
+      expect(panel.right, greaterThan(size.width - 20));
+      expect(find.text('My Pins'), findsOneWidget);
+      // Esc closes it on a keyboard.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(const Key('side-panel')), findsNothing);
+      await tester.tap(find.byKey(const Key('nav-places')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(const Key('side-panel')), findsOneWidget);
+      final popped = await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(popped, isTrue);
+      expect(find.byKey(const Key('side-panel')), findsNothing);
+    });
+
+    testWidgets('sidebar search results open below the field', (tester) async {
+      await _pumpApp(tester, size);
+      final field = find.descendant(
+        of: find.byKey(const Key('sidebar-search')),
+        matching: find.byType(TextField),
+      );
+      await tester.tap(field);
+      await tester.pump();
+      await tester.enterText(field, 'Vilnius');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 100));
+      final bar = _rect(tester, find.byKey(const Key('sidebar-search')));
+      final hit = _rect(tester, find.text('Lithuania'));
+      expect(hit.top, greaterThanOrEqualTo(bar.bottom));
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

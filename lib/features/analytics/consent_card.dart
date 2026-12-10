@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/layout.dart';
 
 /// First-launch analytics choice. Small card at the bottom, dark like the rest
 /// of the UI. [onDecision] gets true for Allow and false for Decline.
@@ -126,10 +127,15 @@ class _ConsentCardState extends State<ConsentCard>
       ),
     );
     if (kIsWeb) card = PointerInterceptor(child: card);
+    // Phones: above the bottom nav bar and the search pill. Wide: in the map
+    // area (right of the sidebar), above the LIVE chip.
+    final wide = AppLayout.isWide(context);
     return Positioned(
-      left: 14,
-      right: 66, // keeps the zoom buttons on the right edge reachable
-      bottom: bottom + 58,
+      left: wide ? AppLayout.sidebar + 14 : 14,
+      right: 66, // keeps the map controls on the right edge reachable
+      bottom: wide
+          ? bottom + 58
+          : bottom + AppLayout.navBar + 10 + AppLayout.searchPill + 12,
       child: Align(
         alignment: Alignment.bottomCenter,
         child: FadeTransition(

@@ -5,6 +5,8 @@ import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
+import 'layout.dart';
+
 /// A bottom sheet that follows the finger down and closes when swiped down
 /// far or fast enough, or springs back. The drag can start on any part that
 /// does not scroll (the handle, the header) and, inside a scroll view, once
@@ -144,6 +146,8 @@ class SheetHandle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A side panel is not dragged: no handle, just the top spacing.
+    if (SidePanelScope.of(context)) return const SizedBox(height: 18);
     return Center(
       child: Container(
         width: 38,
@@ -158,16 +162,35 @@ class SheetHandle extends StatelessWidget {
   }
 }
 
-/// Opens [builder]'s sheet from the bottom over a dimmed map: swipe it down,
-/// tap outside or press back to close. On the web the whole screen catches
-/// pointers so nothing falls through to the map underneath.
+/// Marks content shown in a right side panel (wide layout) rather than a
+/// bottom sheet.
+class SidePanelScope extends InheritedWidget {
+  const SidePanelScope({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<SidePanelScope>() != null;
+
+  @override
+  bool updateShouldNotify(SidePanelScope oldWidget) => false;
+}
+
+/// Opens [builder]'s sheet: on phones from the bottom over a dimmed map
+/// (swipe it down, tap outside or press back to close); on wide screens
+/// ([AppLayout.wideFrom] and up) as a right side panel over the map. On the
+/// web the whole screen catches pointers so nothing falls through to the
+/// map underneath.
 Future<T?> showAuroraSheet<T>(
   BuildContext context, {
   required WidgetBuilder builder,
 }) {
+  if (AppLayout.isWide(context)) {
+    return _showSidePanel<T>(context, builder: builder);
+  }
   return showGeneralDialog<T>(
     context: context,
-    barrierDismissible: false,
+    // The page catches outside taps itself; this enables Esc (DismissIntent).
+    barrierDismissible: true,
+    barrierLabel: 'Close',
     barrierColor: const Color(0x8C000000),
     transitionDuration: const Duration(milliseconds: 300),
     pageBuilder: (context, _, _) {
@@ -249,4 +272,76 @@ class SheetCard extends StatelessWidget {
       child: child,
     );
   }
+}
+
+/// The wide-screen form of [showAuroraSheet]: a panel on the right, the
+/// height of the screen, the map still visible beside it.
+Future<T?> _showSidePanel<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+}) {
+  return showGeneralDialog<T>(
+    context: context,
+    // The page catches outside taps itself; this enables Esc (DismissIntent).
+    barrierDismissible: true,
+    barrierLabel: 'Close',
+    barrierColor: const Color(0x33000000),
+    transitionDuration: const Duration(milliseconds: 260),
+    pageBuilder: (context, _, _) {
+      final media = MediaQuery.of(context);
+      final panel = Padding(
+        padding: EdgeInsets.fromLTRB(
+          0,
+          media.padding.top + 12,
+          media.padding.right + 12,
+          media.padding.bottom + 12 + media.viewInsets.bottom,
+        ),
+        child: SizedBox(
+          key: const Key('side-panel'),
+          width: AppLayout.sidePanel,
+          child: SidePanelScope(
+            child: Material(
+              type: MaterialType.transparency,
+              // A full-height panel; its content starts at the top.
+              child: LayoutBuilder(
+                builder: (context, box) => ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: box.maxHeight),
+                  child: Builder(builder: builder),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final page = Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(context).maybePop(),
+            ),
+          ),
+          Align(alignment: Alignment.topRight, child: panel),
+        ],
+      );
+      return kIsWeb ? PointerInterceptor(child: page) : page;
+    },
+    transitionBuilder: (context, animation, _, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0.12, 0),
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
 }

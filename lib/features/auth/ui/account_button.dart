@@ -23,11 +23,7 @@ class AccountButton extends ConsumerWidget {
           icon: signedIn ? Icons.person_rounded : Icons.person_outline_rounded,
           tooltip: signedIn ? 'Account' : 'Sign in',
           size: 42,
-          onTap: () => requireAuth(
-            context,
-            () => _showAccount(context, ref),
-            reason: 'Save places, add spots and join groups.',
-          ),
+          onTap: () => open(context, ref),
         ),
         if (signedIn)
           const Positioned(
@@ -50,7 +46,15 @@ class AccountButton extends ConsumerWidget {
     );
   }
 
-  void _showAccount(BuildContext context, WidgetRef ref) {
+  /// The account action wherever it sits (sidebar, nav bar, this button):
+  /// guests get the sign-in sheet, signed-in users their account sheet.
+  static Future<void> open(BuildContext context, WidgetRef ref) => requireAuth(
+    context,
+    () => _showAccount(context, ref),
+    reason: 'Save places, add spots and join groups.',
+  );
+
+  static void _showAccount(BuildContext context, WidgetRef ref) {
     final state = ref.read(authControllerProvider);
     if (state is! AuthAuthenticated) return;
     showModalBottomSheet<void>(

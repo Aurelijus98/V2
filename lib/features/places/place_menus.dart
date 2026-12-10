@@ -12,6 +12,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/ui/aurora_snack.dart';
 import '../../core/ui/swipe_dismiss_sheet.dart';
 import '../timeline/timeline_controller.dart';
+import '../map/widgets/attribution_button.dart';
 import 'my_places.dart';
 import '../auth/state/auth_controller.dart';
 
@@ -531,35 +532,22 @@ Future<void> showMainMenu(BuildContext context, WidgetRef ref) {
             color: MenuColors.spot,
             title: 'My Spots',
             subtitle: 'Public places you shared',
-            onTap: () => then(
-              () => unawaited(
-                _showEmpty(
-                  outer,
-                  title: 'My Spots',
-                  icon: Icons.photo_library_rounded,
-                  color: MenuColors.spot,
-                  heading: 'No spots yet',
-                  text: 'Spots you add will appear here.',
-                ),
-              ),
-            ),
+            onTap: () => then(() => unawaited(showMySpots(outer))),
           ),
           MenuTile(
             icon: Icons.notifications_rounded,
             color: MenuColors.bell,
             title: 'Notifications',
             subtitle: 'News about your spots and pins',
+            onTap: () => then(() => unawaited(showNotifications(outer))),
+          ),
+          MenuTile(
+            icon: Icons.info_outline_rounded,
+            color: MenuColors.subtitle,
+            title: 'About & map data',
+            subtitle: 'Sources and licenses',
             onTap: () => then(
-              () => unawaited(
-                _showEmpty(
-                  outer,
-                  title: 'Notifications',
-                  icon: Icons.notifications_none_rounded,
-                  color: MenuColors.bell,
-                  heading: 'No notifications',
-                  text: 'You are all caught up.',
-                ),
-              ),
+              () => unawaited(AttributionButton.showAttributionDialog(outer)),
             ),
           ),
         ],
@@ -567,6 +555,37 @@ Future<void> showMainMenu(BuildContext context, WidgetRef ref) {
     },
   );
 }
+
+/// My Spots: public spots need accounts and photo upload; none yet.
+Future<void> showMySpots(BuildContext context) => _showEmpty(
+  context,
+  title: 'My Spots',
+  icon: Icons.photo_library_rounded,
+  color: MenuColors.spot,
+  heading: 'No spots yet',
+  text: 'Spots you add will appear here.',
+);
+
+/// Notifications: nothing is sent yet, so an honest empty state.
+Future<void> showNotifications(BuildContext context) => _showEmpty(
+  context,
+  title: 'Notifications',
+  icon: Icons.notifications_none_rounded,
+  color: MenuColors.bell,
+  heading: 'No notifications',
+  text: 'You are all caught up.',
+);
+
+/// Saved: saving public spots comes with spots and accounts; until then an
+/// honest empty state that points to My Pins.
+Future<void> showSaved(BuildContext context) => _showEmpty(
+  context,
+  title: 'Saved',
+  icon: Icons.bookmark_border_rounded,
+  color: MenuColors.spot,
+  heading: 'Nothing saved yet',
+  text: 'Saving public spots is coming soon. Your own pins and parked car are in My places.',
+);
 
 Future<void> _showEmpty(
   BuildContext context, {
