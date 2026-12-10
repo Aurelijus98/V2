@@ -11,6 +11,7 @@ import 'package:aurora_globe/features/search/search_bar.dart';
 import 'package:aurora_globe/features/timeline/timeline_controller.dart';
 import 'package:aurora_globe/main.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -341,6 +342,15 @@ void main() {
       expect(panel.width, AppLayout.sidePanel);
       expect(panel.right, greaterThan(size.width - 20));
       expect(find.text('My Pins'), findsOneWidget);
+      // Esc closes it on a keyboard.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(const Key('side-panel')), findsNothing);
+      await tester.tap(find.byKey(const Key('nav-places')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(const Key('side-panel')), findsOneWidget);
       final popped = await tester.binding.handlePopRoute();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));

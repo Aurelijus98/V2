@@ -188,7 +188,9 @@ Future<T?> showAuroraSheet<T>(
   }
   return showGeneralDialog<T>(
     context: context,
-    barrierDismissible: false,
+    // The page catches outside taps itself; this enables Esc (DismissIntent).
+    barrierDismissible: true,
+    barrierLabel: 'Close',
     barrierColor: const Color(0x8C000000),
     transitionDuration: const Duration(milliseconds: 300),
     pageBuilder: (context, _, _) {
@@ -280,7 +282,9 @@ Future<T?> _showSidePanel<T>(
 }) {
   return showGeneralDialog<T>(
     context: context,
-    barrierDismissible: false,
+    // The page catches outside taps itself; this enables Esc (DismissIntent).
+    barrierDismissible: true,
+    barrierLabel: 'Close',
     barrierColor: const Color(0x33000000),
     transitionDuration: const Duration(milliseconds: 260),
     pageBuilder: (context, _, _) {
