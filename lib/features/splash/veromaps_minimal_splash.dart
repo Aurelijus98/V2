@@ -198,7 +198,8 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
         animation: _repaintListenable,
         builder: (context, _) {
           final pulse = _ambientController.value;
-          final breath = 0.5 + 0.5 * math.sin(pulse * math.pi * 2 - math.pi / 2);
+          final breath =
+              0.5 + 0.5 * math.sin(pulse * math.pi * 2 - math.pi / 2);
           final exitProgress = _exitFade.value.clamp(0.0, 1.0);
           final exitOpacity = (1.0 - exitProgress).clamp(0.0, 1.0);
           final exitScale = 1.0 + (exitProgress * 0.06);
@@ -238,10 +239,7 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
                           style: TextStyle(
                             color: Colors.white,
                             shadows: [
-                              Shadow(
-                                color: Color(0x38FFFFFF),
-                                blurRadius: 12,
-                              ),
+                              Shadow(color: Color(0x38FFFFFF), blurRadius: 12),
                             ],
                           ),
                         ),
@@ -348,16 +346,23 @@ class _VeroMapsMinimalSplashState extends State<VeroMapsMinimalSplash>
                                   child: CustomPaint(
                                     painter: _VeroMapsExactLogoPainter(
                                       gridProgress: gridProgress,
-                                      radarProgress:
-                                          _radarSweep.value.clamp(0.0, 1.0),
+                                      radarProgress: _radarSweep.value.clamp(
+                                        0.0,
+                                        1.0,
+                                      ),
                                       assembleProgress: assemble,
-                                      sweepProgress:
-                                          _lightSweep.value.clamp(0.0, 1.0),
+                                      sweepProgress: _lightSweep.value.clamp(
+                                        0.0,
+                                        1.0,
+                                      ),
                                       dotProgress: _dotIgnite.value,
-                                      haloProgress:
-                                          _haloExpand.value.clamp(0.0, 1.0),
+                                      haloProgress: _haloExpand.value.clamp(
+                                        0.0,
+                                        1.0,
+                                      ),
                                       ambientPulse: pulse,
-                                      holding: !widget.ready &&
+                                      holding:
+                                          !widget.ready &&
                                           _controller.value >= _holdStop - 0.01,
                                     ),
                                   ),
@@ -459,8 +464,9 @@ class _EmeraldMistPainter extends CustomPainter {
     final corePaint = Paint()
       ..shader = RadialGradient(
         colors: [
-          const Color(0xFF0E4728)
-              .withValues(alpha: ((0.46 + 0.10 * breath) * progress).clamp(0.0, 1.0)),
+          const Color(0xFF0E4728).withValues(
+            alpha: ((0.46 + 0.10 * breath) * progress).clamp(0.0, 1.0),
+          ),
           const Color(0xFF062313)
               .withValues(alpha: (0.24 * progress).clamp(0.0, 1.0)),
           Colors.transparent,
@@ -593,18 +599,23 @@ class _OpticalEnergyBarPainter extends CustomPainter {
     final halfSpan = maxHalf * (0.12 + 0.88 * reveal);
 
     // Accent shifts cleanly to soft coral if a fatal boot error occurred.
-    final primaryGlow =
-        hasError ? const Color(0xFFFF5A5F) : const Color(0xFF19E67A);
-    final midGlow =
-        hasError ? const Color(0xFFE0484D) : const Color(0xFF14B866);
-    final hotMint =
-        hasError ? const Color(0xFFFFD6D8) : const Color(0xFFA7F3D0);
+    final primaryGlow = hasError
+        ? const Color(0xFFFF5A5F)
+        : const Color(0xFF19E67A);
+    final midGlow = hasError
+        ? const Color(0xFFE0484D)
+        : const Color(0xFF14B866);
+    final hotMint = hasError
+        ? const Color(0xFFFFD6D8)
+        : const Color(0xFFA7F3D0);
 
     // Smooth, organic breathing rhythm (zero harsh jumps).
     final breath = 0.5 + 0.5 * math.sin(pulse * math.pi * 2 - math.pi / 2);
     final surge = math.sin(exitSurge * math.pi).clamp(0.0, 1.0);
-    final intensity =
-        (reveal * (0.68 + 0.32 * breath + 0.28 * surge)).clamp(0.0, 1.2);
+    final intensity = (reveal * (0.68 + 0.32 * breath + 0.28 * surge)).clamp(
+      0.0,
+      1.2,
+    );
 
     // 1. Sleek, flat emerald sheen hugged tight to the line (no vertical puff).
     if (halfSpan > 1.0) {
@@ -730,8 +741,7 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
     // --- 1. PRECISION CARTOGRAPHIC GRID + COMPASS TICKS + 4 CORNER MARKS ---
     if (gridProgress > 0) {
       final linePaint = Paint()
-        ..color =
-            const Color(0xFF1D6B44).withValues(alpha: 0.27 * gridProgress)
+        ..color = const Color(0xFF1D6B44).withValues(alpha: 0.27 * gridProgress)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.85;
 
@@ -799,8 +809,7 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
 
       // Framing hairlines drawing smoothly from intersections.
       final subtleLine = Paint()
-        ..color =
-            const Color(0xFF1D6B44).withValues(alpha: 0.15 * gridProgress)
+        ..color = const Color(0xFF1D6B44).withValues(alpha: 0.15 * gridProgress)
         ..strokeWidth = 0.7;
       final hSpan = 0.42 * gridProgress;
       canvas.drawLine(
@@ -826,8 +835,8 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
 
       // 4 crisp intersection nodes.
       final intersectDot = Paint()
-        ..color =
-            const Color(0xFF287D52).withValues(alpha: 0.62 * gridProgress);
+        ..color = const Color(0xFF287D52)
+            .withValues(alpha: 0.62 * gridProgress);
       for (final pt in <Offset>[
         Offset(w * 0.28, h * 0.28),
         Offset(w * 0.72, h * 0.28),
@@ -907,8 +916,12 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
       final shadowPaint = Paint()
         ..shader = RadialGradient(
           colors: [
-            Colors.black.withValues(alpha: (0.52 * assembleProgress).clamp(0.0, 1.0)),
-            Colors.black.withValues(alpha: (0.20 * assembleProgress).clamp(0.0, 1.0)),
+            Colors.black.withValues(
+              alpha: (0.52 * assembleProgress).clamp(0.0, 1.0),
+            ),
+            Colors.black.withValues(
+              alpha: (0.20 * assembleProgress).clamp(0.0, 1.0),
+            ),
             Colors.transparent,
           ],
           stops: const [0.0, 0.55, 1.0],
@@ -949,23 +962,23 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
       ..addPath(rightPath, Offset.zero);
     if (dotProgress > 0.02) {
       final dotClamped = dotProgress.clamp(0.0, 1.0);
-      final bounceAlpha =
-          (dotClamped * (0.24 + 0.12 * breath)).clamp(0.0, 1.0);
+      final bounceAlpha = (dotClamped * (0.24 + 0.12 * breath)).clamp(0.0, 1.0);
       final bounceRadius = w * (0.25 + 0.04 * breath);
       canvas
         ..save()
         ..clipPath(fullV);
       final bouncePaint = Paint()
-        ..shader = RadialGradient(
-          colors: [
-            const Color(0xFF19E67A).withValues(alpha: bounceAlpha),
-            const Color(0xFF19B86B).withValues(alpha: bounceAlpha * 0.36),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.46, 1.0],
-        ).createShader(
-          Rect.fromCircle(center: bottomTip, radius: bounceRadius),
-        );
+        ..shader =
+            RadialGradient(
+              colors: [
+                const Color(0xFF19E67A).withValues(alpha: bounceAlpha),
+                const Color(0xFF19B86B).withValues(alpha: bounceAlpha * 0.36),
+                Colors.transparent,
+              ],
+              stops: const [0.0, 0.46, 1.0],
+            ).createShader(
+              Rect.fromCircle(center: bottomTip, radius: bounceRadius),
+            );
       canvas.drawCircle(bottomTip, bounceRadius, bouncePaint);
       canvas.restore();
     }
@@ -995,22 +1008,23 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
         Offset(centerDip.dx + 1.5, centerDip.dy + 1),
         Offset(bottomTip.dx + 1.5, bottomTip.dy - 2),
         Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.white.withValues(alpha: bevelAlpha * 0.45),
-              const Color(0xFF6EE7B7)
-                  .withValues(alpha: bevelAlpha * (0.25 + 0.2 * breath)),
-            ],
-          ).createShader(
-            Rect.fromLTRB(
-              centerDip.dx,
-              centerDip.dy,
-              centerDip.dx + 3.0,
-              bottomTip.dy,
-            ),
-          )
+          ..shader =
+              LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.white.withValues(alpha: bevelAlpha * 0.45),
+                  const Color(0xFF6EE7B7)
+                      .withValues(alpha: bevelAlpha * (0.25 + 0.2 * breath)),
+                ],
+              ).createShader(
+                Rect.fromLTRB(
+                  centerDip.dx,
+                  centerDip.dy,
+                  centerDip.dx + 3.0,
+                  bottomTip.dy,
+                ),
+              )
           ..strokeWidth = 0.75,
       );
     }
@@ -1056,8 +1070,9 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
       final settledHaloR =
           11.0 + math.min(1.0, haloProgress * 1.6) * 14.0 + breath * 1.3;
       final settledHaloPaint = Paint()
-        ..color = const Color(0xFF19E67A)
-            .withValues(alpha: ((0.30 + 0.14 * breath) * dotAlpha).clamp(0.0, 1.0))
+        ..color = const Color(
+          0xFF19E67A,
+        ).withValues(alpha: ((0.30 + 0.14 * breath) * dotAlpha).clamp(0.0, 1.0))
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.1;
       canvas.drawCircle(bottomTip, settledHaloR, settledHaloPaint);
@@ -1068,7 +1083,10 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
         final sonarR = 11.0 + sonarP * 38.0;
         final sonarFadeIn = (ambientPulse / 0.12).clamp(0.0, 1.0);
         final sonarOpacity =
-            sonarFadeIn * (1.0 - ambientPulse).clamp(0.0, 1.0) * 0.36 * dotAlpha;
+            sonarFadeIn *
+            (1.0 - ambientPulse).clamp(0.0, 1.0) *
+            0.36 *
+            dotAlpha;
         if (sonarOpacity > 0.01) {
           final sonarPaint = Paint()
             ..color = const Color(0xFF6EE7B7).withValues(alpha: sonarOpacity)
@@ -1082,20 +1100,24 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
       final opticalBloomR = (34.0 + 7.0 * breath) * dotScale;
       if (opticalBloomR > 1.0) {
         final bloomPaint = Paint()
-          ..shader = RadialGradient(
-            colors: [
-              const Color(0xFF86EFAC)
-                  .withValues(alpha: ((0.88 + 0.10 * breath) * dotAlpha).clamp(0.0, 1.0)),
-              const Color(0xFF19E67A)
-                  .withValues(alpha: ((0.64 + 0.14 * breath) * dotAlpha).clamp(0.0, 1.0)),
-              const Color(0xFF19B86B)
-                  .withValues(alpha: ((0.24 + 0.08 * breath) * dotAlpha).clamp(0.0, 1.0)),
-              Colors.transparent,
-            ],
-            stops: const [0.0, 0.22, 0.54, 1.0],
-          ).createShader(
-            Rect.fromCircle(center: bottomTip, radius: opticalBloomR),
-          );
+          ..shader =
+              RadialGradient(
+                colors: [
+                  const Color(0xFF86EFAC).withValues(
+                    alpha: ((0.88 + 0.10 * breath) * dotAlpha).clamp(0.0, 1.0),
+                  ),
+                  const Color(0xFF19E67A).withValues(
+                    alpha: ((0.64 + 0.14 * breath) * dotAlpha).clamp(0.0, 1.0),
+                  ),
+                  const Color(0xFF19B86B).withValues(
+                    alpha: ((0.24 + 0.08 * breath) * dotAlpha).clamp(0.0, 1.0),
+                  ),
+                  Colors.transparent,
+                ],
+                stops: const [0.0, 0.22, 0.54, 1.0],
+              ).createShader(
+                Rect.fromCircle(center: bottomTip, radius: opticalBloomR),
+              );
         canvas.drawCircle(bottomTip, opticalBloomR, bloomPaint);
       }
 
@@ -1154,8 +1176,14 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
       final inner = radius + 2.5;
       final outer = inner + (isCardinal ? 5.2 : 2.6);
       canvas.drawLine(
-        Offset(center.dx + math.cos(a) * inner, center.dy + math.sin(a) * inner),
-        Offset(center.dx + math.cos(a) * outer, center.dy + math.sin(a) * outer),
+        Offset(
+          center.dx + math.cos(a) * inner,
+          center.dy + math.sin(a) * inner,
+        ),
+        Offset(
+          center.dx + math.cos(a) * outer,
+          center.dy + math.sin(a) * outer,
+        ),
         isCardinal ? majorPaint : minorPaint,
       );
     }
@@ -1200,13 +1228,7 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
     }
   }
 
-  void _drawLeaf(
-    Canvas canvas,
-    Offset c,
-    double r,
-    Paint stroke,
-    Paint fill,
-  ) {
+  void _drawLeaf(Canvas canvas, Offset c, double r, Paint stroke, Paint fill) {
     final leaf = Path()
       ..moveTo(c.dx, c.dy - r)
       ..quadraticBezierTo(c.dx + r * 0.85, c.dy - r * 0.1, c.dx, c.dy + r)
@@ -1214,7 +1236,11 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
       ..close();
     canvas.drawPath(leaf, fill);
     canvas.drawPath(leaf, stroke);
-    canvas.drawLine(Offset(c.dx, c.dy - r * 0.7), Offset(c.dx, c.dy + r), stroke);
+    canvas.drawLine(
+      Offset(c.dx, c.dy - r * 0.7),
+      Offset(c.dx, c.dy + r),
+      stroke,
+    );
     canvas.drawLine(
       Offset(c.dx, c.dy),
       Offset(c.dx + r * 0.38, c.dy - r * 0.25),
@@ -1227,13 +1253,7 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
     );
   }
 
-  void _drawSun(
-    Canvas canvas,
-    Offset c,
-    double r,
-    Paint stroke,
-    Paint fill,
-  ) {
+  void _drawSun(Canvas canvas, Offset c, double r, Paint stroke, Paint fill) {
     final core = Paint()
       ..color = stroke.color
       ..style = PaintingStyle.fill;
@@ -1249,13 +1269,7 @@ class _VeroMapsExactLogoPainter extends CustomPainter {
     }
   }
 
-  void _drawStar8(
-    Canvas canvas,
-    Offset c,
-    double r,
-    Paint stroke,
-    Paint fill,
-  ) {
+  void _drawStar8(Canvas canvas, Offset c, double r, Paint stroke, Paint fill) {
     final path = Path();
     const points = 8;
     for (int i = 0; i < points * 2; i++) {

@@ -322,8 +322,8 @@ String _time(DateTime utc) {
 // ------------------------------------------------------------- + menu
 
 const String _soonSpot =
-    'Coming soon: public spots need accounts and photo upload, '
-    'which this version does not have yet.';
+    'You are signed in. Adding spots is coming soon: photo upload is '
+    'not ready yet.';
 const String _soonReport =
     'Coming soon: map error reports are not connected yet.';
 

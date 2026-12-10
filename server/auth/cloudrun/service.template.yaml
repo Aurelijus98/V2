@@ -1,0 +1,63 @@
+# Cloud Run service for the V2 auth server (Ory Kratos + age-gate sidecar).
+# Rendered and applied by deploy.sh; ${...} placeholders are filled there.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: v2-auth
+  labels:
+    cloud.googleapis.com/location: europe-west2
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "2"
+        run.googleapis.com/cloudsql-instances: veromap-508618:europe-west2:veromap
+        run.googleapis.com/cpu-throttling: "${CPU_THROTTLING}"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/container-dependencies: '{"kratos":["age-gate"]}'
+    spec:
+      serviceAccountName: v2-auth-run@veromap-508618.iam.gserviceaccount.com
+      containerConcurrency: 40
+      timeoutSeconds: 60
+      containers:
+        - name: kratos
+          image: ${KRATOS_IMAGE}
+          ports:
+            - name: http1
+              containerPort: 4433 # public API only; admin listens on 127.0.0.1:4434
+          resources:
+            limits: {cpu: "1", memory: 512Mi}
+          startupProbe:
+            httpGet: {path: /health/alive, port: 4433}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
+          env:
+            - {name: SERVE_PUBLIC_BASE_URL, value: "${PUBLIC_URL}/"}
+            - {name: SERVE_PUBLIC_CORS_ALLOWED_ORIGINS, value: '["https://aurelijus98.github.io","${PUBLIC_URL}"]'} # Kratos merges lists by index: keep 2 distinct items
+            - {name: COURIER_SMTP_FROM_ADDRESS, value: "${FROM_ADDRESS}"}
+            - {name: COURIER_SMTP_FROM_NAME, value: VeroMaps}
+            - {name: LOG_LEAK_SENSITIVE_VALUES, value: "false"}
+            - name: DSN
+              valueFrom: {secretKeyRef: {name: v2-kratos-dsn, key: latest}}
+            - name: SECRETS_COOKIE
+              valueFrom: {secretKeyRef: {name: v2-kratos-secrets-cookie, key: latest}}
+            - name: SECRETS_CIPHER
+              valueFrom: {secretKeyRef: {name: v2-kratos-secrets-cipher, key: latest}}
+            - name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS
+              valueFrom: {secretKeyRef: {name: v2-kratos-oidc-providers, key: latest}}
+            - name: COURIER_SMTP_CONNECTION_URI
+              valueFrom: {secretKeyRef: {name: v2-kratos-smtp-uri, key: latest}}
+        - name: age-gate
+          image: ${AGEGATE_IMAGE}
+          env:
+            - {name: MIN_AGE, value: "16"}
+          resources:
+            limits: {cpu: "0.5", memory: 128Mi}
+          startupProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 2
+            failureThreshold: 30

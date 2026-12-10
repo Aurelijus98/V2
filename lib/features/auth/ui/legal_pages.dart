@@ -32,7 +32,7 @@ class LegalPage extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
           children: [
             const Text(
-              'Last updated: 9 December 2026',
+              'Last updated: 10 December 2026',
               style: TextStyle(color: AppColors.textTertiary, fontSize: 13),
             ),
             for (final (heading, body) in sections) ...[
@@ -120,8 +120,10 @@ const List<(String, String)> _privacy = [
   ),
   (
     'Where data is stored',
-    'Account and statistics data is stored in the EU (Google Cloud, '
-        'Netherlands). We do not sell personal data and share it only with '
+    'Account data is stored in Google Cloud in London, United Kingdom (the '
+        'UK has an EU adequacy decision, so GDPR-level protection applies). '
+        'Usage statistics are stored in Google Cloud in the Netherlands (EU). '
+        'We do not sell personal data and share it only with '
         'the services needed to run the app (hosting, e-mail delivery, and '
         'Google if you use Google sign-in).',
   ),

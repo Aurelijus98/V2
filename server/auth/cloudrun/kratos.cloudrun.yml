@@ -1,0 +1,69 @@
+# Production overrides for Cloud Run (merged on top of ../kratos.yml with a second -c).
+# Secrets (DSN, cookie/cipher secrets, Google provider, SMTP URI) come from Secret Manager
+# as env vars; see deploy.sh. Lists here REPLACE the lists in kratos.yml.
+serve:
+  public:
+    port: 4433
+  admin:
+    # Admin API listens only inside the container; Cloud Run exposes just the public port.
+    host: 127.0.0.1
+    port: 4434
+
+log:
+  level: info
+  format: json
+  leak_sensitive_values: false
+
+selfservice:
+  default_browser_return_url: https://aurelijus98.github.io/V2/
+  # NOTE: Kratos merges config lists by index, so keep the same number of items as kratos.yml.
+  allowed_return_urls:
+    - https://aurelijus98.github.io/V2/
+    - https://aurelijus98.github.io/
+
+  methods:
+    password:
+      config:
+        haveibeenpwned_enabled: true
+    passkey:
+      enabled: false # postponed (owner decision 2026-12-09)
+
+  flows:
+    error:
+      ui_url: https://aurelijus98.github.io/V2/
+    settings:
+      ui_url: https://aurelijus98.github.io/V2/
+    logout:
+      after:
+        default_browser_return_url: https://aurelijus98.github.io/V2/
+    login:
+      ui_url: https://aurelijus98.github.io/V2/
+      after:
+        default_browser_return_url: https://aurelijus98.github.io/V2/
+    registration:
+      ui_url: https://aurelijus98.github.io/V2/
+      after:
+        default_browser_return_url: https://aurelijus98.github.io/V2/
+        # The age gate runs as a sidecar in the same Cloud Run instance (localhost only).
+        password:
+          hooks:
+            - &age_gate
+              hook: web_hook
+              config:
+                url: http://127.0.0.1:8080/registration
+                method: POST
+                body: file:///etc/config/kratos/age-gate.jsonnet
+                can_interrupt: true
+            - hook: session
+        code:
+          hooks:
+            - *age_gate
+            - hook: session
+        oidc:
+          hooks:
+            - *age_gate
+            - hook: session
+    verification:
+      ui_url: https://aurelijus98.github.io/V2/
+    recovery:
+      ui_url: https://aurelijus98.github.io/V2/

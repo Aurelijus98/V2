@@ -17,7 +17,7 @@ abstract final class AuthConfig {
   static const bool webSignIn = bool.fromEnvironment('AUTH_WEB');
 
   /// Version of the Terms/Privacy text the user agrees to (stored on the identity).
-  static const String termsVersion = '2026-12-09';
+  static const String termsVersion = '2026-12-10';
 
   static const int minimumAge = 16;
 }
