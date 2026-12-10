@@ -41,6 +41,9 @@ class MyPlace {
     required this.updatedAt,
     this.name,
     this.icon = PinIcon.pin,
+    this.level,
+    this.spot,
+    this.note,
   });
 
   final String id;
@@ -51,6 +54,15 @@ class MyPlace {
   final PinIcon icon;
   final GeoPoint point;
 
+  /// Optional parking floor/level (e.g. `B2`, `G`, `P1`, `Roof`).
+  final String? level;
+
+  /// Optional parking spot, bay, or zone (e.g. `A-14`, `Blue zone`).
+  final String? spot;
+
+  /// Optional free-text parking note (e.g. `Near elevator, pillar 7`).
+  final String? note;
+
   /// When it was made and last changed (UTC); a future sync to the V2
   /// server keeps the newer [updatedAt].
   final DateTime createdAt;
@@ -58,6 +70,24 @@ class MyPlace {
 
   /// When it was saved, for the lists.
   DateTime get savedAt => createdAt;
+
+  /// Compact one-line summary of parking details (`Level B2 · Spot A-14 · ...`).
+  String? get parkingSummary {
+    final parts = <String>[
+      if (level != null) 'Level $level',
+      if (spot != null) 'Spot $spot',
+      ?note,
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  /// Short caption rendered beneath the marker on the map.
+  String? get mapBadgeLabel {
+    if (kind == MyPlaceKind.pin) return name;
+    final shortParts = <String>[?level, ?spot];
+    if (shortParts.isNotEmpty) return shortParts.join(' · ');
+    return name ?? note;
+  }
 
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
@@ -68,24 +98,42 @@ class MyPlace {
     'updatedAt': updatedAt.toUtc().toIso8601String(),
     if (name != null) 'name': name,
     if (icon != PinIcon.pin) 'icon': icon.name,
+    if (level != null) 'level': level,
+    if (spot != null) 'spot': spot,
+    if (note != null) 'note': note,
   };
 
-  static String? _cleanName(String? raw) {
+  static String? _cleanText(String? raw) {
     if (raw == null) return null;
     final trimmed = raw.trim();
     return trimmed.isEmpty ? null : trimmed;
   }
 
-  MyPlace renamed(String? next) => edited(name: next, icon: icon);
+  MyPlace renamed(String? next) => edited(
+    name: next,
+    icon: icon,
+    level: level,
+    spot: spot,
+    note: note,
+  );
 
-  MyPlace edited({String? name, PinIcon? icon}) => MyPlace(
+  MyPlace edited({
+    String? name,
+    PinIcon? icon,
+    String? level,
+    String? spot,
+    String? note,
+  }) => MyPlace(
     id: id,
     kind: kind,
     point: point,
     createdAt: createdAt,
     updatedAt: DateTime.now().toUtc(),
-    name: _cleanName(name),
+    name: _cleanText(name),
     icon: icon ?? this.icon,
+    level: _cleanText(level),
+    spot: _cleanText(spot),
+    note: _cleanText(note),
   );
 
   /// The title shown in lists.
@@ -112,7 +160,12 @@ class MyPlace {
       point: GeoPoint(lat.toDouble(), lng.toDouble()),
       createdAt: created,
       updatedAt: DateTime.tryParse('${json['updatedAt'] ?? ''}') ?? created,
-      name: json['name'] is String ? _cleanName(json['name'] as String) : null,
+      name: json['name'] is String ? _cleanText(json['name'] as String) : null,
+      level: json['level'] is String
+          ? _cleanText(json['level'] as String)
+          : null,
+      spot: json['spot'] is String ? _cleanText(json['spot'] as String) : null,
+      note: json['note'] is String ? _cleanText(json['note'] as String) : null,
     );
   }
 }
@@ -225,16 +278,44 @@ abstract final class MyPlaces {
     return _save(<MyPlace>[?car, ...kept]).then((_) => pin);
   }
 
-  static Future<MyPlace> parkCar(GeoPoint point) {
+  static Future<MyPlace> parkCar(
+    GeoPoint point, {
+    String? name,
+    String? level,
+    String? spot,
+    String? note,
+  }) {
     final now = DateTime.now().toUtc();
     final car = MyPlace(
       id: newPlaceId(),
       kind: MyPlaceKind.car,
       point: point,
+      name: MyPlace._cleanText(name),
+      level: MyPlace._cleanText(level),
+      spot: MyPlace._cleanText(spot),
+      note: MyPlace._cleanText(note),
       createdAt: now,
       updatedAt: now,
     );
     return _save(<MyPlace>[car, ...pins]).then((_) => car);
+  }
+
+  static Future<MyPlace?> updateCar({
+    String? name,
+    String? level,
+    String? spot,
+    String? note,
+  }) async {
+    final current = car;
+    if (current == null) return null;
+    final next = current.edited(
+      name: name,
+      level: level,
+      spot: spot,
+      note: note,
+    );
+    await _save(<MyPlace>[next, ...pins]);
+    return next;
   }
 
   static Future<void> clearCar() => _save(pins);
@@ -250,7 +331,15 @@ abstract final class MyPlaces {
     PinIcon? icon,
   }) => _save([
     for (final p in places.value)
-      p.id == id ? p.edited(name: name, icon: icon) : p,
+      p.id == id
+          ? p.edited(
+              name: name,
+              icon: icon,
+              level: p.level,
+              spot: p.spot,
+              note: p.note,
+            )
+          : p,
   ]);
 
   static Future<void> remove(String id) =>
@@ -278,7 +367,7 @@ abstract final class MyPlaces {
           'id': p.id,
           'kind': p.kind.name,
           'icon': p.icon.name,
-          'title': p.name ?? '',
+          'title': p.mapBadgeLabel ?? '',
           'lat': p.point.latitude,
           'lng': p.point.longitude,
         },

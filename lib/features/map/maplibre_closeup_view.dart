@@ -1194,7 +1194,7 @@ class _SearchPinLayer extends StatelessWidget {
                     key: ValueKey<String>(place.id),
                     car: place.kind == MyPlaceKind.car,
                     icon: place.icon,
-                    title: place.name,
+                    title: place.mapBadgeLabel,
                   ),
                 ),
               if (pin != null)

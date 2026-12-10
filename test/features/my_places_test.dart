@@ -56,6 +56,35 @@ void main() {
     expect(parsed.name, 'Old Pin');
   });
 
+  test('parked car level, spot, and note persist and format cleanly', () async {
+    await MyPlaces.load();
+    final car = await MyPlaces.parkCar(
+      const GeoPoint(54.6872, 25.2797),
+      level: 'B2',
+      spot: '  A-14  ',
+      note: '  Near north elevator  ',
+    );
+    expect(car.level, 'B2');
+    expect(car.spot, 'A-14');
+    expect(car.note, 'Near north elevator');
+    expect(car.parkingSummary, 'Level B2 · Spot A-14 · Near north elevator');
+    expect(car.mapBadgeLabel, 'B2 · A-14');
+
+    MyPlaces.resetForTest();
+    await MyPlaces.load();
+    final reloaded = MyPlaces.car;
+    expect(reloaded, isNotNull);
+    expect(reloaded!.level, 'B2');
+    expect(reloaded.spot, 'A-14');
+    expect(reloaded.note, 'Near north elevator');
+
+    await MyPlaces.updateCar(level: 'Roof', spot: '', note: 'Blue exit');
+    expect(MyPlaces.car!.level, 'Roof');
+    expect(MyPlaces.car!.spot, isNull);
+    expect(MyPlaces.car!.note, 'Blue exit');
+    expect(MyPlaces.car!.mapBadgeLabel, 'Roof');
+  });
+
   test('broken storage starts empty instead of failing', () async {
     SharedPreferences.setMockInitialValues(<String, Object>{
       LocalPinsRepository.storageKey: '{not json',

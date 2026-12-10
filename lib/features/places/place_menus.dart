@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
@@ -12,9 +11,10 @@ import '../../core/geo/geo_point.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/aurora_snack.dart';
 import '../../core/ui/swipe_dismiss_sheet.dart';
-import '../timeline/timeline_controller.dart';
+import '../map/gps/location_service.dart';
 import '../map/widgets/attribution_button.dart';
 import '../search/search_pin.dart';
+import '../timeline/timeline_controller.dart';
 import 'my_places.dart';
 import 'pin_icons.dart';
 import '../auth/state/auth_controller.dart';
@@ -209,18 +209,21 @@ class _Badge extends StatelessWidget {
   }
 }
 
-/// A sheet's body: handle, title, the children, and a Cancel button.
+/// A sheet's body: handle, title, the children, an optional pinned
+/// [primaryAction], and a Cancel button.
 class MenuSheet extends StatelessWidget {
   const MenuSheet({
     super.key,
     required this.title,
     required this.children,
+    this.primaryAction,
     this.cancelLabel = 'Cancel',
     this.scrollable = false,
   });
 
   final String title;
   final List<Widget> children;
+  final Widget? primaryAction;
   final String cancelLabel;
   final bool scrollable;
 
@@ -231,7 +234,12 @@ class MenuSheet extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,
     );
-    final maxList = MediaQuery.sizeOf(context).height * 0.55;
+    final media = MediaQuery.of(context);
+    final available = media.size.height - media.viewInsets.bottom;
+    final sidePanel = SidePanelScope.of(context);
+    final maxList = sidePanel
+        ? (available - 210).clamp(240.0, 720.0)
+        : (available * 0.50).clamp(160.0, 440.0);
     return SheetCard(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -261,7 +269,12 @@ class MenuSheet extends StatelessWidget {
               )
             else
               body,
-            const SizedBox(height: 4),
+            if (primaryAction != null) ...[
+              const SizedBox(height: 12),
+              primaryAction!,
+              const SizedBox(height: 8),
+            ] else
+              const SizedBox(height: 4),
             SizedBox(
               height: 44,
               child: TextButton(
@@ -413,11 +426,13 @@ Future<void> showAddMenu(BuildContext context, WidgetRef ref) {
             color: MenuColors.car,
             title: 'Park Car',
             subtitle: car == null
-                ? 'Save where you parked'
-                : 'Saved ${_time(car.savedAt)} · tap for options',
+                ? 'Save where you parked with floor & notes'
+                : (car.parkingSummary != null
+                      ? '${car.parkingSummary} · ${_time(car.savedAt)}'
+                      : 'Saved ${_time(car.savedAt)} · tap for options'),
             onTap: () => then(
               () => car == null
-                  ? unawaited(parkCar(messenger))
+                  ? unawaited(showParkCarSheet(messenger, ref))
                   : unawaited(showCarSheet(messenger, ref)),
             ),
           ),
@@ -442,53 +457,667 @@ Future<void> showAddMenu(BuildContext context, WidgetRef ref) {
   );
 }
 
-/// Saves the car at the device's position, or at the map centre when the
-/// position cannot be had (permission denied, no GPS, timeout).
-Future<void> parkCar(BuildContext context) async {
-  GeoPoint? at;
-  var fromGps = false;
-  try {
-    if (await Geolocator.isLocationServiceEnabled()) {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.always ||
-          permission == LocationPermission.whileInUse) {
-        final pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.best,
-          ),
-        ).timeout(const Duration(seconds: 12));
-        at = GeoPoint(pos.latitude, pos.longitude);
-        fromGps = true;
-      }
-    }
-  } catch (_) {
-    // Falls back to the map centre below.
-  }
-  at ??= MapCenter.value.value;
-  if (!context.mounted) return;
-  if (at == null) {
-    AuroraSnack.show(
-      context,
-      'Could not save: no position and no map view yet.',
-      icon: LucideIcons.circleAlert,
-    );
-    return;
-  }
-  await MyPlaces.parkCar(at);
-  if (!context.mounted) return;
-  AuroraSnack.show(
+/// Opens the fast `Park Car` sheet to save (or edit) where the car is parked:
+/// quick one-tap level/floor chips, spot/zone, and a short landmark note.
+/// Resolves GPS in the background while keeping the map centre ready right away
+/// (essential for underground garages where GPS has no fix).
+Future<MyPlace?> showParkCarSheet(
+  BuildContext context,
+  WidgetRef ref, {
+  MyPlace? existing,
+}) {
+  final outer = context;
+  return showAuroraSheet<MyPlace>(
     context,
-    fromGps
-        ? 'Car parked at your position.'
-        : 'Location unavailable: car saved at the map centre.',
-    icon: LucideIcons.car,
-  );
+    builder: (sheet) => _ParkCarSheet(existing: existing),
+  ).then((saved) {
+    if (saved != null && outer.mounted) {
+      final info = saved.parkingSummary;
+      AuroraSnack.show(
+        outer,
+        existing != null
+            ? (info != null ? 'Updated: $info' : 'Parking info updated.')
+            : (info != null ? 'Car parked · $info' : 'Car parked.'),
+        icon: LucideIcons.car,
+      );
+    }
+    return saved;
+  });
 }
 
-/// Parked car options: show it, park here again, clear it.
+class _ParkCarSheet extends ConsumerStatefulWidget {
+  const _ParkCarSheet({this.existing});
+
+  final MyPlace? existing;
+
+  @override
+  ConsumerState<_ParkCarSheet> createState() => _ParkCarSheetState();
+}
+
+class _ParkCarSheetState extends ConsumerState<_ParkCarSheet> {
+  static const List<String> _levelsRow1 = ['B3', 'B2', 'B1', 'G'];
+  static const List<String> _levelsRow2 = ['P1', 'P2', 'P3', 'Roof'];
+
+  late final TextEditingController _spot = TextEditingController(
+    text: widget.existing?.spot ?? '',
+  );
+  late final TextEditingController _note = TextEditingController(
+    text: widget.existing?.note ?? '',
+  );
+  final FocusNode _spotFocus = FocusNode();
+  final FocusNode _noteFocus = FocusNode();
+
+  late String? _level = widget.existing?.level;
+  GeoPoint? _gpsPoint;
+  bool _locatingGps = false;
+  bool _gpsFailed = false;
+  bool _useMapCenter = false;
+  bool _userPickedSource = false;
+  bool _saving = false;
+
+  bool get _isEdit => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _spot.addListener(_refresh);
+    _note.addListener(_refresh);
+    _spotFocus.addListener(_refresh);
+    _noteFocus.addListener(_refresh);
+    if (!_isEdit) {
+      final live = ref.read(locationServiceProvider).location?.position;
+      if (live != null) {
+        _gpsPoint = live;
+      } else {
+        unawaited(_resolveGps());
+      }
+    }
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _resolveGps() async {
+    setState(() {
+      _locatingGps = true;
+      _gpsFailed = false;
+    });
+    try {
+      final fix = await ref
+          .read(locationSourceProvider)
+          .current()
+          .timeout(const Duration(seconds: 6));
+      if (!mounted) return;
+      setState(() {
+        _gpsPoint = fix.position;
+        _locatingGps = false;
+        if (!_userPickedSource) _useMapCenter = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _locatingGps = false;
+        _gpsFailed = true;
+        if (!_userPickedSource) _useMapCenter = true;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _spot
+      ..removeListener(_refresh)
+      ..dispose();
+    _note
+      ..removeListener(_refresh)
+      ..dispose();
+    _spotFocus
+      ..removeListener(_refresh)
+      ..dispose();
+    _noteFocus
+      ..removeListener(_refresh)
+      ..dispose();
+    super.dispose();
+  }
+
+  GeoPoint? get _activePoint {
+    if (_isEdit) return widget.existing!.point;
+    if (_useMapCenter) return MapCenter.value.value ?? _gpsPoint;
+    return _gpsPoint ?? MapCenter.value.value;
+  }
+
+  bool get _usingGps => !_isEdit && !_useMapCenter && _gpsPoint != null;
+
+  String get _previewSummary {
+    final parts = <String>[
+      if (_level != null) 'Level $_level',
+      if (_spot.text.trim().isNotEmpty) 'Spot ${_spot.text.trim()}',
+      if (_note.text.trim().isNotEmpty) _note.text.trim(),
+    ];
+    return parts.isEmpty ? 'Parked car' : parts.join(' · ');
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final at = _activePoint;
+    if (!_isEdit && at == null) {
+      AuroraSnack.show(
+        context,
+        'Could not save: no position and no map view yet.',
+        icon: LucideIcons.circleAlert,
+      );
+      return;
+    }
+    setState(() => _saving = true);
+    final MyPlace? saved;
+    if (_isEdit) {
+      saved = await MyPlaces.updateCar(
+        name: widget.existing!.name,
+        level: _level,
+        spot: _spot.text,
+        note: _note.text,
+      );
+    } else {
+      saved = await MyPlaces.parkCar(
+        at!,
+        level: _level,
+        spot: _spot.text,
+        note: _note.text,
+      );
+    }
+    if (mounted) Navigator.of(context).pop(saved);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final point = _activePoint;
+    final sourceLabel = _isEdit
+        ? 'Saved ${_time(widget.existing!.savedAt)}'
+        : (_usingGps
+              ? 'Your GPS'
+              : (_locatingGps ? 'Locating GPS · map centre ready' : 'Map centre'));
+
+    return MenuSheet(
+      title: _isEdit ? 'Edit parking info' : 'Park Car',
+      scrollable: true,
+      primaryAction: SizedBox(
+        height: 44,
+        child: FilledButton(
+          key: const Key('car-save-button'),
+          style: FilledButton.styleFrom(
+            backgroundColor: MenuColors.coords,
+            foregroundColor: const Color(0xFF05140C),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed: _saving ? null : _save,
+          child: Text(
+            _isEdit ? 'Save changes' : 'Save parked car',
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ),
+      children: [
+        // Live preview card: car badge + live floor/spot/note summary + coords.
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppColors.neutralRaised,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: MenuColors.hairline,
+              width: 1,
+              strokeAlign: BorderSide.strokeAlignInside,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1A2433),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: const Color(0x4D3D8BFF),
+                    width: 1,
+                    strokeAlign: BorderSide.strokeAlignInside,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: const Icon(
+                  LucideIcons.car,
+                  size: 19,
+                  color: Color(0xFF60A5FA),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _previewSummary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.1,
+                        color: MenuColors.title,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      point != null
+                          ? '${formatCoordinates(point)} · $sourceLabel'
+                          : sourceLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: MenuColors.subtitle,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (!_isEdit) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _SourcePill(
+                  pillKey: const Key('car-source-gps'),
+                  icon: LucideIcons.locateFixed,
+                  label: _locatingGps
+                      ? 'Locating GPS…'
+                      : (_gpsFailed ? 'GPS unavailable' : 'My GPS'),
+                  selected: !_useMapCenter && !_gpsFailed,
+                  disabled: _gpsFailed,
+                  onTap: () {
+                    if (!kIsWeb) HapticFeedback.selectionClick();
+                    setState(() {
+                      _userPickedSource = true;
+                      _useMapCenter = false;
+                    });
+                    if (_gpsPoint == null && !_locatingGps) {
+                      unawaited(_resolveGps());
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _SourcePill(
+                  pillKey: const Key('car-source-center'),
+                  icon: LucideIcons.mapPin,
+                  label: 'Map centre',
+                  selected: _useMapCenter || _gpsFailed,
+                  disabled: false,
+                  onTap: () {
+                    if (!kIsWeb) HapticFeedback.selectionClick();
+                    setState(() {
+                      _userPickedSource = true;
+                      _useMapCenter = true;
+                    });
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 14),
+        const Padding(
+          padding: EdgeInsets.only(left: 2, bottom: 6),
+          child: Text(
+            'LEVEL / FLOOR',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.7,
+              color: MenuColors.subtitle,
+            ),
+          ),
+        ),
+        for (final row in const [_levelsRow1, _levelsRow2]) ...[
+          Row(
+            children: [
+              for (var i = 0; i < row.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                Expanded(
+                  child: _LevelChip(
+                    label: row[i],
+                    selected: _level == row[i],
+                    onTap: () {
+                      if (!kIsWeb) HapticFeedback.selectionClick();
+                      setState(() {
+                        _level = _level == row[i] ? null : row[i];
+                      });
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (row == _levelsRow1) const SizedBox(height: 6),
+        ],
+        const SizedBox(height: 14),
+        const Padding(
+          padding: EdgeInsets.only(left: 2, bottom: 6),
+          child: Text(
+            'SPOT / ZONE',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.7,
+              color: MenuColors.subtitle,
+            ),
+          ),
+        ),
+        _InsetTextField(
+          fieldKey: const Key('car-spot-field'),
+          controller: _spot,
+          focusNode: _spotFocus,
+          hintText: 'e.g. A-14, Blue zone, Pillar 7',
+          maxLength: 24,
+          textInputAction: TextInputAction.next,
+          onSubmitted: (_) => _noteFocus.requestFocus(),
+        ),
+        const SizedBox(height: 14),
+        const Padding(
+          padding: EdgeInsets.only(left: 2, bottom: 6),
+          child: Text(
+            'NOTE',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.7,
+              color: MenuColors.subtitle,
+            ),
+          ),
+        ),
+        _InsetTextField(
+          fieldKey: const Key('car-note-field'),
+          controller: _note,
+          focusNode: _noteFocus,
+          hintText: 'Landmark, elevator, entrance, meter…',
+          maxLength: 80,
+          maxLines: 2,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => unawaited(_save()),
+        ),
+      ],
+    );
+  }
+}
+
+class _SourcePill extends StatefulWidget {
+  const _SourcePill({
+    required this.pillKey,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.disabled,
+    required this.onTap,
+  });
+
+  final Key pillKey;
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool disabled;
+  final VoidCallback onTap;
+
+  @override
+  State<_SourcePill> createState() => _SourcePillState();
+}
+
+class _SourcePillState extends State<_SourcePill> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    final disabled = widget.disabled;
+    return MouseRegion(
+      cursor: disabled ? SystemMouseCursors.basic : SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        key: widget.pillKey,
+        behavior: HitTestBehavior.opaque,
+        onTap: disabled ? null : widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 130),
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: selected
+                ? const Color(0xFF1E2621)
+                : (_hover && !disabled
+                      ? AppColors.neutralRaised
+                      : AppColors.neutralField),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected
+                  ? const Color(0x591FC774)
+                  : const Color(0x14FFFFFF),
+              width: 1,
+              strokeAlign: BorderSide.strokeAlignInside,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                widget.icon,
+                size: 14,
+                color: selected
+                    ? MenuColors.coords
+                    : (disabled
+                          ? const Color(0xFF5E5E5C)
+                          : const Color(0xFFB8B8B6)),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected
+                        ? const Color(0xFFD8F7E6)
+                        : (disabled
+                              ? const Color(0xFF6B6B69)
+                              : MenuColors.subtitle),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LevelChip extends StatefulWidget {
+  const _LevelChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_LevelChip> createState() => _LevelChipState();
+}
+
+class _LevelChipState extends State<_LevelChip> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Level ${widget.label}',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          key: Key('car-level-${widget.label}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 130),
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: selected
+                  ? const Color(0xFF1E2621)
+                  : (_hover ? AppColors.neutralRaised : AppColors.neutralField),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: selected
+                    ? const Color(0x591FC774)
+                    : (_hover
+                          ? const Color(0x26FFFFFF)
+                          : const Color(0x14FFFFFF)),
+                width: 1,
+                strokeAlign: BorderSide.strokeAlignInside,
+              ),
+            ),
+            child: Text(
+              widget.label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? MenuColors.coords : const Color(0xFFD4D4D2),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InsetTextField extends StatelessWidget {
+  const _InsetTextField({
+    required this.fieldKey,
+    required this.controller,
+    required this.focusNode,
+    required this.hintText,
+    required this.maxLength,
+    this.maxLines = 1,
+    this.textInputAction = TextInputAction.done,
+    this.onSubmitted,
+  });
+
+  final Key fieldKey;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String hintText;
+  final int maxLength;
+  final int maxLines;
+  final TextInputAction textInputAction;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    final focused = focusNode.hasFocus;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      constraints: BoxConstraints(minHeight: maxLines > 1 ? 54 : 42),
+      decoration: BoxDecoration(
+        color: focused ? AppColors.neutralRaised : AppColors.neutralField,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: focused
+              ? MenuColors.coords.withValues(alpha: 0.62)
+              : const Color(0x18FFFFFF),
+          width: 1,
+          strokeAlign: BorderSide.strokeAlignInside,
+        ),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        12,
+        maxLines > 1 ? 9 : 0,
+        6,
+        maxLines > 1 ? 9 : 0,
+      ),
+      alignment: Alignment.center,
+      child: Row(
+        crossAxisAlignment: maxLines > 1
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: TextField(
+              key: fieldKey,
+              controller: controller,
+              focusNode: focusNode,
+              maxLength: maxLength,
+              maxLines: maxLines,
+              minLines: 1,
+              textInputAction: textInputAction,
+              onSubmitted: onSubmitted,
+              style: const TextStyle(
+                color: MenuColors.title,
+                fontSize: 13.5,
+                height: 1.3,
+                fontWeight: FontWeight.w500,
+              ),
+              cursorColor: MenuColors.coords,
+              decoration: InputDecoration.collapsed(
+                hintText: hintText,
+                hintStyle: const TextStyle(
+                  color: Color(0xFF757573),
+                  fontSize: 13.5,
+                ),
+              ).copyWith(counterText: ''),
+            ),
+          ),
+          if (controller.text.isNotEmpty)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: controller.clear,
+              child: const SizedBox(
+                width: 28,
+                height: 28,
+                child: Center(
+                  child: Icon(
+                    LucideIcons.x,
+                    size: 15,
+                    color: MenuColors.subtitle,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Parked car options: summary card with floor/spot/note, show it, edit info,
+/// park here again, or clear it.
 Future<void> showCarSheet(BuildContext context, WidgetRef ref) {
   final outer = context;
   return showAuroraSheet<void>(
@@ -502,22 +1131,34 @@ Future<void> showCarSheet(BuildContext context, WidgetRef ref) {
 
       return MenuSheet(
         title: 'Parked car',
+        scrollable: true,
         children: [
-          if (car != null)
+          if (car != null) ...[
+            _CarInfoCard(car: car),
+            const SizedBox(height: 10),
             MenuTile(
               icon: LucideIcons.navigation,
               color: MenuColors.car,
               title: 'Show my car',
-              subtitle:
-                  '${formatCoordinates(car.point)} · ${_time(car.savedAt)}',
+              subtitle: formatCoordinates(car.point),
               onTap: () => then(() => flyToPlace(ref, car)),
             ),
+            MenuTile(
+              icon: LucideIcons.pencil,
+              color: MenuColors.car,
+              title: 'Edit parking info',
+              subtitle: car.parkingSummary ?? 'Add floor, spot or note',
+              onTap: () => then(
+                () => unawaited(showParkCarSheet(outer, ref, existing: car)),
+              ),
+            ),
+          ],
           MenuTile(
             icon: LucideIcons.squareParking,
             color: MenuColors.coords,
             title: 'Park here again',
-            subtitle: 'Replace it with your position now',
-            onTap: () => then(() => unawaited(parkCar(outer))),
+            subtitle: 'Replace with a new spot and note',
+            onTap: () => then(() => unawaited(showParkCarSheet(outer, ref))),
           ),
           MenuTile(
             icon: LucideIcons.trash2,
@@ -533,6 +1174,140 @@ Future<void> showCarSheet(BuildContext context, WidgetRef ref) {
       );
     },
   );
+}
+
+class _CarInfoCard extends StatelessWidget {
+  const _CarInfoCard({required this.car});
+
+  final MyPlace car;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasTags = car.level != null || car.spot != null;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.neutralRaised,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: MenuColors.hairline,
+          width: 1,
+          strokeAlign: BorderSide.strokeAlignInside,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1A2433),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0x4D3D8BFF),
+                    width: 1,
+                    strokeAlign: BorderSide.strokeAlignInside,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: const Icon(
+                  LucideIcons.car,
+                  size: 18,
+                  color: Color(0xFF60A5FA),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      car.title,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: MenuColors.title,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Saved ${_time(car.savedAt)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: MenuColors.subtitle,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (hasTags) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (car.level != null) _InfoChip(label: 'Level ${car.level}'),
+                if (car.spot != null) _InfoChip(label: 'Spot ${car.spot}'),
+              ],
+            ),
+          ],
+          if (car.note != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              car.note!,
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.35,
+                color: Color(0xFFE0E0DE),
+              ),
+            ),
+          ] else if (!hasTags) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'No floor or note added yet.',
+              style: TextStyle(fontSize: 12.5, color: MenuColors.subtitle),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _InfoChip extends StatelessWidget {
+  const _InfoChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E2621),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(
+          color: const Color(0x471FC774),
+          width: 1,
+          strokeAlign: BorderSide.strokeAlignInside,
+        ),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFFD8F7E6),
+        ),
+      ),
+    );
+  }
 }
 
 void flyToPlace(WidgetRef ref, MyPlace place) {
@@ -683,8 +1458,10 @@ Future<void> showMyPins(BuildContext context, WidgetRef ref) {
                     ? MenuColors.car
                     : MenuColors.pin,
                 title: place.title,
-                subtitle:
-                    '${formatCoordinates(place.point)}\n${_time(place.savedAt)}',
+                subtitle: place.kind == MyPlaceKind.car &&
+                        place.parkingSummary != null
+                    ? '${place.parkingSummary}\n${_time(place.savedAt)}'
+                    : '${formatCoordinates(place.point)}\n${_time(place.savedAt)}',
                 onTap: () {
                   Navigator.of(sheet).pop();
                   flyToPlace(ref, place);
@@ -699,35 +1476,26 @@ Future<void> showMyPins(BuildContext context, WidgetRef ref) {
                   onSelected: (action) {
                     if (action == 'edit') {
                       unawaited(
-                        showPinEditorSheet(
-                          outer,
-                          point: place.point,
-                          existing: place,
-                        ),
+                        place.kind == MyPlaceKind.car
+                            ? showParkCarSheet(outer, ref, existing: place)
+                            : showPinEditorSheet(
+                                outer,
+                                point: place.point,
+                                existing: place,
+                              ),
                       );
-                    } else if (action == 'rename') {
-                      unawaited(_rename(outer, place));
                     } else if (action == 'delete') {
                       unawaited(MyPlaces.remove(place.id));
                     }
                   },
                   itemBuilder: (_) => [
-                    if (place.kind == MyPlaceKind.pin)
-                      const PopupMenuItem(
-                        value: 'edit',
-                        child: Text(
-                          'Edit',
-                          style: TextStyle(color: MenuColors.title),
-                        ),
-                      )
-                    else
-                      const PopupMenuItem(
-                        value: 'rename',
-                        child: Text(
-                          'Rename',
-                          style: TextStyle(color: MenuColors.title),
-                        ),
+                    PopupMenuItem(
+                      value: 'edit',
+                      child: Text(
+                        place.kind == MyPlaceKind.car ? 'Edit info' : 'Edit',
+                        style: const TextStyle(color: MenuColors.title),
                       ),
+                    ),
                     const PopupMenuItem(
                       value: 'delete',
                       child: Text(
@@ -832,6 +1600,24 @@ class _PinEditorSheetState extends State<_PinEditorSheet> {
     return MenuSheet(
       title: _isEdit ? 'Edit pin' : 'New pin',
       scrollable: true,
+      primaryAction: SizedBox(
+        height: 44,
+        child: FilledButton(
+          key: const Key('pin-save-button'),
+          style: FilledButton.styleFrom(
+            backgroundColor: MenuColors.coords,
+            foregroundColor: const Color(0xFF05140C),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed: _saving ? null : _save,
+          child: Text(
+            _isEdit ? 'Save changes' : 'Save pin',
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ),
       children: [
         // Live preview card: selected icon badge + live title + exact coords.
         Container(
@@ -1004,29 +1790,6 @@ class _PinEditorSheetState extends State<_PinEditorSheet> {
           ),
           if (row == row1) const SizedBox(height: 6),
         ],
-        const SizedBox(height: 14),
-        SizedBox(
-          height: 44,
-          child: FilledButton(
-            key: const Key('pin-save-button'),
-            style: FilledButton.styleFrom(
-              backgroundColor: MenuColors.coords,
-              foregroundColor: const Color(0xFF05140C),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            onPressed: _saving ? null : _save,
-            child: Text(
-              _isEdit ? 'Save changes' : 'Save pin',
-              style: const TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
       ],
     );
   }
@@ -1113,63 +1876,6 @@ class _PinIconCellState extends State<_PinIconCell> {
       ),
     );
   }
-}
-
-Future<void> _rename(BuildContext context, MyPlace place) {
-  final controller = TextEditingController(text: place.name ?? '');
-  return showAuroraSheet<void>(
-    context,
-    builder: (sheet) {
-      void save() {
-        unawaited(MyPlaces.rename(place.id, controller.text));
-        Navigator.of(sheet).pop();
-      }
-
-      return MenuSheet(
-        title: 'Rename',
-        children: [
-          TextField(
-            controller: controller,
-            autofocus: true,
-            maxLength: 40,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => save(),
-            style: const TextStyle(color: MenuColors.title, fontSize: 15),
-            cursorColor: MenuColors.coords,
-            decoration: InputDecoration(
-              hintText: place.title,
-              hintStyle: const TextStyle(color: Color(0x99D5DCE6)),
-              counterStyle: const TextStyle(color: MenuColors.subtitle),
-              filled: true,
-              fillColor: const Color(0x14FFFFFF),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          SizedBox(
-            height: 48,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: MenuColors.coords,
-                foregroundColor: const Color(0xFF05140C),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-              ),
-              onPressed: save,
-              child: const Text(
-                'Save',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ),
-        ],
-      );
-    },
-  ).whenComplete(controller.dispose);
 }
 
 // ------------------------------------------------------- map tool overlay
