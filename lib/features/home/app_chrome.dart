@@ -15,6 +15,7 @@ import '../../core/ui/layout.dart';
 import '../auth/state/auth_controller.dart';
 import '../auth/ui/account_button.dart';
 import '../map/gps/my_location_button.dart';
+import '../map/web/aurora_web.dart';
 import '../map/widgets/attribution_button.dart';
 import '../places/place_menus.dart';
 import '../search/search_bar.dart';
@@ -175,6 +176,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
   );
 
   Timer? _hideTimer;
+  void Function()? _cancelMapDown;
   final FocusScopeNode _scope = FocusScopeNode(debugLabel: 'sidebar');
 
   bool get _pinned => SidebarPin.pinned.value;
@@ -186,11 +188,17 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
     SidebarPin.pinned.addListener(_changed);
     HardwareKeyboard.instance.addHandler(_key);
     _scope.addListener(_focusChanged);
+    // Web: the street map is an HTML element outside Flutter's gesture tree,
+    // so tapping the map outside the overlay must still fold the sidebar.
+    _cancelMapDown = listenMapPointerDown(() {
+      if (mounted && _out && !_pinned) _close();
+    });
   }
 
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _cancelMapDown?.call();
     SidebarPin.pinned.removeListener(_changed);
     HardwareKeyboard.instance.removeHandler(_key);
     _scope
@@ -474,6 +482,17 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
               behavior: HitTestBehavior.translucent,
               onTapDown: (_) => _close(),
             ),
+          ),
+        // Web: block the HTML street map beneath the slid-out overlay strip so
+        // clicks on search, pin, and nav items never fall through to MapLibre
+        // (kept stationary so no platform view moves during the slide).
+        if (kIsWeb && overlay)
+          Positioned(
+            left: AppLayout.rail,
+            top: 0,
+            bottom: 0,
+            width: AppLayout.sidebar - AppLayout.rail,
+            child: PointerInterceptor(child: const SizedBox.expand()),
           ),
         // Soft multi-stop shadow beside the sliding overlay (zero GPU blur cost).
         if (overlay)
