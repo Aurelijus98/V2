@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -31,7 +32,25 @@ final photonClientProvider = Provider<http.Client>((ref) {
 /// dark obsidian glass styling, subtle VeroMaps emerald focus glow, voice
 /// input, and a tightly anchored results dropdown in an [OverlayPortal].
 class AuroraSearchBar extends ConsumerStatefulWidget {
-  const AuroraSearchBar({super.key});
+  const AuroraSearchBar({
+    super.key,
+    this.dropUp = false,
+    this.showLocationAndMenu = true,
+    this.autofocus = false,
+    this.height = 44,
+  });
+
+  /// Results open above the bar (the phone's bottom search pill).
+  final bool dropUp;
+
+  /// The My Location and menu buttons inside the bar. The app layouts put
+  /// them elsewhere (the map controls, the menu button, the sidebar).
+  final bool showLocationAndMenu;
+
+  /// Takes the keyboard focus when it appears (the sidebar's search icon).
+  final bool autofocus;
+
+  final double height;
 
   @override
   ConsumerState<AuroraSearchBar> createState() => _AuroraSearchBarState();
@@ -84,6 +103,17 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
 
   /// Bar width from the latest layout, applied strictly to the overlay card.
   double _barWidth = 340;
+
+  final GlobalKey _barKey = GlobalKey();
+
+  /// Room for the results above the bar (drop-up), from the last layout.
+  double _roomAbove() {
+    final box = _barKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return 340;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final safeTop = MediaQuery.paddingOf(context).top;
+    return math.max(120, top - safeTop - 24);
+  }
 
   @override
   void initState() {
@@ -357,6 +387,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
           failed: _failed,
           pulse: _pulseController,
           onPick: _pick,
+          maxHeight: widget.dropUp ? math.min(340, _roomAbove()) : 340,
         );
         // Positioned gives loose height + exact _barWidth so the dropdown
         // never stretches across the full Overlay Stack or covers zoom pills.
@@ -367,9 +398,13 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
           child: CompositedTransformFollower(
             link: _link,
             showWhenUnlinked: false,
-            targetAnchor: Alignment.bottomLeft,
-            followerAnchor: Alignment.topLeft,
-            offset: const Offset(0, 8),
+            targetAnchor: widget.dropUp
+                ? Alignment.topLeft
+                : Alignment.bottomLeft,
+            followerAnchor: widget.dropUp
+                ? Alignment.bottomLeft
+                : Alignment.topLeft,
+            offset: Offset(0, widget.dropUp ? -8 : 8),
             child: TapRegion(
               groupId: _tapGroup,
               child: kIsWeb ? PointerInterceptor(child: card) : card,
@@ -385,11 +420,14 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
           return CompositedTransformTarget(
             link: _link,
             child: AnimatedContainer(
+              key: _barKey,
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
-              height: 44,
+              height: widget.height,
               decoration: BoxDecoration(
-                borderRadius: const BorderRadius.all(Radius.circular(22)),
+                borderRadius: BorderRadius.all(
+                  Radius.circular(widget.height / 2),
+                ),
                 gradient: const LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
@@ -417,7 +455,9 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
                 ],
               ),
               child: ClipRRect(
-                borderRadius: const BorderRadius.all(Radius.circular(22)),
+                borderRadius: BorderRadius.all(
+                  Radius.circular(widget.height / 2),
+                ),
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
@@ -441,6 +481,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
                             child: TextField(
                               controller: _controller,
                               focusNode: _focus,
+                              autofocus: widget.autofocus,
                               groupId: _tapGroup,
                               style: const TextStyle(
                                 fontSize: 13.5,
@@ -484,23 +525,25 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
                                 : null,
                             onTap: _toggleVoice,
                           ),
-                          Container(
-                            width: 1,
-                            height: 18,
-                            margin: const EdgeInsets.symmetric(horizontal: 4),
-                            color: const Color(0x22FFFFFF),
-                          ),
-                          const MyLocationButton(embedded: true),
-                          // Menu: My Pins, My Spots, Notifications.
-                          _BarIcon(
-                            icon: Icons.menu_rounded,
-                            tooltip: 'Menu',
-                            color: const Color(0xB8D5DCE6),
-                            onTap: () {
-                              _focus.unfocus();
-                              showMainMenu(context, ref);
-                            },
-                          ),
+                          if (widget.showLocationAndMenu) ...[
+                            Container(
+                              width: 1,
+                              height: 18,
+                              margin: const EdgeInsets.symmetric(horizontal: 4),
+                              color: const Color(0x22FFFFFF),
+                            ),
+                            const MyLocationButton(embedded: true),
+                            // Menu: My Pins, My Spots, Notifications.
+                            _BarIcon(
+                              icon: Icons.menu_rounded,
+                              tooltip: 'Menu',
+                              color: const Color(0xB8D5DCE6),
+                              onTap: () {
+                                _focus.unfocus();
+                                showMainMenu(context, ref);
+                              },
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -640,8 +683,10 @@ class _ResultsDropdownCard extends StatelessWidget {
     required this.failed,
     required this.pulse,
     required this.onPick,
+    this.maxHeight = 340,
   });
 
+  final double maxHeight;
   final List<PhotonResult> results;
   final bool loading;
   final bool failed;
@@ -708,7 +753,7 @@ class _ResultsDropdownCard extends StatelessWidget {
         child: ClipRRect(
           borderRadius: const BorderRadius.all(Radius.circular(18)),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 340),
+            constraints: BoxConstraints(maxHeight: maxHeight),
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: body,

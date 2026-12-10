@@ -16,11 +16,11 @@ class AttributionButton extends StatelessWidget {
       tooltip: AuroraStrings.attributionTooltip,
       size: 34,
       iconSize: 17,
-      onTap: () => _showAttributionDialog(context),
+      onTap: () => showAttributionDialog(context),
     );
   }
 
-  static Future<void> _showAttributionDialog(BuildContext context) {
+  static Future<void> showAttributionDialog(BuildContext context) {
     return showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(

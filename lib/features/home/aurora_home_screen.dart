@@ -10,10 +10,10 @@ import '../../core/geo/geo_point.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/aurora_snack.dart';
 import '../../core/ui/glass_controls.dart';
+import '../../core/ui/layout.dart';
 import '../../core/ui/measure_size.dart';
 import '../../core/ui/swipe_dismiss_sheet.dart';
 import '../map/space_globe_view.dart';
-import '../map/widgets/attribution_button.dart';
 import '../moon/moon_panel.dart';
 import '../places/my_places.dart';
 import '../places/place_menus.dart';
@@ -21,7 +21,7 @@ import '../search/search_bar.dart';
 import '../splash/veromaps_minimal_splash.dart';
 import '../timeline/timeline_controller.dart';
 import '../timeline/widgets/timeline_bar.dart';
-import 'aurora_strings.dart';
+import 'app_chrome.dart';
 
 /// Builds the full-screen map stack from the symmetric HUD insets.
 /// Overridable in widget tests where GPU shaders / native FFI are stubbed.
@@ -37,17 +37,15 @@ final auroraMapLayerProvider = Provider<AuroraMapLayerBuilder>(
 /// Main Aurora Globe screen (0-lag mandate: ZERO `BackdropFilter`, ZERO
 /// Flutter Widget markers over the map).
 ///
-/// Layout: a floating Photon search bar (voice input) with a My Location
-/// button at the top, right-edge single imagery toggle (3D Map ⇄ Satellite),
-/// globe, `+ / −` & compact `i` attribution controls, and a bottom
-/// `TimelineBar` that is a tiny LIVE chip by default (real sun) and expands
-/// to the solar scrubber on tap. The 3D Earth stays strictly centered on
-/// every screen size.
+/// Layout like a modern chat app. Wide screens ([AppLayout.wideFrom] and
+/// up): a foldable left sidebar (logo, search, sections, account, About),
+/// the map beside it, details in right side panels, the map controls at the
+/// bottom right and the LIVE chip / timeline centred at the bottom. Phones:
+/// only the menu at the top, the search pill and a nav bar at the bottom,
+/// the map controls on the right above them, details in bottom sheets. The
+/// 3D Earth stays strictly centered in the map area.
 class AuroraHomeScreen extends ConsumerStatefulWidget {
-  const AuroraHomeScreen({super.key, this.sideRail, this.bottomDock});
-
-  /// Optional extra vertical rail on the right edge (between HUD and controls).
-  final Widget? sideRail;
+  const AuroraHomeScreen({super.key, this.bottomDock});
 
   /// Optional extra dock below the timeline bar.
   final Widget? bottomDock;
@@ -62,7 +60,6 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 
   final ValueNotifier<EdgeInsets> _hudInsets = ValueNotifier(EdgeInsets.zero);
 
-  double _topExtent = 56;
   double _timelineHeight = 30;
 
   late final Widget _map = ref.read(auroraMapLayerProvider)(_hudInsets);
@@ -90,12 +87,18 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
   Widget _intercept(Widget child) =>
       kIsWeb ? PointerInterceptor(child: child) : child;
 
-  void _publishInsets({required EdgeInsets system, bool defer = false}) {
+  bool _sidebarOpen = true;
+
+  void _publishInsets({
+    required EdgeInsets system,
+    required double top,
+    required double bottom,
+    bool defer = false,
+  }) {
     // Symmetric insets guarantee the 3D globe and MapLibre camera stay dead
     // center (viewport.width / 2, viewport.height / 2) on every screen size.
     final horizontal = math.max(system.left, system.right);
-    final bottom = system.bottom + 12 + _timelineHeight;
-    final vertical = math.max(_topExtent, bottom);
+    final vertical = math.max(top, bottom);
     final next = EdgeInsets.symmetric(
       horizontal: horizontal,
       vertical: vertical,
@@ -112,102 +115,92 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final wide = AppLayout.isWide(context);
     final system = MediaQuery.viewPaddingOf(context);
-    final bottomControlsClearance = system.bottom + 12 + _timelineHeight;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final typing = !wide && keyboard > 0;
+
+    // Phone: nav bar at the bottom, the search pill above it (above the
+    // keyboard while typing), then the LIVE chip / timeline, and the map
+    // controls on the right above that. Wide: the sidebar holds search and
+    // sections; LIVE and the controls sit at the bottom of the map area.
+    final navHeight = AppLayout.navBar + system.bottom;
+    final pillBottom = typing ? keyboard + 8 : navHeight + 10;
+    final timelineBottom = wide
+        ? system.bottom + 16
+        : pillBottom + AppLayout.searchPill + 10;
+    final aboveTimeline = timelineBottom + _timelineHeight + _gap;
+    final topExtent = wide ? system.top + 16 : system.top + 8 + 42;
+    final mapLeft = wide
+        ? (_sidebarOpen ? AppLayout.sidebar : AppLayout.rail)
+        : 0.0;
+
     // Snack bars float just above the LIVE chip / timeline, never on it.
-    AuroraSnack.bottomClearance.value = _timelineHeight + 12 + _gap;
+    AuroraSnack.bottomClearance.value = aboveTimeline - system.bottom;
 
-    _publishInsets(system: system, defer: true);
+    void publish({bool defer = false}) => _publishInsets(
+      system: system,
+      top: topExtent,
+      bottom: timelineBottom + _timelineHeight,
+      defer: defer,
+    );
+    publish(defer: true);
 
-    return Scaffold(
-      backgroundColor: AppColors.oled,
-      resizeToAvoidBottomInset: false,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned.fill(child: _map),
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            height: 156,
-            child: const IgnorePointer(child: _BottomLegibilityScrim()),
-          ),
+    final mapArea = Stack(
+      fit: StackFit.expand,
+      children: [
+        KeyedSubtree(key: const ValueKey('map'), child: _map),
+        Positioned(
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: wide ? 156 : pillBottom + AppLayout.searchPill + 90,
+          child: const IgnorePointer(child: _BottomLegibilityScrim()),
+        ),
 
-          // Unified floating place search (voice input + My Location inside).
+        // Phone: only the menu at the top (the account is in the nav bar).
+        if (!wide)
           Positioned(
             top: system.top + 8,
-            left: system.left + _margin,
             right: system.right + _margin,
-            child: MeasureSize(
-              onChange: (size) {
-                final nextTop = system.top + 8 + size.height;
-                if ((nextTop - _topExtent).abs() > 0.5) {
-                  setState(() => _topExtent = nextTop);
-                }
-                _publishInsets(system: system);
-              },
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = math.max(
-                    180.0,
-                    math.min(440.0, constraints.maxWidth),
-                  );
-                  return Align(
-                    alignment: Alignment.topLeft,
-                    child: _intercept(
-                      SizedBox(
-                        width: width,
-                        child: const RepaintBoundary(child: AuroraSearchBar()),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-
-          // Optional right-edge side rail.
-          if (widget.sideRail case final rail?)
-            ValueListenableBuilder<EdgeInsets>(
-              valueListenable: _hudInsets,
-              builder: (context, insets, child) => Positioned(
-                top: insets.top + _gap,
-                bottom: insets.bottom + 120,
-                right: system.right + _margin,
-                child: Center(child: child),
-              ),
-              child: _intercept(rail),
-            ),
-
-          // Compact right-edge controls: globe, zoom (+/-) and attribution (`i`).
-          Positioned(
-            right: system.right + _margin,
-            bottom: bottomControlsClearance + _gap,
             child: _intercept(
-              const Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _ZoomButtons(),
-                  SizedBox(height: 10),
-                  AttributionButton(),
-                ],
+              GlassCircleButton(
+                key: const Key('top-menu'),
+                icon: Icons.menu_rounded,
+                tooltip: 'Menu',
+                size: 42,
+                onTap: () => showMainMenu(context, ref),
               ),
             ),
           ),
 
-          // Bottom time control: tiny LIVE chip by default, expands to the
-          // Play/Pause timelapse + 24h slider + date picker on tap.
-          Positioned(
-            left: system.left + _margin,
-            right: system.right + _margin,
-            bottom: system.bottom + 12,
+        // Map controls: +, globe, My Location (and the zoom pill on wide).
+        Positioned(
+          right: system.right + _margin,
+          bottom: wide ? system.bottom + 16 : aboveTimeline,
+          child: Visibility(
+            visible: !typing,
+            maintainState: true,
+            child: _intercept(MapControls(zoomPill: wide)),
+          ),
+        ),
+
+        // Bottom time control: tiny LIVE chip by default, expands to the
+        // Play/Pause timelapse + 24h slider + date picker on tap. Centered
+        // in the map area, clear of the controls on the right.
+        Positioned(
+          left: system.left + (wide ? 74 : _margin),
+          right: system.right + (wide ? 74 : _margin),
+          bottom: timelineBottom,
+          child: Visibility(
+            visible: !typing,
+            maintainState: true,
             child: MeasureSize(
               onChange: (size) {
                 if ((size.height - _timelineHeight).abs() > 0.5) {
                   setState(() => _timelineHeight = size.height);
                 }
-                _publishInsets(system: system);
+                publish();
               },
               child: _intercept(
                 Column(
@@ -224,71 +217,81 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
               ),
             ),
           ),
+        ),
 
-          // Add Pin / Get coordinates: the centre crosshair and its card.
-          Positioned.fill(
-            child: MapToolOverlay(bottom: bottomControlsClearance + _gap),
+        // Add Pin / Get coordinates: the centre crosshair and its card.
+        Positioned.fill(child: MapToolOverlay(bottom: aboveTimeline)),
+
+        // Phone: the search pill at the bottom, results open upward.
+        if (!wide)
+          Positioned(
+            left: system.left + 12,
+            right: system.right + 12,
+            bottom: pillBottom,
+            child: _intercept(
+              const RepaintBoundary(
+                child: AuroraSearchBar(
+                  key: Key('phone-search'),
+                  dropUp: true,
+                  showLocationAndMenu: false,
+                  height: AppLayout.searchPill,
+                ),
+              ),
+            ),
           ),
 
-          // The Moon panel: a card from the left on wide screens, a bottom
-          // sheet on phones.
-          _MoonPanelSlot(
-            top: system.top + _margin,
-            system: system,
-            margin: _margin,
-            intercept: _intercept,
-            bottomClearance: bottomControlsClearance + _gap + 230,
+        // Phone: the bottom nav bar.
+        if (!wide)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: _intercept(const PhoneNavBar()),
           ),
+
+        // The Moon panel: a card from the left on wide screens, a bottom
+        // sheet on phones.
+        _MoonPanelSlot(
+          top: topExtent,
+          system: system,
+          margin: _margin,
+          intercept: _intercept,
+          bottomClearance: aboveTimeline + 230,
+        ),
+      ],
+    );
+
+    return Scaffold(
+      backgroundColor: AppColors.oled,
+      resizeToAvoidBottomInset: false,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            left: mapLeft,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            child: mapArea,
+          ),
+          if (wide)
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              child: AppSidebar(
+                open: _sidebarOpen,
+                onToggle: () => setState(() => _sidebarOpen = !_sidebarOpen),
+              ),
+            ),
 
           // Full-screen VeroMaps animated splash while the 3D globe loads in
           // parallel underneath; unmounts completely once finished (0 overhead).
           const Positioned.fill(child: _LoadVeil()),
         ],
       ),
-    );
-  }
-}
-
-/// Bottom-right map controls: the globe button, a glass `+ / −` pill (click
-/// for one eased step, hold to zoom smoothly) and the `i` button. Phones and
-/// narrow windows (< 768 px) zoom with their fingers, so the pill is hidden.
-class _ZoomButtons extends ConsumerWidget {
-  const _ZoomButtons();
-
-  static const double _wide = 768;
-  static const double _holdRate = 1.7;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final timeline = ref.read(timelineControllerProvider.notifier);
-    final wide = MediaQuery.sizeOf(context).width >= _wide;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // `+`: add a pin, park the car, get coordinates (and soon spots).
-        GlassCircleButton(
-          icon: Icons.add_rounded,
-          tooltip: 'Add',
-          size: 42,
-          onTap: () => showAddMenu(context, ref),
-        ),
-        const SizedBox(height: 10),
-        GlassCircleButton(
-          icon: Icons.public_rounded,
-          tooltip: AuroraStrings.backToGlobe,
-          size: 42,
-          onTap: timeline.returnToGlobe,
-        ),
-        if (wide) ...[
-          const SizedBox(height: 10),
-          GlassZoomPill(
-            zoomInLabel: AuroraStrings.zoomIn,
-            zoomOutLabel: AuroraStrings.zoomOut,
-            onStep: (sign) => timeline.zoomBy(sign.toDouble()),
-            onHold: (sign) => timeline.zoomVelocity(sign * _holdRate),
-          ),
-        ],
-      ],
     );
   }
 }

@@ -69,5 +69,6 @@ flutter:
   assets:
     # Built by tool/earth_textures.py (NASA, Mapterhorn, Solar System Scope).
     - assets/earth/
+    - assets/brand/
     - path: assets/fonts/web/
       platforms: [web]

@@ -12,7 +12,6 @@ import 'features/analytics/analytics_scope.dart';
 import 'features/analytics/route_observer.dart';
 import 'features/home/aurora_home_screen.dart';
 import 'features/home/aurora_strings.dart';
-import 'features/auth/ui/account_button.dart';
 import 'features/auth/ui/auth_sheet.dart';
 
 Future<void> main() async {
@@ -57,7 +56,7 @@ class AuroraGlobeApp extends StatelessWidget {
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         navigatorObservers: [AnalyticsRouteObserver()],
         builder: (context, child) => AnalyticsScope(child: child!),
-        home: const AuroraHomeScreen(sideRail: AccountButton()),
+        home: const AuroraHomeScreen(),
       ),
     );
   }
