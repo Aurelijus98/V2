@@ -7,14 +7,23 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_icons.dart';
 
-/// Dark glass for the small map controls: a translucent dark gradient, a
-/// hairline rim and a soft drop shadow. No backdrop blur: over the web's
-/// map and HTML overlays it costs whole frames (the app stopped answering).
+/// The surface of the small map controls: a flat, near-opaque dark fill, a
+/// crisp 1 px rim and a hard 1 px dark outline for contrast over the map. No
+/// gradient, no blurred shadow and no backdrop blur: those are rasterised at
+/// a lower resolution (they look blocky on some phones and web builds) and the
+/// blur costs whole frames over the web's map. Flat shapes stay sharp at any
+/// device pixel ratio.
 class GlassSurface extends StatelessWidget {
   const GlassSurface({super.key, required this.child, required this.radius});
 
   final Widget child;
   final double radius;
+
+  /// The surface fill (also the sidebar's family of darks).
+  static const Color fill = Color(0xEB0D1118);
+
+  /// The rim: white at ~17 %.
+  static const Color rim = Color(0x2BFFFFFF);
 
   @override
   Widget build(BuildContext context) {
@@ -23,12 +32,8 @@ class GlassSurface extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: shape,
         boxShadow: const [
-          BoxShadow(
-            color: Color(0x66000000),
-            blurRadius: 18,
-            spreadRadius: -4,
-            offset: Offset(0, 6),
-          ),
+          // A hard outline, not a blur.
+          BoxShadow(color: Color(0x73000000), spreadRadius: 1),
         ],
       ),
       child: ClipRRect(
@@ -36,14 +41,76 @@ class GlassSurface extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: shape,
-            gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xCC1B212C), Color(0xDB0A0D13)],
-            ),
-            border: Border.all(color: const Color(0x30FFFFFF), width: 0.8),
+            color: fill,
+            border: Border.all(color: rim),
           ),
           child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// The size of every round map button and of the groups' columns.
+const double kGlassButton = 44;
+
+/// Several map buttons in ONE rounded container, separated by hairlines.
+/// Children are [GlassGroupItem]s (or anything 44 px wide).
+class GlassGroup extends StatelessWidget {
+  const GlassGroup({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassSurface(
+      radius: kGlassButton / 2,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0)
+              Container(width: 22, height: 1, color: const Color(0x1FFFFFFF)),
+            children[i],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One button of a [GlassGroup]: a [kGlassButton] square with a centred icon
+/// (or [child]), a highlight on hover and a press effect.
+class GlassGroupItem extends StatelessWidget {
+  const GlassGroupItem({
+    super.key,
+    this.icon,
+    this.child,
+    required this.tooltip,
+    required this.onTap,
+  }) : assert(icon != null || child != null);
+
+  final IconData? icon;
+  final Widget? child;
+  final String tooltip;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        child: _GlassHit(
+          size: const Size.square(kGlassButton),
+          onTap: onTap == null
+              ? null
+              : () {
+                  HapticFeedback.selectionClick();
+                  onTap!();
+                },
+          child: child ?? Icon(icon, size: AppIcon.small, color: AppIcon.idle),
         ),
       ),
     );
@@ -153,7 +220,7 @@ class GlassCircleButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onTap,
-    this.size = 40,
+    this.size = kGlassButton,
     this.iconSize = AppIcon.small,
   });
 
@@ -212,7 +279,7 @@ class GlassZoomPill extends StatefulWidget {
 
 class _GlassZoomPillState extends State<GlassZoomPill> {
   static const Duration _holdAfter = Duration(milliseconds: 260);
-  static const double _width = 42;
+  static const double _width = kGlassButton;
 
   Timer? _timer;
   int _holding = 0;

@@ -2,6 +2,7 @@ import 'package:aurora_globe/core/geo/geo_point.dart';
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
 import 'package:aurora_globe/core/ui/app_icons.dart';
+import 'package:aurora_globe/core/ui/glass_controls.dart';
 import 'package:aurora_globe/core/ui/layout.dart';
 import 'package:aurora_globe/features/home/aurora_home_screen.dart';
 import 'package:aurora_globe/features/map/gps/user_location.dart';
@@ -181,14 +182,14 @@ void main() {
         final live = _rect(tester, find.text('LIVE'));
 
         // Nav bar on the bottom edge, above the safe area; pill above it;
-        // controls on the right above the pill; menu top right.
+        // controls on the right above the pill; menu top left.
         expect(nav.bottom, size.height);
         expect(nav.height, AppLayout.navBar + 16);
         expect(pill.bottom, lessThanOrEqualTo(nav.top));
         expect(controls.bottom, lessThanOrEqualTo(pill.top));
         expect(controls.right, greaterThan(size.width - 70));
         expect(menu.top, greaterThanOrEqualTo(24));
-        expect(menu.right, greaterThan(size.width - 70));
+        expect(menu.left, lessThan(70));
         expect(live.bottom, lessThanOrEqualTo(pill.top));
         _expectNoOverlap({
           'nav': nav,
@@ -289,6 +290,46 @@ void main() {
       }
     });
 
+    testWidgets(
+      'map buttons: one flat, crisp container (no blur, no gradient)',
+      (tester) async {
+        await _pumpApp(tester, size, top: 24, bottom: 16);
+        final group = find.descendant(
+          of: find.byKey(const Key('map-controls')),
+          matching: find.byType(GlassGroup),
+        );
+        expect(group, findsOneWidget);
+        // Add and globe live in the same rounded container, one column wide.
+        final g = _rect(tester, group);
+        expect(g.width, kGlassButton);
+        expect(_rect(tester, find.byTooltip('Add')).width, kGlassButton);
+        expect(
+          _rect(tester, find.byTooltip('Back to the globe')).width,
+          kGlassButton,
+        );
+        // The surface: flat fill, no gradient, no blurred shadow, no backdrop.
+        for (final box in tester.widgetList<DecoratedBox>(
+          find.descendant(
+            of: find.byType(GlassSurface),
+            matching: find.byType(DecoratedBox),
+          ),
+        )) {
+          final d = box.decoration as BoxDecoration;
+          expect(d.gradient, isNull);
+          for (final sh in d.boxShadow ?? const <BoxShadow>[]) {
+            expect(sh.blurRadius, 0);
+          }
+        }
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('map-controls')),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
     testWidgets('results open upward above the pill', (tester) async {
       await _pumpApp(tester, size, top: 24, bottom: 16);
       final field = find.descendant(
@@ -342,9 +383,7 @@ void main() {
       expect(find.byKey(const Key('phone-nav')), findsOneWidget);
     });
 
-    testWidgets('Saved shows an honest empty state; About sits in the menu', (
-      tester,
-    ) async {
+    testWidgets('Saved shows an honest empty state', (tester) async {
       await _pumpApp(tester, size, top: 24, bottom: 16);
       await tester.tap(find.byKey(const Key('nav-saved')));
       await tester.pump();
@@ -353,12 +392,114 @@ void main() {
       await tester.tap(find.text('Close'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
+    });
+
+    testWidgets('the menu button opens the sidebar as a left drawer', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size, top: 24, bottom: 16);
+      expect(find.byKey(const Key('phone-drawer')), findsNothing);
+      await tester.tap(find.byKey(const Key('top-menu')));
+      await _settle(tester, 100);
+      // Slides in from the left edge.
+      expect(
+        _rect(tester, find.byKey(const Key('phone-drawer'))).right,
+        lessThan(AppLayout.sidebar + 20),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      final drawer = _rect(tester, find.byKey(const Key('phone-drawer')));
+      expect(drawer.left, 0);
+      expect(drawer.height, size.height);
+      expect(drawer.width, AppLayout.sidebar + 20);
+      // Same content as the PC sidebar: logo + name, sections, account and
+      // About at the bottom.
+      expect(find.text('VeroMaps'), findsOneWidget);
+      for (final k in [
+        'map',
+        'places',
+        'spots',
+        'saved',
+        'news',
+        'account',
+        'about',
+      ]) {
+        expect(find.byKey(Key('drawer-$k')), findsOneWidget, reason: k);
+      }
+      expect(find.text('About & map data'), findsOneWidget);
+      expect(
+        _rect(tester, find.byKey(const Key('drawer-about'))).bottom,
+        greaterThan(size.height - 90),
+      );
+      // The same outline icons as everywhere.
+      for (final i in tester.widgetList<Icon>(
+        find.descendant(
+          of: find.byKey(const Key('phone-drawer')),
+          matching: find.byType(Icon),
+        ),
+      )) {
+        expect(i.icon!.fontFamily, startsWith('Lucide'));
+      }
+      // The bottom pill and nav stay put underneath.
+      expect(find.byKey(const Key('phone-search')), findsOneWidget);
+      expect(find.byKey(const Key('phone-nav')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the drawer closes: outside tap, close button, Esc, back', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size, top: 24, bottom: 16);
+      Future<void> open() async {
+        await tester.tap(find.byKey(const Key('top-menu')));
+        await _settle(tester);
+        expect(find.byKey(const Key('phone-drawer')), findsOneWidget);
+      }
+
+      Future<void> closed() async {
+        await _settle(tester);
+        expect(find.byKey(const Key('phone-drawer')), findsNothing);
+      }
+
+      await open();
+      await tester.tapAt(Offset(size.width - 20, 400));
+      await closed();
+
+      await open();
+      await tester.tap(find.byKey(const Key('drawer-close')));
+      await closed();
+
+      await open();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await closed();
+
+      await open();
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await closed();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a drawer section opens its sheet; About opens the dialog', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size, top: 24, bottom: 16);
+      await tester.tap(find.byKey(const Key('top-menu')));
+      await _settle(tester);
+      await tester.tap(find.byKey(const Key('drawer-places')));
+      await _settle(tester, 300);
+      await _settle(tester);
+      expect(find.byKey(const Key('phone-drawer')), findsNothing);
+      expect(find.text('My Pins'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await _settle(tester);
+      expect(find.text('My Pins'), findsNothing);
 
       await tester.tap(find.byKey(const Key('top-menu')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(find.text('About & map data'), findsOneWidget);
-      expect(find.text('My Pins'), findsOneWidget);
+      await _settle(tester);
+      expect(find.byKey(const Key('phone-drawer')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('drawer-about')));
+      await _settle(tester, 300);
+      await _settle(tester);
+      expect(find.text('Map data & sources'), findsOneWidget);
     });
   });
 
@@ -372,10 +513,15 @@ void main() {
 
       expect(find.byKey(const Key('app-sidebar')), findsOneWidget);
       expect(_sidebarWidth(tester), AppLayout.rail);
-      expect(find.byKey(const Key('sidebar-search')), findsNothing);
+      // One tree, never swapped: the sidebar's parts are there but clipped
+      // away and invisible on the rail (nothing to hit).
       expect(find.byKey(const Key('nav-search')), findsOneWidget);
-      expect(find.byKey(const Key('sidebar-pin')), findsNothing);
-      expect(find.text('VeroMaps'), findsNothing);
+      expect(
+        find.byKey(const Key('sidebar-search')).hitTestable(),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('sidebar-pin')).hitTestable(), findsNothing);
+      expect(find.text('VeroMaps').hitTestable(), findsNothing);
       expect(find.byKey(const Key('phone-nav')), findsNothing);
       expect(find.byKey(const Key('phone-search')), findsNothing);
       expect(find.byKey(const Key('top-menu')), findsNothing);
@@ -453,8 +599,12 @@ void main() {
         expect(_sidebarWidth(tester), AppLayout.sidebar);
         await tester.pump(const Duration(milliseconds: 150));
         await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
         expect(_sidebarWidth(tester), AppLayout.rail);
-        expect(find.byKey(const Key('sidebar-search')), findsNothing);
+        expect(
+          find.byKey(const Key('sidebar-search')).hitTestable(),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -490,7 +640,9 @@ void main() {
       await tester.tap(find.byKey(const Key('sidebar-pin')));
       await tester.pump();
       await mouse.moveTo(const Offset(900, 400));
-      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(SidebarPin.pinned.value, isFalse);
       expect(_sidebarWidth(tester), AppLayout.rail);
       expect(prefs.getBool('sidebar_pinned'), isFalse);

@@ -140,7 +140,7 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
     final aboveTimeline = timelineBottom + _timelineHeight + _gap;
     final topExtent = wide ? system.top + 16 : system.top + 8 + 42;
     // The sidebar slides out over the map; only pinning makes the map give
-    // way (and the rail's width is always kept).
+    // way (once, not per frame), and the rail's width is always kept.
     final mapLeft = wide ? SidebarPin.reserved : 0.0;
 
     // Snack bars float just above the LIVE chip / timeline, never on it.
@@ -166,18 +166,18 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
           child: const IgnorePointer(child: _BottomLegibilityScrim()),
         ),
 
-        // Phone: only the menu at the top (the account is in the nav bar).
+        // Phone: only the menu button at the top left; it opens the side
+        // drawer (the same sidebar as on the PC).
         if (!wide)
           Positioned(
             top: system.top + 8,
-            right: system.right + _margin,
+            left: system.left + _margin,
             child: _intercept(
               GlassCircleButton(
                 key: const Key('top-menu'),
                 icon: LucideIcons.menu,
                 tooltip: 'Menu',
-                size: 42,
-                onTap: () => showMainMenu(context, ref),
+                onTap: () => showPhoneDrawer(context, ref),
               ),
             ),
           ),
@@ -274,9 +274,9 @@ class _AuroraHomeScreenState extends ConsumerState<AuroraHomeScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
+          // Not animated: resizing the map every frame of a slide would
+          // re-lay out and redraw the whole map; a pin resizes it once.
+          Positioned(
             left: mapLeft,
             top: 0,
             right: 0,

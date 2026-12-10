@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/app_icons.dart';
@@ -84,24 +86,24 @@ class MapControls extends ConsumerWidget {
       key: const Key('map-controls'),
       mainAxisSize: MainAxisSize.min,
       children: [
-        // `+`: add a pin, park the car, get coordinates (and soon spots).
-        GlassCircleButton(
-          icon: LucideIcons.plus,
-          tooltip: 'Add',
-          size: 42,
-          onTap: () => showAddMenu(context, ref),
+        // One rounded container: `+` (add a pin, park the car, get
+        // coordinates), the globe and, on the PC, My Location. (On phones My
+        // Location is in the search pill.)
+        GlassGroup(
+          children: [
+            GlassGroupItem(
+              icon: LucideIcons.plus,
+              tooltip: 'Add',
+              onTap: () => showAddMenu(context, ref),
+            ),
+            GlassGroupItem(
+              icon: LucideIcons.globe,
+              tooltip: AuroraStrings.backToGlobe,
+              onTap: timeline.returnToGlobe,
+            ),
+            if (showLocation) const MyLocationButton(grouped: true),
+          ],
         ),
-        const SizedBox(height: 10),
-        GlassCircleButton(
-          icon: LucideIcons.globe,
-          tooltip: AuroraStrings.backToGlobe,
-          size: 42,
-          onTap: timeline.returnToGlobe,
-        ),
-        if (showLocation) ...[
-          const SizedBox(height: 10),
-          const MyLocationButton(),
-        ],
         if (zoomPill) ...[
           const SizedBox(height: 10),
           GlassZoomPill(
@@ -124,13 +126,20 @@ class MapControls extends ConsumerWidget {
 /// open, and then the map area shrinks next to it. On touch: tap the rail to
 /// open, tap outside to close. Esc closes the overlay.
 ///
+/// ONE widget tree for the rail and the sidebar, never swapped: the sidebar
+/// is always laid out at its full width and the box around it only grows and
+/// shrinks (clipped); icons stay where they are, names and the search field
+/// fade in. One controller drives it all (~220 ms, easeOutCubic), so nothing
+/// is rebuilt or re-laid out while it slides, and the map underneath is never
+/// resized by it (only a pin changes the map, once).
+///
 /// Fills its parent: it draws the rail / sidebar at the left and, while the
 /// overlay is out, a transparent barrier over the rest so a tap there closes.
 class AppSidebar extends ConsumerStatefulWidget {
   const AppSidebar({super.key});
 
   /// The slide-out animation.
-  static const Duration slide = Duration(milliseconds: 180);
+  static const Duration slide = Duration(milliseconds: 220);
 
   /// Time the mouse may be away before the overlay hides again.
   static const Duration hideDelay = Duration(milliseconds: 300);
@@ -139,21 +148,29 @@ class AppSidebar extends ConsumerStatefulWidget {
   ConsumerState<AppSidebar> createState() => _AppSidebarState();
 }
 
-class _AppSidebarState extends ConsumerState<AppSidebar> {
+class _AppSidebarState extends ConsumerState<AppSidebar>
+    with SingleTickerProviderStateMixin {
   AppSection _current = AppSection.map;
-  bool _focusSearch = false;
   final GlobalKey _searchKey = GlobalKey();
+
+  /// Asks the search field to take the focus (the rail's search icon).
+  final ValueNotifier<int> _focusSearch = ValueNotifier<int>(0);
 
   /// The overlay is out (hover or touch), whether or not it is pinned.
   bool _out = false;
 
-  /// Content shown in its full form: follows [_out] / pinned at once when
-  /// opening, after the slide when closing (so the rail layout never shows
-  /// in a still-wide box).
-  bool _fullContent = false;
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: AppSidebar.slide,
+    value: SidebarPin.pinned.value ? 1 : 0,
+  );
+  late final Animation<double> _t = CurvedAnimation(
+    parent: _c,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeOutCubic,
+  );
 
   Timer? _hideTimer;
-  Timer? _contentTimer;
   final FocusScopeNode _scope = FocusScopeNode(debugLabel: 'sidebar');
 
   bool get _pinned => SidebarPin.pinned.value;
@@ -162,7 +179,6 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
   @override
   void initState() {
     super.initState();
-    _fullContent = _open;
     SidebarPin.pinned.addListener(_changed);
     HardwareKeyboard.instance.addHandler(_key);
     _scope.addListener(_focusChanged);
@@ -171,13 +187,22 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
   @override
   void dispose() {
     _hideTimer?.cancel();
-    _contentTimer?.cancel();
     SidebarPin.pinned.removeListener(_changed);
     HardwareKeyboard.instance.removeHandler(_key);
     _scope
       ..removeListener(_focusChanged)
       ..dispose();
+    _c.dispose();
+    _focusSearch.dispose();
     super.dispose();
+  }
+
+  void _sync() {
+    if (_open) {
+      _c.forward();
+    } else {
+      _c.reverse();
+    }
   }
 
   /// Esc closes the overlay (when no sheet or dialog is above it).
@@ -198,7 +223,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
   void _changed() {
     if (!mounted) return;
     if (_pinned) _hideTimer?.cancel();
-    _syncContent();
+    _sync();
     setState(() {});
   }
 
@@ -214,22 +239,11 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
   /// mouse has left.
   bool _escaped = false;
 
-  void _syncContent() {
-    _contentTimer?.cancel();
-    if (_open) {
-      _fullContent = true;
-    } else {
-      _contentTimer = Timer(AppSidebar.slide, () {
-        if (mounted && !_open) setState(() => _fullContent = false);
-      });
-    }
-  }
-
   void _openOut() {
     _hideTimer?.cancel();
     if (_out) return;
     setState(() => _out = true);
-    _syncContent();
+    _sync();
   }
 
   void _scheduleHide() {
@@ -246,7 +260,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
     _hideTimer?.cancel();
     if (!_out) return;
     setState(() => _out = false);
-    _syncContent();
+    _sync();
   }
 
   Future<void> _openSection(AppSection section) async {
@@ -259,120 +273,155 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
   Widget build(BuildContext context) {
     final pinned = _pinned;
     final open = _open;
-    final full = _fullContent || open;
     final overlay = open && !pinned;
     final auth = ref.watch(authControllerProvider);
     final signedIn = auth is AuthAuthenticated;
     final system = MediaQuery.paddingOf(context);
-    final width = open ? AppLayout.sidebar : AppLayout.rail;
 
     Widget item(AppSection section, IconData icon, String label) => _SideItem(
       key: Key('nav-${section.name}'),
       icon: icon,
       label: label,
-      open: full,
+      reveal: _t,
       selected: _current == section,
       onTap: () => _openSection(section),
     );
 
-    final bar = AnimatedContainer(
-      key: const Key('app-sidebar'),
-      duration: AppSidebar.slide,
-      curve: Curves.easeOutCubic,
-      width: width,
-      decoration: BoxDecoration(
-        gradient: _chromeGlass,
-        border: const Border(
-          right: BorderSide(color: Color(0x1FFFFFFF), width: 0.8),
-        ),
-        boxShadow: overlay
-            ? const [
-                BoxShadow(
-                  color: Color(0x99000000),
-                  blurRadius: 30,
-                  offset: Offset(6, 0),
-                ),
-              ]
-            : const [],
-      ),
-      child: ClipRect(
-        child: OverflowBox(
-          alignment: Alignment.topLeft,
-          minWidth: full ? AppLayout.sidebar : AppLayout.rail,
-          maxWidth: full ? AppLayout.sidebar : AppLayout.rail,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(12, system.top + 14, 12, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+    // The content is built once per state change and laid out at the full
+    // width; the animation below only moves the clip.
+    final content = Padding(
+      padding: EdgeInsets.fromLTRB(12, system.top + 14, 12, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SidebarHeader(
+            reveal: _t,
+            interactive: open,
+            pinned: pinned,
+            onPin: () => unawaited(SidebarPin.set(!pinned)),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 42,
+            child: Stack(
               children: [
-                _SidebarHeader(
-                  open: full,
-                  pinned: pinned,
-                  onPin: () => unawaited(SidebarPin.set(!pinned)),
-                ),
-                const SizedBox(height: 16),
-                if (full)
-                  AuroraSearchBar(
-                    key: const Key('sidebar-search'),
-                    autofocus: _focusSearch,
-                    height: 42,
-                  )
-                else
-                  KeyedSubtree(
-                    key: _searchKey,
-                    child: _SideItem(
-                      key: const Key('nav-search'),
-                      icon: LucideIcons.search,
-                      label: 'Search',
-                      open: false,
-                      selected: false,
-                      onTap: () {
-                        _focusSearch = true;
-                        _openOut();
-                      },
+                // The rail's search icon fades out as the field fades in.
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  child: FadeTransition(
+                    opacity: ReverseAnimation(
+                      CurvedAnimation(
+                        parent: _t,
+                        curve: const Interval(0, 0.5),
+                      ),
+                    ),
+                    child: IgnorePointer(
+                      ignoring: open,
+                      child: KeyedSubtree(
+                        key: _searchKey,
+                        child: _SideItem(
+                          key: const Key('nav-search'),
+                          icon: LucideIcons.search,
+                          label: 'Search',
+                          reveal: const AlwaysStoppedAnimation<double>(0),
+                          selected: false,
+                          onTap: () {
+                            _focusSearch.value++;
+                            _openOut();
+                          },
+                        ),
+                      ),
                     ),
                   ),
-                const SizedBox(height: 16),
-                item(AppSection.map, LucideIcons.globe, 'Map'),
-                item(AppSection.places, LucideIcons.mapPin, 'My places'),
-                item(AppSection.spots, LucideIcons.images, 'My spots'),
-                item(AppSection.saved, LucideIcons.bookmark, 'Saved'),
-                item(AppSection.news, LucideIcons.bell, 'News'),
-                const Spacer(),
-                const Divider(
-                  height: 1,
-                  thickness: 0.6,
-                  color: Color(0x1FFFFFFF),
                 ),
-                const SizedBox(height: 10),
-                _SideItem(
-                  key: const Key('nav-account'),
-                  icon: LucideIcons.user,
-                  label: signedIn ? auth.identity.email : 'Sign in',
-                  open: full,
-                  selected: _current == AppSection.account,
-                  dot: signedIn,
-                  onTap: () => _openSection(AppSection.account),
-                ),
-                _SideItem(
-                  key: const Key('nav-about'),
-                  icon: LucideIcons.info,
-                  label: 'About & map data',
-                  open: full,
-                  selected: false,
-                  onTap: () => AttributionButton.showAttributionDialog(context),
+                Positioned.fill(
+                  child: FadeTransition(
+                    opacity: CurvedAnimation(
+                      parent: _t,
+                      curve: const Interval(0.3, 1),
+                    ),
+                    child: IgnorePointer(
+                      ignoring: !open,
+                      child: ExcludeFocus(
+                        excluding: !open,
+                        child: ExcludeSemantics(
+                          excluding: !open,
+                          child: AuroraSearchBar(
+                            key: const Key('sidebar-search'),
+                            focusTrigger: _focusSearch,
+                            height: 42,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          item(AppSection.map, LucideIcons.globe, 'Map'),
+          item(AppSection.places, LucideIcons.mapPin, 'My places'),
+          item(AppSection.spots, LucideIcons.images, 'My spots'),
+          item(AppSection.saved, LucideIcons.bookmark, 'Saved'),
+          item(AppSection.news, LucideIcons.bell, 'News'),
+          const Spacer(),
+          const Divider(height: 1, thickness: 0.6, color: Color(0x1FFFFFFF)),
+          const SizedBox(height: 10),
+          _SideItem(
+            key: const Key('nav-account'),
+            icon: LucideIcons.user,
+            label: signedIn ? auth.identity.email : 'Sign in',
+            reveal: _t,
+            selected: _current == AppSection.account,
+            dot: signedIn,
+            onTap: () => _openSection(AppSection.account),
+          ),
+          _SideItem(
+            key: const Key('nav-about'),
+            icon: LucideIcons.info,
+            label: 'About & map data',
+            reveal: _t,
+            selected: false,
+            onTap: () => AttributionButton.showAttributionDialog(context),
+          ),
+        ],
+      ),
+    );
+
+    final bar = RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _t,
+        child: ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            minWidth: AppLayout.sidebar,
+            maxWidth: AppLayout.sidebar,
+            child: content,
+          ),
         ),
+        builder: (context, child) {
+          final t = _t.value;
+          return Container(
+            key: const Key('app-sidebar'),
+            width: AppLayout.rail + (AppLayout.sidebar - AppLayout.rail) * t,
+            decoration: BoxDecoration(
+              gradient: _chromeGlass,
+              border: const Border(
+                right: BorderSide(color: Color(0x1FFFFFFF), width: 0.8),
+              ),
+            ),
+            child: child,
+          );
+        },
       ),
     );
 
     // Touch has no hover: a tap on the folded rail opens it (the tap does
     // not also hit what is under the finger). The mouse region wraps both
     // so the tap layer never hides the hover.
-    final content = Stack(
+    final stack = Stack(
       children: [
         bar,
         if (!open)
@@ -384,7 +433,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                 final box = _searchKey.currentContext?.findRenderObject();
                 if (box is RenderBox && box.attached) {
                   final local = box.globalToLocal(d.globalPosition);
-                  if (box.paintBounds.contains(local)) _focusSearch = true;
+                  if (box.paintBounds.contains(local)) _focusSearch.value++;
                 }
                 _openOut();
               },
@@ -405,7 +454,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
         _escaped = false;
         if (_out && !_pinned) _scheduleHide();
       },
-      child: FocusScope(node: _scope, child: content),
+      child: FocusScope(node: _scope, child: stack),
     );
 
     return Stack(
@@ -419,78 +468,168 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
               onTapDown: (_) => _close(),
             ),
           ),
+        // The overlay's edge shade: a flat gradient (a blurred shadow is
+        // rasterised at low resolution and costs frames while it slides).
+        if (overlay)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _t,
+                builder: (context, _) => Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      left:
+                          AppLayout.rail +
+                          (AppLayout.sidebar - AppLayout.rail) * _t.value,
+                    ),
+                    child: SizedBox(
+                      width: 26,
+                      height: double.infinity,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              Color.fromRGBO(0, 0, 0, 0.42 * _t.value),
+                              const Color(0x00000000),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         Positioned(left: 0, top: 0, bottom: 0, child: rail),
       ],
     );
   }
 }
 
+/// The sidebar's top row: the logo (it does not move between rail and
+/// sidebar), then the name and the pin / close button, which fade in.
 class _SidebarHeader extends StatelessWidget {
   const _SidebarHeader({
-    required this.open,
-    required this.pinned,
-    required this.onPin,
+    required this.reveal,
+    this.interactive = true,
+    this.pinned = false,
+    this.onPin,
+    this.onClose,
   });
 
-  final bool open;
+  final Animation<double> reveal;
+
+  /// Whether the buttons take taps (not while folded to the rail).
+  final bool interactive;
   final bool pinned;
-  final VoidCallback onPin;
+  final VoidCallback? onPin;
+
+  /// The phone drawer: a close button instead of the pin.
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
-    const logo = ClipRRect(
-      borderRadius: BorderRadius.all(Radius.circular(10)),
-      child: Image(
-        image: AssetImage('assets/brand/veromaps_icon.png'),
-        width: 34,
-        height: 34,
-        filterQuality: FilterQuality.medium,
+    const logo = SizedBox(
+      width: _railIcon,
+      height: _railIcon,
+      child: Center(
+        child: ClipRRect(
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+          child: Image(
+            image: AssetImage('assets/brand/veromaps_icon.png'),
+            width: 34,
+            height: 34,
+            filterQuality: FilterQuality.medium,
+          ),
+        ),
       ),
     );
-    if (!open) return const SizedBox(height: 34, child: Center(child: logo));
-    return Row(
-      children: [
-        logo,
-        const SizedBox(width: 10),
-        const Expanded(
-          child: Text(
-            'VeroMaps',
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: _ink,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.2,
+
+    final Widget action;
+    if (onClose != null) {
+      action = Semantics(
+        button: true,
+        label: 'Close menu',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            key: const Key('drawer-close'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onClose,
+            child: const SizedBox(
+              width: 34,
+              height: 34,
+              child: Icon(LucideIcons.x, size: AppIcon.small, color: _inkSoft),
             ),
           ),
         ),
-        Semantics(
-          button: true,
-          toggled: pinned,
-          label: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
-          child: Tooltip(
-            message: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                key: const Key('sidebar-pin'),
-                behavior: HitTestBehavior.opaque,
-                onTap: onPin,
-                child: Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: pinned
-                        ? _accent.withValues(alpha: 0.16)
-                        : const Color(0x00FFFFFF),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    LucideIcons.panelLeft,
-                    size: AppIcon.small,
-                    color: pinned ? _accent : _inkSoft,
-                  ),
+      );
+    } else {
+      action = Semantics(
+        button: true,
+        toggled: pinned,
+        label: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
+        child: Tooltip(
+          message: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              key: const Key('sidebar-pin'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onPin,
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: pinned
+                      ? _accent.withValues(alpha: 0.16)
+                      : const Color(0x00FFFFFF),
+                  borderRadius: BorderRadius.circular(10),
                 ),
+                child: Icon(
+                  LucideIcons.panelLeft,
+                  size: AppIcon.small,
+                  color: pinned ? _accent : _inkSoft,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        logo,
+        const SizedBox(width: 2),
+        Expanded(
+          child: FadeTransition(
+            opacity: CurvedAnimation(
+              parent: reveal,
+              curve: const Interval(0.3, 1),
+            ),
+            child: IgnorePointer(
+              ignoring: !interactive,
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'VeroMaps',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.clip,
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ),
+                  action,
+                ],
               ),
             ),
           ),
@@ -500,25 +639,32 @@ class _SidebarHeader extends StatelessWidget {
   }
 }
 
-/// A sidebar row: icon and label, or only the icon (with a tooltip) on the
-/// rail.
+/// The icon column of the rail: icons are centred in this width (the rail is
+/// 12 + 40 + 12), in the rail and in the full sidebar alike.
+const double _railIcon = 40;
+
+/// A sidebar row: the icon never moves; the name fades in as the row grows
+/// from the rail's 40 px to the full width ([reveal] 0 → 1). The row is a
+/// fixed [expandedWidth] wide or, when null, fills what it is given.
 class _SideItem extends StatefulWidget {
   const _SideItem({
     super.key,
     required this.icon,
     required this.label,
-    required this.open,
+    required this.reveal,
     required this.selected,
     required this.onTap,
     this.dot = false,
+    this.expandedWidth = AppLayout.sidebar - 24,
   });
 
   final IconData icon;
   final String label;
-  final bool open;
+  final Animation<double> reveal;
   final bool selected;
   final bool dot;
   final VoidCallback onTap;
+  final double? expandedWidth;
 
   @override
   State<_SideItem> createState() => _SideItemState();
@@ -531,44 +677,60 @@ class _SideItemState extends State<_SideItem> {
   Widget build(BuildContext context) {
     final selected = widget.selected;
     final color = selected ? _accent : _inkSoft;
-    final icon = Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Icon(widget.icon, size: AppIcon.nav, color: color),
-        if (widget.dot) const Positioned(right: -2, top: -2, child: _Dot()),
-      ],
-    );
-    final row = AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
-      height: 42,
-      margin: const EdgeInsets.only(bottom: 4),
-      padding: EdgeInsets.symmetric(horizontal: widget.open ? 11 : 0),
-      decoration: BoxDecoration(
-        color: selected
-            ? _accent.withValues(alpha: 0.14)
-            : (_hover ? const Color(0x14FFFFFF) : const Color(0x00FFFFFF)),
-        borderRadius: BorderRadius.circular(12),
+    final icon = SizedBox(
+      width: _railIcon,
+      child: Center(
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Icon(widget.icon, size: AppIcon.nav, color: color),
+            if (widget.dot) const Positioned(right: -2, top: -2, child: _Dot()),
+          ],
+        ),
       ),
-      child: widget.open
-          ? Row(
-              children: [
-                icon,
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: selected ? _accent : _ink,
-                      fontSize: 14,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            )
-          : Center(child: icon),
+    );
+    final label = Expanded(
+      child: FadeTransition(
+        opacity: CurvedAnimation(
+          parent: widget.reveal,
+          curve: const Interval(0.35, 1),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(left: 2, right: 8),
+          child: Text(
+            widget.label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: selected ? _accent : _ink,
+              fontSize: 14,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+    final w = widget.expandedWidth;
+    final row = AnimatedBuilder(
+      animation: widget.reveal,
+      builder: (context, _) {
+        final width = w == null
+            ? null
+            : _railIcon + (w - _railIcon) * widget.reveal.value;
+        return Container(
+          width: width,
+          height: 42,
+          margin: const EdgeInsets.only(bottom: 4),
+          decoration: BoxDecoration(
+            color: selected
+                ? _accent.withValues(alpha: 0.14)
+                : (_hover ? const Color(0x14FFFFFF) : const Color(0x00FFFFFF)),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: ClipRect(child: Row(children: [icon, label])),
+        );
+      },
     );
     final hit = MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -584,7 +746,16 @@ class _SideItemState extends State<_SideItem> {
       button: true,
       selected: selected,
       label: widget.label,
-      child: widget.open ? hit : Tooltip(message: widget.label, child: hit),
+      // The rail's icons say what they are on hover; the open sidebar names
+      // them already.
+      child: AnimatedBuilder(
+        animation: widget.reveal,
+        child: hit,
+        builder: (context, child) => TooltipVisibility(
+          visible: widget.reveal.value < 0.5,
+          child: Tooltip(message: widget.label, child: child),
+        ),
+      ),
     );
   }
 }
@@ -745,6 +916,176 @@ class _NavBarItem extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// ----------------------------------------------------------- phone drawer
+
+/// Phones: the menu button opens the same sidebar as the PC one, as a drawer
+/// sliding in from the left over a dimmed map: logo and name, the sections,
+/// and at the bottom the account and About. A tap outside, the close button,
+/// Esc or the system back closes it.
+Future<void> showPhoneDrawer(BuildContext context, WidgetRef ref) {
+  FocusManager.instance.primaryFocus?.unfocus();
+  DrawerOpen.count.value++;
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close menu',
+    barrierColor: const Color(0x8C000000),
+    transitionDuration: const Duration(milliseconds: 220),
+    // No fade of the page: the barrier fades itself, the panel slides.
+    transitionBuilder: (context, animation, secondary, child) => child,
+    pageBuilder: (sheet, animation, _) {
+      final media = MediaQuery.of(sheet);
+      final width = math.min(AppLayout.sidebar + 20, media.size.width * 0.84);
+      Future<void> go(AppSection section) async {
+        Navigator.of(sheet).pop();
+        if (section == AppSection.map) return;
+        // Let the drawer start leaving, then open the section over the map.
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        if (context.mounted) await openSection(context, ref, section);
+      }
+
+      // The panel slides (a transform of a cached layer); the page that
+      // catches pointers on the web stays still, so no platform view moves
+      // while it animates.
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: kIsWeb
+                ? PointerInterceptor(child: const SizedBox.expand())
+                : const SizedBox.shrink(),
+          ),
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(sheet).maybePop(),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SlideTransition(
+              position:
+                  Tween<Offset>(
+                    begin: const Offset(-1, 0),
+                    end: Offset.zero,
+                  ).animate(
+                    CurvedAnimation(
+                      parent: animation,
+                      curve: Curves.easeOutCubic,
+                      reverseCurve: Curves.easeOutCubic,
+                    ),
+                  ),
+              child: RepaintBoundary(
+                child: SizedBox(
+                  width: width,
+                  child: _PhoneDrawerPanel(
+                    onSection: go,
+                    onAbout: () {
+                      Navigator.of(sheet).pop();
+                      AttributionButton.showAttributionDialog(context);
+                    },
+                    onClose: () => Navigator.of(sheet).pop(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  ).whenComplete(() => DrawerOpen.count.value--);
+}
+
+class _PhoneDrawerPanel extends ConsumerWidget {
+  const _PhoneDrawerPanel({
+    required this.onSection,
+    required this.onAbout,
+    required this.onClose,
+  });
+
+  final ValueChanged<AppSection> onSection;
+  final VoidCallback onAbout;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authControllerProvider);
+    final signedIn = auth is AuthAuthenticated;
+    final system = MediaQuery.paddingOf(context);
+
+    Widget item(AppSection section, IconData icon, String label) => _SideItem(
+      key: Key('drawer-${section.name}'),
+      icon: icon,
+      label: label,
+      reveal: kAlwaysCompleteAnimation,
+      expandedWidth: null,
+      selected: section == AppSection.map,
+      onTap: () => onSection(section),
+    );
+
+    return Material(
+      key: const Key('phone-drawer'),
+      type: MaterialType.transparency,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: _chromeGlass,
+          border: Border(
+            right: BorderSide(color: Color(0x1FFFFFFF), width: 0.8),
+          ),
+        ),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            12,
+            system.top + 14,
+            12,
+            system.bottom + 14,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _SidebarHeader(
+                reveal: kAlwaysCompleteAnimation,
+                onClose: onClose,
+              ),
+              const SizedBox(height: 22),
+              item(AppSection.map, LucideIcons.globe, 'Map'),
+              item(AppSection.places, LucideIcons.mapPin, 'My places'),
+              item(AppSection.spots, LucideIcons.images, 'My spots'),
+              item(AppSection.saved, LucideIcons.bookmark, 'Saved'),
+              item(AppSection.news, LucideIcons.bell, 'News'),
+              const Spacer(),
+              const Divider(
+                height: 1,
+                thickness: 0.6,
+                color: Color(0x1FFFFFFF),
+              ),
+              const SizedBox(height: 10),
+              _SideItem(
+                key: const Key('drawer-account'),
+                icon: LucideIcons.user,
+                label: signedIn ? auth.identity.email : 'Sign in',
+                reveal: kAlwaysCompleteAnimation,
+                expandedWidth: null,
+                selected: false,
+                dot: signedIn,
+                onTap: () => onSection(AppSection.account),
+              ),
+              _SideItem(
+                key: const Key('drawer-about'),
+                icon: LucideIcons.info,
+                label: 'About & map data',
+                reveal: kAlwaysCompleteAnimation,
+                expandedWidth: null,
+                selected: false,
+                onTap: onAbout,
+              ),
+            ],
+          ),
         ),
       ),
     );
