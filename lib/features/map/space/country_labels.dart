@@ -128,13 +128,7 @@ class GlobeOverlayPainter extends CustomPainter {
     // labels were placed first, so they always win a collision.
     for (var lon = -180; lon < 180; lon += 30) {
       _gridLabel(
-        canvas,
-        size,
-        cam,
-        pad,
-        placed,
-        horizon,
-        overall,
+        canvas, size, cam, pad, placed, horizon, overall,
         GeoPoint(0, lon.toDouble()),
         lon == 0 ? '0°' : '${lon.abs()}°${lon > 0 ? 'E' : 'W'}',
       );
@@ -142,13 +136,7 @@ class GlobeOverlayPainter extends CustomPainter {
     for (var lat = -60; lat <= 60; lat += 30) {
       if (lat == 0) continue;
       _gridLabel(
-        canvas,
-        size,
-        cam,
-        pad,
-        placed,
-        horizon,
-        overall,
+        canvas, size, cam, pad, placed, horizon, overall,
         GeoPoint(lat.toDouble(), 0),
         '${lat.abs()}°${lat > 0 ? 'N' : 'S'}',
       );
@@ -180,10 +168,7 @@ class GlobeOverlayPainter extends CustomPainter {
         ? 1.0
         : 0.52 + 0.48 * _smooth(-0.15, 0.05, w.x * s.x + w.y * s.y + w.z * s.z);
     final alpha =
-        edgeFade *
-        (0.30 + 0.25 * overall) *
-        zoomFade *
-        (0.35 + 0.65 * daylight);
+        edgeFade * (0.30 + 0.25 * overall) * zoomFade * (0.35 + 0.65 * daylight);
     if (alpha <= 0.03) return;
     final at = cam.project(point, size, padding: pad);
     if (at == null) return;

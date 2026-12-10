@@ -58,8 +58,9 @@ abstract final class PhotonSearch {
   }) async {
     final q = text.trim();
     if (q.length < 2) return const [];
-    final uri = Uri.parse(endpoint)
-        .replace(queryParameters: {'q': q, 'limit': '6', 'lang': 'en'});
+    final uri = Uri.parse(
+      endpoint,
+    ).replace(queryParameters: {'q': q, 'limit': '6', 'lang': 'en'});
     final own = client == null;
     final c = client ?? http.Client();
     try {
@@ -120,8 +121,7 @@ abstract final class PhotonSearch {
           queryParameters: {
             'SingleLine': q,
             'maxLocations': '6',
-            'outFields':
-                'PlaceName,Place_addr,Type,City,Region,CntryName,Addr_type',
+            'outFields': 'PlaceName,Place_addr,Type,City,Region,CntryName,Addr_type',
             'f': 'pjson',
           },
         );
@@ -321,8 +321,7 @@ abstract final class PhotonSearch {
       final secondary = secondaryParts.toSet().join(', ');
 
       final addrType = attr('Addr_type');
-      final isHouse =
-          addrType == 'PointAddress' ||
+      final isHouse = addrType == 'PointAddress' ||
           addrType == 'Subaddress' ||
           addrType == 'StreetAddress';
       final isStreet = addrType == 'StreetName' || addrType == 'StreetInt';
@@ -415,12 +414,7 @@ abstract final class PhotonSearch {
         return value == 'motorway' || value == 'trunk' ? 12 : 15;
       case 'building':
         return 17;
-      case 'amenity' ||
-          'shop' ||
-          'tourism' ||
-          'leisure' ||
-          'man_made' ||
-          'historic':
+      case 'amenity' || 'shop' || 'tourism' || 'leisure' || 'man_made' || 'historic':
         return 16;
       case 'natural':
         return value == 'water' ? 11 : 13;
