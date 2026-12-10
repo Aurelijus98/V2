@@ -11,6 +11,26 @@ import '../map/web/aurora_web.dart';
 /// What the user saved for themselves: private pins and where the car is.
 enum MyPlaceKind { pin, car }
 
+/// Curated set of monochrome icons a user can assign to a private pin.
+enum PinIcon {
+  pin('Pin'),
+  home('Home'),
+  work('Work'),
+  star('Favorite'),
+  heart('Saved'),
+  food('Food'),
+  coffee('Coffee'),
+  tent('Camp'),
+  mountain('View'),
+  camera('Photo'),
+  flag('Flag'),
+  shopping('Shop');
+
+  const PinIcon(this.label);
+
+  final String label;
+}
+
 @immutable
 class MyPlace {
   const MyPlace({
@@ -20,6 +40,7 @@ class MyPlace {
     required this.createdAt,
     required this.updatedAt,
     this.name,
+    this.icon = PinIcon.pin,
   });
 
   final String id;
@@ -27,6 +48,7 @@ class MyPlace {
   /// The user's own name for it (null: a default title is shown).
   final String? name;
   final MyPlaceKind kind;
+  final PinIcon icon;
   final GeoPoint point;
 
   /// When it was made and last changed (UTC); a future sync to the V2
@@ -45,15 +67,25 @@ class MyPlace {
     'createdAt': createdAt.toUtc().toIso8601String(),
     'updatedAt': updatedAt.toUtc().toIso8601String(),
     if (name != null) 'name': name,
+    if (icon != PinIcon.pin) 'icon': icon.name,
   };
 
-  MyPlace renamed(String? next) => MyPlace(
+  static String? _cleanName(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  MyPlace renamed(String? next) => edited(name: next, icon: icon);
+
+  MyPlace edited({String? name, PinIcon? icon}) => MyPlace(
     id: id,
     kind: kind,
     point: point,
     createdAt: createdAt,
     updatedAt: DateTime.now().toUtc(),
-    name: next == null || next.trim().isEmpty ? null : next.trim(),
+    name: _cleanName(name),
+    icon: icon ?? this.icon,
   );
 
   /// The title shown in lists.
@@ -72,13 +104,15 @@ class MyPlace {
         DateTime.tryParse('${json['createdAt'] ?? ''}') ??
         DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
     final id = json['id'];
+    final icon = PinIcon.values.asNameMap()[json['icon']] ?? PinIcon.pin;
     return MyPlace(
       id: id is String && id.isNotEmpty ? id : newPlaceId(),
       kind: kind,
+      icon: icon,
       point: GeoPoint(lat.toDouble(), lng.toDouble()),
       createdAt: created,
       updatedAt: DateTime.tryParse('${json['updatedAt'] ?? ''}') ?? created,
-      name: json['name'] is String ? json['name'] as String : null,
+      name: json['name'] is String ? _cleanName(json['name'] as String) : null,
     );
   }
 }
@@ -168,11 +202,18 @@ abstract final class MyPlaces {
     }
   }
 
-  static Future<MyPlace> addPin(GeoPoint point) {
+  static Future<MyPlace> addPin(
+    GeoPoint point, {
+    String? name,
+    PinIcon icon = PinIcon.pin,
+  }) {
     final now = DateTime.now().toUtc();
+    final trimmed = name?.trim();
     final pin = MyPlace(
       id: newPlaceId(),
       kind: MyPlaceKind.pin,
+      icon: icon,
+      name: trimmed == null || trimmed.isEmpty ? null : trimmed,
       point: point,
       createdAt: now,
       updatedAt: now,
@@ -203,6 +244,15 @@ abstract final class MyPlaces {
   static Future<void> rename(String id, String? name) =>
       _save([for (final p in places.value) p.id == id ? p.renamed(name) : p]);
 
+  static Future<void> updatePin(
+    String id, {
+    String? name,
+    PinIcon? icon,
+  }) => _save([
+    for (final p in places.value)
+      p.id == id ? p.edited(name: name, icon: icon) : p,
+  ]);
+
   static Future<void> remove(String id) =>
       _save(places.value.where((p) => p.id != id).toList());
 
@@ -227,6 +277,8 @@ abstract final class MyPlaces {
         <String, Object?>{
           'id': p.id,
           'kind': p.kind.name,
+          'icon': p.icon.name,
+          'title': p.name ?? '',
           'lat': p.point.latitude,
           'lng': p.point.longitude,
         },

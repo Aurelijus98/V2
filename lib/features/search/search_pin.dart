@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 
 import '../../core/geo/geo_point.dart';
 import '../map/web/aurora_web.dart';
+import '../places/my_places.dart';
+import '../places/pin_icons.dart';
 
 /// The searched place: where it is, which search it belongs to, and whether
 /// the flight there has landed (the pin then drops in).
@@ -142,16 +144,16 @@ class _SearchPinMarkerState extends State<SearchPinMarker>
 /// Colours of a teardrop pin: light top, body, deep bottom.
 typedef PinColors = ({Color top, Color mid, Color deep});
 
-/// The search pin (emerald accent), a private pin (violet) and the car (blue).
+/// The search pin (emerald accent), a private pin (obsidian monochrome) and the car (blue).
 const PinColors searchPinColors = (
   top: Color(0xFF5BF0A8),
   mid: Color(0xFF19CC74),
   deep: Color(0xFF0B8F50),
 );
 const PinColors privatePinColors = (
-  top: Color(0xFFD6BCFF),
-  mid: Color(0xFF9C6BFF),
-  deep: Color(0xFF5E35B1),
+  top: Color(0xFF2E333A),
+  mid: Color(0xFF1B1E23),
+  deep: Color(0xFF0E1013),
 );
 const PinColors carPinColors = (
   top: Color(0xFF9CCBFF),
@@ -159,23 +161,107 @@ const PinColors carPinColors = (
   deep: Color(0xFF1557C0),
 );
 
-/// A saved place's pin (no bounce, no pulse), same shape as the search pin.
+/// A saved place's pin (no bounce, no pulse), showing the chosen monochrome
+/// icon inside the teardrop head and an optional compact title pill beneath.
 class SavedPinMarker extends StatelessWidget {
-  const SavedPinMarker({super.key, required this.car});
+  const SavedPinMarker({
+    super.key,
+    required this.car,
+    this.icon = PinIcon.pin,
+    this.title,
+  });
 
   final bool car;
+  final PinIcon icon;
+  final String? title;
+
+  static const Size size = Size(148, 108);
+  static const Offset tip = Offset(74, 78);
+  static const double _scale = 0.86;
+
+  /// Places [tip] on the marker's map point (see maplibre's WidgetLayer).
+  static Alignment get alignment => Alignment(0, 2 * tip.dy / size.height - 1);
 
   @override
   Widget build(BuildContext context) {
+    final label = title?.trim();
+    final customIcon = !car && icon != PinIcon.pin;
+    // Head center of the teardrop scaled by _scale above [tip].
+    final headCenterY = tip.dy - 34.5 * _scale;
     return RepaintBoundary(
-      child: CustomPaint(
-        size: SearchPinMarker.size,
-        painter: _PinPainter(
-          drop: const AlwaysStoppedAnimation<double>(1),
-          pulse: const AlwaysStoppedAnimation<double>(0),
-          colors: car ? carPinColors : privatePinColors,
-          car: car,
-          scale: 0.82,
+      child: SizedBox(
+        width: size.width,
+        height: size.height,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.topCenter,
+          children: [
+            CustomPaint(
+              size: size,
+              painter: _PinPainter(
+                drop: const AlwaysStoppedAnimation<double>(1),
+                pulse: const AlwaysStoppedAnimation<double>(0),
+                colors: car ? carPinColors : privatePinColors,
+                car: car,
+                darkCore: !car,
+                hideCenterDot: customIcon,
+                scale: _scale,
+                tip: tip,
+              ),
+            ),
+            if (customIcon)
+              Positioned(
+                top: headCenterY - 8,
+                child: Icon(
+                  pinIconData(icon),
+                  size: 16,
+                  color: const Color(0xFFF5F5F4),
+                ),
+              ),
+            if (label != null && label.isNotEmpty)
+              Positioned(
+                top: tip.dy + 4,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 136),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xE6121417),
+                      borderRadius: BorderRadius.circular(7),
+                      border: Border.all(
+                        color: const Color(0x29FFFFFF),
+                        width: 1,
+                        strokeAlign: BorderSide.strokeAlignInside,
+                      ),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x73000000),
+                          blurRadius: 8,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          height: 1.25,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFF5F5F4),
+                          decoration: TextDecoration.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -188,14 +274,20 @@ class _PinPainter extends CustomPainter {
     required this.pulse,
     this.colors = searchPinColors,
     this.car = false,
+    this.darkCore = false,
+    this.hideCenterDot = false,
     this.scale = 1,
+    this.tip = SearchPinMarker.tip,
   }) : super(repaint: Listenable.merge([drop, pulse]));
 
   final Animation<double> drop;
   final Animation<double> pulse;
   final PinColors colors;
   final bool car;
+  final bool darkCore;
+  final bool hideCenterDot;
   final double scale;
+  final Offset tip;
 
   /// Height offset (up is negative) and squash of the bounce at time [t].
   static (double, double, double) _bounce(double t) {
@@ -229,7 +321,7 @@ class _PinPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final t = drop.value;
     if (t <= 0) return;
-    const tip = SearchPinMarker.tip;
+    final tip = this.tip;
     final appear = (t / 0.14).clamp(0.0, 1.0);
 
     // Pulse ring on the ground (an ellipse: the ground seen at an angle).
@@ -311,26 +403,43 @@ class _PinPainter extends CustomPainter {
         ..strokeWidth = 2.2
         ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.92 * appear),
     );
-    canvas.drawCircle(
-      const Offset(0, -34.5),
-      car ? 8.6 : 6.6,
-      Paint()..color = const Color(0xFFFFFFFF).withValues(alpha: appear),
-    );
-    if (car) {
-      _paintCar(canvas, colors.deep.withValues(alpha: appear));
+    if (darkCore) {
+      if (!hideCenterDot) {
+        canvas.drawCircle(
+          const Offset(0, -34.5),
+          5.6,
+          Paint()..color = const Color(0xFF1FC774).withValues(alpha: appear),
+        );
+        canvas.drawCircle(
+          const Offset(0, -34.5),
+          2.2,
+          Paint()..color = const Color(0xFF08140E).withValues(alpha: appear),
+        );
+      }
     } else {
       canvas.drawCircle(
         const Offset(0, -34.5),
-        3.1,
-        Paint()..color = colors.deep.withValues(alpha: appear),
+        car ? 8.6 : 6.6,
+        Paint()..color = const Color(0xFFFFFFFF).withValues(alpha: appear),
       );
+      if (car) {
+        _paintCar(canvas, colors.deep.withValues(alpha: appear));
+      } else {
+        canvas.drawCircle(
+          const Offset(0, -34.5),
+          3.1,
+          Paint()..color = colors.deep.withValues(alpha: appear),
+        );
+      }
     }
     // Soft highlight on the upper left.
     canvas.drawCircle(
       const Offset(-6, -42),
       7,
       Paint()
-        ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.22 * appear)
+        ..color = const Color(0xFFFFFFFF).withValues(
+          alpha: (darkCore ? 0.10 : 0.22) * appear,
+        )
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
     );
     canvas.restore();
@@ -357,7 +466,12 @@ class _PinPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PinPainter old) =>
-      old.colors != colors || old.car != car || old.scale != scale;
+      old.colors != colors ||
+      old.car != car ||
+      old.darkCore != darkCore ||
+      old.hideCenterDot != hideCenterDot ||
+      old.scale != scale ||
+      old.tip != tip;
 }
 
 /// Distance in km between two points (great circle).

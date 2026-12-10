@@ -1188,11 +1188,13 @@ class _SearchPinLayer extends StatelessWidget {
               for (final place in saved)
                 Marker(
                   point: at(place.point),
-                  size: SearchPinMarker.size,
-                  alignment: SearchPinMarker.alignment,
+                  size: SavedPinMarker.size,
+                  alignment: SavedPinMarker.alignment,
                   child: SavedPinMarker(
                     key: ValueKey<String>(place.id),
                     car: place.kind == MyPlaceKind.car,
+                    icon: place.icon,
+                    title: place.name,
                   ),
                 ),
               if (pin != null)

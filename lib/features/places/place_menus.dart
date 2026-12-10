@@ -16,6 +16,7 @@ import '../timeline/timeline_controller.dart';
 import '../map/widgets/attribution_button.dart';
 import '../search/search_pin.dart';
 import 'my_places.dart';
+import 'pin_icons.dart';
 import '../auth/state/auth_controller.dart';
 
 /// Monochrome palette of the menus and tool cards (neutral dark chrome).
@@ -677,7 +678,7 @@ Future<void> showMyPins(BuildContext context, WidgetRef ref) {
               MenuTile(
                 icon: place.kind == MyPlaceKind.car
                     ? LucideIcons.car
-                    : LucideIcons.mapPin,
+                    : pinIconData(place.icon),
                 color: place.kind == MyPlaceKind.car
                     ? MenuColors.car
                     : MenuColors.pin,
@@ -696,21 +697,38 @@ Future<void> showMyPins(BuildContext context, WidgetRef ref) {
                     color: MenuColors.subtitle,
                   ),
                   onSelected: (action) {
-                    if (action == 'rename') {
+                    if (action == 'edit') {
+                      unawaited(
+                        showPinEditorSheet(
+                          outer,
+                          point: place.point,
+                          existing: place,
+                        ),
+                      );
+                    } else if (action == 'rename') {
                       unawaited(_rename(outer, place));
                     } else if (action == 'delete') {
                       unawaited(MyPlaces.remove(place.id));
                     }
                   },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
-                      value: 'rename',
-                      child: Text(
-                        'Rename',
-                        style: TextStyle(color: MenuColors.title),
+                  itemBuilder: (_) => [
+                    if (place.kind == MyPlaceKind.pin)
+                      const PopupMenuItem(
+                        value: 'edit',
+                        child: Text(
+                          'Edit',
+                          style: TextStyle(color: MenuColors.title),
+                        ),
+                      )
+                    else
+                      const PopupMenuItem(
+                        value: 'rename',
+                        child: Text(
+                          'Rename',
+                          style: TextStyle(color: MenuColors.title),
+                        ),
                       ),
-                    ),
-                    PopupMenuItem(
+                    const PopupMenuItem(
                       value: 'delete',
                       child: Text(
                         'Delete',
@@ -725,6 +743,376 @@ Future<void> showMyPins(BuildContext context, WidgetRef ref) {
       },
     ),
   );
+}
+
+/// Opens the sleek dark editor sheet to set a pin's title and icon, either
+/// when dropping a new pin at [point] or when editing an [existing] pin.
+Future<MyPlace?> showPinEditorSheet(
+  BuildContext context, {
+  required GeoPoint point,
+  MyPlace? existing,
+}) {
+  return showAuroraSheet<MyPlace>(
+    context,
+    builder: (sheet) => _PinEditorSheet(point: point, existing: existing),
+  );
+}
+
+class _PinEditorSheet extends StatefulWidget {
+  const _PinEditorSheet({required this.point, this.existing});
+
+  final GeoPoint point;
+  final MyPlace? existing;
+
+  @override
+  State<_PinEditorSheet> createState() => _PinEditorSheetState();
+}
+
+class _PinEditorSheetState extends State<_PinEditorSheet> {
+  late final TextEditingController _title = TextEditingController(
+    text: widget.existing?.name ?? '',
+  );
+  final FocusNode _focus = FocusNode();
+  late PinIcon _icon = widget.existing?.icon ?? PinIcon.pin;
+  bool _saving = false;
+
+  bool get _isEdit => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _title.addListener(_onChanged);
+    _focus.addListener(_onChanged);
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _title
+      ..removeListener(_onChanged)
+      ..dispose();
+    _focus
+      ..removeListener(_onChanged)
+      ..dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final raw = _title.text.trim();
+    final name = raw.isEmpty ? null : raw;
+    final MyPlace saved;
+    if (widget.existing != null) {
+      final id = widget.existing!.id;
+      await MyPlaces.updatePin(id, name: name, icon: _icon);
+      saved = MyPlaces.places.value.firstWhere(
+        (p) => p.id == id,
+        orElse: () => widget.existing!.edited(name: name, icon: _icon),
+      );
+    } else {
+      saved = await MyPlaces.addPin(widget.point, name: name, icon: _icon);
+    }
+    if (mounted) Navigator.of(context).pop(saved);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final previewTitle = _title.text.trim().isEmpty
+        ? (_isEdit ? 'Pin' : 'New pin')
+        : _title.text.trim();
+    final focused = _focus.hasFocus;
+    const icons = PinIcon.values;
+    final row1 = icons.sublist(0, 6);
+    final row2 = icons.sublist(6);
+
+    return MenuSheet(
+      title: _isEdit ? 'Edit pin' : 'New pin',
+      scrollable: true,
+      children: [
+        // Live preview card: selected icon badge + live title + exact coords.
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppColors.neutralRaised,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: MenuColors.hairline,
+              width: 1,
+              strokeAlign: BorderSide.strokeAlignInside,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1E2621),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: const Color(0x471FC774),
+                    width: 1,
+                    strokeAlign: BorderSide.strokeAlignInside,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  pinIconData(_icon),
+                  size: 19,
+                  color: MenuColors.coords,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      previewTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.1,
+                        color: MenuColors.title,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      formatCoordinates(widget.point),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: MenuColors.subtitle,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Padding(
+          padding: EdgeInsets.only(left: 2, bottom: 6),
+          child: Text(
+            'TITLE',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.7,
+              color: MenuColors.subtitle,
+            ),
+          ),
+        ),
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          height: 42,
+          decoration: BoxDecoration(
+            color: focused ? AppColors.neutralRaised : AppColors.neutralField,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: focused
+                  ? MenuColors.coords.withValues(alpha: 0.62)
+                  : const Color(0x18FFFFFF),
+              width: 1,
+              strokeAlign: BorderSide.strokeAlignInside,
+            ),
+          ),
+          padding: const EdgeInsets.only(left: 12, right: 6),
+          alignment: Alignment.center,
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('pin-title-field'),
+                  controller: _title,
+                  focusNode: _focus,
+                  maxLength: 40,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => unawaited(_save()),
+                  style: const TextStyle(
+                    color: MenuColors.title,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  cursorColor: MenuColors.coords,
+                  decoration: const InputDecoration.collapsed(
+                    hintText: 'Add a title (optional)',
+                    hintStyle: TextStyle(
+                      color: Color(0xFF757573),
+                      fontSize: 14,
+                    ),
+                  ).copyWith(counterText: ''),
+                ),
+              ),
+              if (_title.text.isNotEmpty)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _title.clear(),
+                  child: const SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: Center(
+                      child: Icon(
+                        LucideIcons.x,
+                        size: 15,
+                        color: MenuColors.subtitle,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Padding(
+          padding: EdgeInsets.only(left: 2, bottom: 6),
+          child: Text(
+            'ICON',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.7,
+              color: MenuColors.subtitle,
+            ),
+          ),
+        ),
+        for (final row in [row1, row2]) ...[
+          Row(
+            children: [
+              for (var i = 0; i < row.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                Expanded(
+                  child: _PinIconCell(
+                    icon: row[i],
+                    selected: _icon == row[i],
+                    onTap: () {
+                      if (!kIsWeb) HapticFeedback.selectionClick();
+                      setState(() => _icon = row[i]);
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (row == row1) const SizedBox(height: 6),
+        ],
+        const SizedBox(height: 14),
+        SizedBox(
+          height: 44,
+          child: FilledButton(
+            key: const Key('pin-save-button'),
+            style: FilledButton.styleFrom(
+              backgroundColor: MenuColors.coords,
+              foregroundColor: const Color(0xFF05140C),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: _saving ? null : _save,
+            child: Text(
+              _isEdit ? 'Save changes' : 'Save pin',
+              style: const TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+      ],
+    );
+  }
+}
+
+class _PinIconCell extends StatefulWidget {
+  const _PinIconCell({
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final PinIcon icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_PinIconCell> createState() => _PinIconCellState();
+}
+
+class _PinIconCellState extends State<_PinIconCell> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: widget.icon.label,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          key: Key('pin-icon-${widget.icon.name}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 130),
+            height: 50,
+            decoration: BoxDecoration(
+              color: selected
+                  ? const Color(0xFF1E2621)
+                  : (_hover ? AppColors.neutralRaised : AppColors.neutralField),
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: selected
+                    ? const Color(0x591FC774)
+                    : (_hover
+                          ? const Color(0x26FFFFFF)
+                          : const Color(0x14FFFFFF)),
+                width: 1,
+                strokeAlign: BorderSide.strokeAlignInside,
+              ),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  pinIconData(widget.icon),
+                  size: 17,
+                  color: selected
+                      ? MenuColors.coords
+                      : (_hover ? MenuColors.title : const Color(0xFFD2D2D0)),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  widget.icon.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected
+                        ? const Color(0xFFD8F7E6)
+                        : MenuColors.subtitle,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Future<void> _rename(BuildContext context, MyPlace place) {
@@ -925,12 +1313,14 @@ class _DropPinCard extends StatelessWidget {
               final at = MapCenter.value.value;
               if (at == null) return;
               MapTool.close();
-              await MyPlaces.addPin(at);
-              if (context.mounted) {
+              final saved = await showPinEditorSheet(context, point: at);
+              if (saved != null && context.mounted) {
                 AuroraSnack.show(
                   context,
-                  'Pin saved at ${formatCoordinates(at)}',
-                  icon: LucideIcons.mapPin,
+                  saved.name != null
+                      ? 'Saved “${saved.title}”'
+                      : 'Pin saved at ${formatCoordinates(at)}',
+                  icon: pinIconData(saved.icon),
                 );
               }
             },

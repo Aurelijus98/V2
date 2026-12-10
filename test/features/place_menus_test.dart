@@ -42,4 +42,44 @@ void main() {
     expect(find.text('My Pins'), findsOneWidget);
     expect(find.textContaining('51.519389, 4.477038'), findsOneWidget);
   });
+
+  testWidgets('Add Pin editor saves chosen title and icon', (tester) async {
+    await MyPlaces.load();
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: TextButton(
+                  onPressed: () => showPinEditorSheet(
+                    context,
+                    point: const GeoPoint(54.6872, 25.2797),
+                  ),
+                  child: const Text('new pin'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('new pin'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('pin-title-field')),
+      'Secret Viewpoint',
+    );
+    await tester.tap(find.byKey(const Key('pin-icon-mountain')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pin-save-button')));
+    await tester.pumpAndSettle();
+
+    expect(MyPlaces.pins, hasLength(1));
+    expect(MyPlaces.pins.single.name, 'Secret Viewpoint');
+    expect(MyPlaces.pins.single.icon, PinIcon.mountain);
+    expect(MyPlaces.pins.single.point, const GeoPoint(54.6872, 25.2797));
+  });
 }
