@@ -1,0 +1,7 @@
+# Build from server/auth:  docker build -f cloudrun/Dockerfile.kratos .
+FROM oryd/kratos:v26.2.0
+COPY kratos.yml identity.schema.json oidc.google.jsonnet age-gate.jsonnet /etc/config/kratos/
+COPY cloudrun/kratos.cloudrun.yml /etc/config/kratos/
+COPY --chmod=755 cloudrun/start.sh /start.sh
+ENTRYPOINT ["/start.sh"]
+CMD []

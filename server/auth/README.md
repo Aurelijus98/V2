@@ -143,3 +143,16 @@ The app reads `KRATOS_URL` and `GOOGLE_SERVER_CLIENT_ID` (web client ID) via `--
 CI passes the repo variables of the same names. With no `KRATOS_URL` (or the server down) the
 sign-in sheet shows "Sign-in is not available yet" and the app stays in guest mode.
 Passkeys are configured here but hidden in the app for now.
+
+## Production (Cloud Run, deployed 2026-12-10)
+
+- Service `v2-auth` in europe-west2 (London): https://v2-auth-751570540627.europe-west2.run.app
+  (public API only; the admin API listens on 127.0.0.1 inside the container). Min instances 0, max 2.
+- The age gate runs as a sidecar container in the same instance (`http://127.0.0.1:8080`).
+- Database `v2_kratos` with its own user on the existing Cloud SQL instance `veromap`
+  (Cloud SQL socket). Migrations run on every start (`cloudrun/start.sh`).
+- Secrets come from Secret Manager (`v2-kratos-*`); the SMTP URI reuses the existing Hostinger
+  mailbox secrets. Passkeys are off in production.
+- Files: `cloudrun/` (Dockerfiles, `kratos.cloudrun.yml` overrides, `service.template.yaml`,
+  `deploy.sh`, `smoke-deployed.py`). Note: Kratos merges config lists by index, so override
+  lists must keep the same length as in `kratos.yml`.
