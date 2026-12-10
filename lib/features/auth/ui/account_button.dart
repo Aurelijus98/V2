@@ -23,7 +23,6 @@ class AccountButton extends ConsumerWidget {
           key: const Key('account-button'),
           icon: signedIn ? LucideIcons.user : LucideIcons.user,
           tooltip: signedIn ? 'Account' : 'Sign in',
-          size: 42,
           onTap: () => open(context, ref),
         ),
         if (signedIn)

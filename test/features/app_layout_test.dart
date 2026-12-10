@@ -2,6 +2,7 @@ import 'package:aurora_globe/core/geo/geo_point.dart';
 import 'package:aurora_globe/core/sun_calculator.dart';
 import 'package:aurora_globe/core/timezone_service.dart';
 import 'package:aurora_globe/core/ui/app_icons.dart';
+import 'package:aurora_globe/core/ui/glass_controls.dart';
 import 'package:aurora_globe/core/ui/layout.dart';
 import 'package:aurora_globe/features/home/aurora_home_screen.dart';
 import 'package:aurora_globe/features/map/gps/user_location.dart';
@@ -289,6 +290,46 @@ void main() {
       }
     });
 
+    testWidgets(
+      'map buttons: one flat, crisp container (no blur, no gradient)',
+      (tester) async {
+        await _pumpApp(tester, size, top: 24, bottom: 16);
+        final group = find.descendant(
+          of: find.byKey(const Key('map-controls')),
+          matching: find.byType(GlassGroup),
+        );
+        expect(group, findsOneWidget);
+        // Add and globe live in the same rounded container, one column wide.
+        final g = _rect(tester, group);
+        expect(g.width, kGlassButton);
+        expect(_rect(tester, find.byTooltip('Add')).width, kGlassButton);
+        expect(
+          _rect(tester, find.byTooltip('Back to the globe')).width,
+          kGlassButton,
+        );
+        // The surface: flat fill, no gradient, no blurred shadow, no backdrop.
+        for (final box in tester.widgetList<DecoratedBox>(
+          find.descendant(
+            of: find.byType(GlassSurface),
+            matching: find.byType(DecoratedBox),
+          ),
+        )) {
+          final d = box.decoration as BoxDecoration;
+          expect(d.gradient, isNull);
+          for (final sh in d.boxShadow ?? const <BoxShadow>[]) {
+            expect(sh.blurRadius, 0);
+          }
+        }
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('map-controls')),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
     testWidgets('results open upward above the pill', (tester) async {
       await _pumpApp(tester, size, top: 24, bottom: 16);
       final field = find.descendant(
@@ -472,10 +513,15 @@ void main() {
 
       expect(find.byKey(const Key('app-sidebar')), findsOneWidget);
       expect(_sidebarWidth(tester), AppLayout.rail);
-      expect(find.byKey(const Key('sidebar-search')), findsNothing);
+      // One tree, never swapped: the sidebar's parts are there but clipped
+      // away and invisible on the rail (nothing to hit).
       expect(find.byKey(const Key('nav-search')), findsOneWidget);
-      expect(find.byKey(const Key('sidebar-pin')), findsNothing);
-      expect(find.text('VeroMaps'), findsNothing);
+      expect(
+        find.byKey(const Key('sidebar-search')).hitTestable(),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('sidebar-pin')).hitTestable(), findsNothing);
+      expect(find.text('VeroMaps').hitTestable(), findsNothing);
       expect(find.byKey(const Key('phone-nav')), findsNothing);
       expect(find.byKey(const Key('phone-search')), findsNothing);
       expect(find.byKey(const Key('top-menu')), findsNothing);
@@ -553,8 +599,12 @@ void main() {
         expect(_sidebarWidth(tester), AppLayout.sidebar);
         await tester.pump(const Duration(milliseconds: 150));
         await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
         expect(_sidebarWidth(tester), AppLayout.rail);
-        expect(find.byKey(const Key('sidebar-search')), findsNothing);
+        expect(
+          find.byKey(const Key('sidebar-search')).hitTestable(),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -590,7 +640,9 @@ void main() {
       await tester.tap(find.byKey(const Key('sidebar-pin')));
       await tester.pump();
       await mouse.moveTo(const Offset(900, 400));
-      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(SidebarPin.pinned.value, isFalse);
       expect(_sidebarWidth(tester), AppLayout.rail);
       expect(prefs.getBool('sidebar_pinned'), isFalse);

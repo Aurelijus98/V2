@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -40,6 +40,7 @@ class AuroraSearchBar extends ConsumerStatefulWidget {
     this.showLocation = true,
     this.showMenu = false,
     this.autofocus = false,
+    this.focusTrigger,
     this.height = 44,
   });
 
@@ -55,6 +56,9 @@ class AuroraSearchBar extends ConsumerStatefulWidget {
 
   /// Takes the keyboard focus when it appears (the sidebar's search icon).
   final bool autofocus;
+
+  /// Takes the focus whenever this changes (the sidebar's rail search icon).
+  final ValueListenable<int>? focusTrigger;
 
   final double height;
 
@@ -125,6 +129,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
   void initState() {
     super.initState();
     _focus.addListener(_onFocusChanged);
+    widget.focusTrigger?.addListener(_focusRequested);
     WidgetsBinding.instance.addObserver(this);
     // Web: the street map is an HTML element, outside Flutter's tap
     // regions, and Android's back key may close the keyboard without a
@@ -132,6 +137,8 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
     _cancelMapDown = listenMapPointerDown(_unfocus);
     _cancelWebKeyboard = listenWebKeyboardClosed(_unfocus);
   }
+
+  void _focusRequested() => _focus.requestFocus();
 
   /// Lets go of the field (no cursor, no focus glow, keyboard down).
   void _unfocus() {
@@ -189,6 +196,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
 
   @override
   void dispose() {
+    widget.focusTrigger?.removeListener(_focusRequested);
     _debounceTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _cancelMapDown?.call();

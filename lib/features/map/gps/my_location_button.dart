@@ -20,9 +20,17 @@ import 'location_service.dart';
 /// When [embedded] is true, renders cleanly inside the search pill beside the
 /// microphone instead of as a separate floating glass circle.
 class MyLocationButton extends ConsumerStatefulWidget {
-  const MyLocationButton({super.key, this.embedded = false});
+  const MyLocationButton({
+    super.key,
+    this.embedded = false,
+    this.grouped = false,
+  });
 
   final bool embedded;
+
+  /// One button inside a [GlassGroup] (the PC's map controls): no surface of
+  /// its own.
+  final bool grouped;
 
   static final ValueNotifier<bool> _notFollowing = ValueNotifier<bool>(false);
 
@@ -119,18 +127,26 @@ class _MyLocationButtonState extends ConsumerState<MyLocationButton> {
           );
         }
 
+        if (widget.grouped) {
+          return GlassGroupItem(
+            tooltip: tooltip,
+            onTap: state.locating ? null : onTap,
+            child: iconChild,
+          );
+        }
+
         return Semantics(
           button: true,
           label: AuroraStrings.myLocation,
           child: Tooltip(
             message: tooltip,
             child: GlassSurface(
-              radius: 21,
+              radius: kGlassButton / 2,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: state.locating ? null : onTap,
                 child: SizedBox.square(
-                  dimension: 42,
+                  dimension: kGlassButton,
                   child: Center(child: iconChild),
                 ),
               ),
