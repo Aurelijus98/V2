@@ -35,11 +35,17 @@ class _ConsentCardState extends State<ConsentCard>
   @override
   void initState() {
     super.initState();
+    SidebarPin.pinned.addListener(_relayout);
     WidgetsBinding.instance.addPostFrameCallback((_) => widget.onShown?.call());
+  }
+
+  void _relayout() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    SidebarPin.pinned.removeListener(_relayout);
     _c.dispose();
     super.dispose();
   }
@@ -133,7 +139,7 @@ class _ConsentCardState extends State<ConsentCard>
     final wide = AppLayout.isWide(context);
     final top = MediaQuery.viewPaddingOf(context).top;
     return Positioned(
-      left: wide ? AppLayout.sidebar + 14 : 14,
+      left: wide ? SidebarPin.reserved + 14 : 14,
       right: wide ? 66 : 14,
       top: wide ? null : top + 62,
       bottom: wide ? bottom + 58 : null,

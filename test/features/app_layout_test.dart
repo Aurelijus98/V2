@@ -11,6 +11,7 @@ import 'package:aurora_globe/features/search/search_bar.dart';
 import 'package:aurora_globe/features/timeline/timeline_controller.dart';
 import 'package:aurora_globe/main.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -94,6 +95,23 @@ Future<ProviderContainer> _pumpApp(
 
 Rect _rect(WidgetTester tester, Finder f) => tester.getRect(f);
 
+/// A mouse parked in the middle of the map; move it with `moveTo`.
+Future<TestGesture> _mouse(WidgetTester tester) async {
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: const Offset(800, 400));
+  addTearDown(mouse.removePointer);
+  await tester.pump();
+  return mouse;
+}
+
+Future<void> _settle(WidgetTester tester, [int ms = 600]) async {
+  await tester.pump();
+  await tester.pump(Duration(milliseconds: ms));
+}
+
+double _sidebarWidth(WidgetTester tester) =>
+    _rect(tester, find.byKey(const Key('app-sidebar'))).width;
+
 /// No two of [rects] overlap (a 1 px touch is allowed).
 void _expectNoOverlap(Map<String, Rect> rects) {
   final names = rects.keys.toList();
@@ -115,6 +133,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     MyPlaces.resetForTest();
+    SidebarPin.resetForTest();
   });
 
   group('phone (412 x 915)', () {
@@ -265,12 +284,53 @@ void main() {
   group('wide (1440 x 900)', () {
     const size = Size(1440, 900);
 
-    testWidgets('sidebar with search and sections; map controls bottom right', (
+    testWidgets('collapsed rail by default; the map keeps its layout', (
       tester,
     ) async {
       await _pumpApp(tester, size);
 
       expect(find.byKey(const Key('app-sidebar')), findsOneWidget);
+      expect(_sidebarWidth(tester), AppLayout.rail);
+      expect(find.byKey(const Key('sidebar-search')), findsNothing);
+      expect(find.byKey(const Key('nav-search')), findsOneWidget);
+      expect(find.byKey(const Key('sidebar-pin')), findsNothing);
+      expect(find.text('VeroMaps'), findsNothing);
+      expect(find.byKey(const Key('phone-nav')), findsNothing);
+      expect(find.byKey(const Key('phone-search')), findsNothing);
+      expect(find.byKey(const Key('top-menu')), findsNothing);
+      expect(find.byKey(const Key('account-button')), findsNothing);
+      expect(find.byTooltip('Zoom in'), findsOneWidget);
+
+      final sidebar = _rect(tester, find.byKey(const Key('app-sidebar')));
+      final controls = _rect(tester, find.byKey(const Key('map-controls')));
+      final live = _rect(tester, find.text('LIVE'));
+      expect(sidebar.left, 0);
+      expect(sidebar.height, size.height);
+      expect(controls.right, greaterThan(size.width - 70));
+      expect(controls.bottom, greaterThan(size.height - 40));
+      // LIVE centred in the map area (right of the rail).
+      final mapCentre = (AppLayout.rail + size.width) / 2;
+      expect((live.center.dx - mapCentre).abs(), lessThan(12));
+      _expectNoOverlap({
+        'sidebar': sidebar,
+        'controls': controls,
+        'live': live,
+      });
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('hover slides the full sidebar out over the map', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size);
+      final liveBefore = _rect(tester, find.text('LIVE'));
+      final mouse = await _mouse(tester);
+
+      await mouse.moveTo(const Offset(30, 300));
+      await tester.pump();
+      // Opens at once (animating), full ~180 ms later.
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(_sidebarWidth(tester), AppLayout.sidebar);
       expect(find.byKey(const Key('sidebar-search')), findsOneWidget);
       expect(find.text('VeroMaps'), findsOneWidget);
       for (final s in [
@@ -284,57 +344,131 @@ void main() {
       ]) {
         expect(find.byKey(Key('nav-$s')), findsOneWidget, reason: s);
       }
-      expect(find.byKey(const Key('phone-nav')), findsNothing);
-      expect(find.byKey(const Key('phone-search')), findsNothing);
-      expect(find.byKey(const Key('top-menu')), findsNothing);
-      expect(find.byKey(const Key('account-button')), findsNothing);
-      expect(find.byTooltip('Zoom in'), findsOneWidget);
-
-      final sidebar = _rect(tester, find.byKey(const Key('app-sidebar')));
-      final controls = _rect(tester, find.byKey(const Key('map-controls')));
-      final live = _rect(tester, find.text('LIVE'));
-      expect(sidebar.left, 0);
-      expect(sidebar.width, AppLayout.sidebar);
-      expect(sidebar.height, size.height);
-      expect(controls.right, greaterThan(size.width - 70));
-      expect(controls.bottom, greaterThan(size.height - 40));
-      // LIVE centred in the map area (right of the sidebar).
-      final mapCentre = (AppLayout.sidebar + size.width) / 2;
-      expect((live.center.dx - mapCentre).abs(), lessThan(12));
-      _expectNoOverlap({
-        'sidebar': sidebar,
-        'controls': controls,
-        'live': live,
-      });
+      // An overlay: the map area did not move.
+      expect(_rect(tester, find.text('LIVE')), liveBefore);
+      expect(find.byKey(const Key('sidebar-pin')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the sidebar folds to an icon rail and back', (tester) async {
+    testWidgets(
+      'leaving hides it after ~300 ms; coming back does not flicker',
+      (tester) async {
+        await _pumpApp(tester, size);
+        final mouse = await _mouse(tester);
+        await mouse.moveTo(const Offset(30, 300));
+        await _settle(tester, 300);
+        expect(_sidebarWidth(tester), AppLayout.sidebar);
+
+        // Out of the sidebar and back in within the delay: stays out.
+        await mouse.moveTo(const Offset(800, 400));
+        await tester.pump(const Duration(milliseconds: 200));
+        await mouse.moveTo(const Offset(100, 300));
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(_sidebarWidth(tester), AppLayout.sidebar);
+
+        // Out for good: not yet at 200 ms, folded after the delay + slide.
+        await mouse.moveTo(const Offset(800, 400));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(_sidebarWidth(tester), AppLayout.sidebar);
+        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(_sidebarWidth(tester), AppLayout.rail);
+        expect(find.byKey(const Key('sidebar-search')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('pin locks it open and the map area shrinks; unpin undoes', (
+      tester,
+    ) async {
       await _pumpApp(tester, size);
-      await tester.tap(find.byKey(const Key('sidebar-toggle')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 600));
+      final mouse = await _mouse(tester);
+      await mouse.moveTo(const Offset(30, 300));
+      await _settle(tester, 300);
+      await tester.tap(find.byKey(const Key('sidebar-pin')));
+      await _settle(tester);
+      expect(SidebarPin.pinned.value, isTrue);
+
+      // The mouse leaves: it stays open, and the map gave way to it.
+      await mouse.moveTo(const Offset(900, 400));
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(_sidebarWidth(tester), AppLayout.sidebar);
+      final live = _rect(tester, find.text('LIVE'));
+      final mapCentre = (AppLayout.sidebar + size.width) / 2;
+      expect((live.center.dx - mapCentre).abs(), lessThan(12));
       expect(
-        _rect(tester, find.byKey(const Key('app-sidebar'))).width,
-        AppLayout.rail,
+        _rect(tester, find.byKey(const Key('app-sidebar'))).right,
+        lessThan(live.left),
       );
-      expect(find.byKey(const Key('sidebar-search')), findsNothing);
-      expect(find.byKey(const Key('nav-search')), findsOneWidget);
-      expect(find.text('VeroMaps'), findsNothing);
-      // The search icon opens the sidebar again with the field.
-      await tester.tap(find.byKey(const Key('nav-search')));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('sidebar_pinned'), isTrue);
+
+      // Unpin: back to the rail once the mouse is away.
+      await mouse.moveTo(const Offset(100, 300));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(
-        _rect(tester, find.byKey(const Key('app-sidebar'))).width,
-        AppLayout.sidebar,
-      );
-      expect(find.byKey(const Key('sidebar-search')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('sidebar-pin')));
+      await tester.pump();
+      await mouse.moveTo(const Offset(900, 400));
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(SidebarPin.pinned.value, isFalse);
+      expect(_sidebarWidth(tester), AppLayout.rail);
+      expect(prefs.getBool('sidebar_pinned'), isFalse);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a pin saved on the device starts open', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'sidebar_pinned': true,
+      });
+      await _pumpApp(tester, size);
+      expect(SidebarPin.pinned.value, isTrue);
+      expect(_sidebarWidth(tester), AppLayout.sidebar);
+      expect(find.byKey(const Key('sidebar-search')), findsOneWidget);
+      final live = _rect(tester, find.text('LIVE'));
+      final mapCentre = (AppLayout.sidebar + size.width) / 2;
+      expect((live.center.dx - mapCentre).abs(), lessThan(12));
+    });
+
+    testWidgets('touch: tap the rail to open, tap outside to close', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size);
+      await tester.tapAt(const Offset(30, 500));
+      await _settle(tester);
+      expect(_sidebarWidth(tester), AppLayout.sidebar);
+      // Tap on the map outside: closes (and nothing else happens).
+      await tester.tapAt(const Offset(900, 300));
+      await _settle(tester);
+      expect(_sidebarWidth(tester), AppLayout.rail);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Esc closes the overlay', (tester) async {
+      await _pumpApp(tester, size);
+      final mouse = await _mouse(tester);
+      await mouse.moveTo(const Offset(30, 300));
+      await _settle(tester, 300);
+      expect(_sidebarWidth(tester), AppLayout.sidebar);
+      // Esc folds it even while the mouse is still over it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(_sidebarWidth(tester), AppLayout.rail);
+    });
+
+    testWidgets('the search icon on the rail opens it with the field', (
+      tester,
+    ) async {
+      await _pumpApp(tester, size);
+      await tester.tap(find.byKey(const Key('nav-search')));
+      await _settle(tester);
+      expect(_sidebarWidth(tester), AppLayout.sidebar);
+      expect(find.byKey(const Key('sidebar-search')), findsOneWidget);
     });
 
     testWidgets('My places opens as a right side panel', (tester) async {
       await _pumpApp(tester, size);
+      SidebarPin.pinned.value = true;
+      await _settle(tester);
       await tester.tap(find.byKey(const Key('nav-places')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
@@ -360,6 +494,8 @@ void main() {
 
     testWidgets('sidebar search results open below the field', (tester) async {
       await _pumpApp(tester, size);
+      SidebarPin.pinned.value = true;
+      await _settle(tester);
       final field = find.descendant(
         of: find.byKey(const Key('sidebar-search')),
         matching: find.byType(TextField),
