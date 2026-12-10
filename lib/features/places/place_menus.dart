@@ -14,19 +14,25 @@ import '../../core/ui/aurora_snack.dart';
 import '../../core/ui/swipe_dismiss_sheet.dart';
 import '../timeline/timeline_controller.dart';
 import '../map/widgets/attribution_button.dart';
+import '../search/search_pin.dart';
 import 'my_places.dart';
 import '../auth/state/auth_controller.dart';
 
-/// Tile colours of the menus.
+/// Monochrome palette of the menus and tool cards (neutral dark chrome).
 abstract final class MenuColors {
-  static const Color spot = Color(0xFFFF9E44);
-  static const Color pin = Color(0xFF9C6BFF);
-  static const Color car = Color(0xFF3D8BFF);
-  static const Color coords = Color(0xFF19CC74);
-  static const Color report = Color(0xFFFF5A64);
-  static const Color bell = Color(0xFFFFC65C);
-  static const Color title = Color(0xFFF5F7FA);
-  static const Color subtitle = Color(0xC7D5DCE6);
+  static const Color icon = Color(0xFFE6E6E4);
+  static const Color iconMuted = Color(0xFF8C8C8A);
+  static const Color iconSurface = Color(0xFF2A2A28);
+  static const Color iconSurfaceMuted = Color(0xFF20201F);
+  static const Color spot = icon;
+  static const Color pin = icon;
+  static const Color car = icon;
+  static const Color coords = Color(0xFF1FC774);
+  static const Color report = icon;
+  static const Color bell = icon;
+  static const Color title = Color(0xFFF5F5F4);
+  static const Color subtitle = Color(0xFF9C9C9A);
+  static const Color hairline = Color(0x14FFFFFF);
 }
 
 /// What the map is being used for right now: nothing, choosing where a
@@ -76,13 +82,26 @@ class MenuTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final soon = badge != null;
+    final iconFg = soon ? MenuColors.iconMuted : MenuColors.icon;
+    final iconBg = soon ? MenuColors.iconSurfaceMuted : MenuColors.iconSurface;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: const Color(0x14FFFFFF),
-        borderRadius: BorderRadius.circular(18),
+        color: AppColors.neutralRaised,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(
+            color: MenuColors.hairline,
+            width: 1,
+            strokeAlign: BorderSide.strokeAlignInside,
+          ),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
+          hoverColor: const Color(0x0DFFFFFF),
+          splashColor: const Color(0x14FFFFFF),
+          highlightColor: const Color(0x0AFFFFFF),
           onTap: () {
             if (!kIsWeb) HapticFeedback.selectionClick();
             onTap();
@@ -92,15 +111,19 @@ class MenuTile extends StatelessWidget {
             child: Row(
               children: [
                 Container(
-                  width: 42,
-                  height: 42,
+                  width: 38,
+                  height: 38,
                   decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(13),
-                    border: Border.all(color: color.withValues(alpha: 0.35)),
+                    color: iconBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: const Color(0x18FFFFFF),
+                      width: 1,
+                      strokeAlign: BorderSide.strokeAlignInside,
+                    ),
                   ),
                   alignment: Alignment.center,
-                  child: Icon(icon, size: 22, color: color),
+                  child: Icon(icon, size: 18, color: iconFg),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -114,10 +137,13 @@ class MenuTile extends StatelessWidget {
                               title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 15,
+                              style: TextStyle(
+                                fontSize: 14.5,
                                 fontWeight: FontWeight.w600,
-                                color: MenuColors.title,
+                                letterSpacing: -0.1,
+                                color: soon
+                                    ? const Color(0xFFB8B8B6)
+                                    : MenuColors.title,
                               ),
                             ),
                           ),
@@ -161,17 +187,21 @@ class _Badge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: const Color(0x29FFC65C),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0x66FFC65C)),
+        color: const Color(0xFF2B2B29),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: const Color(0x1EFFFFFF),
+          width: 1,
+          strokeAlign: BorderSide.strokeAlignInside,
+        ),
       ),
       child: Text(
         text,
         style: const TextStyle(
           fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.3,
-          color: AppColors.sun,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+          color: Color(0xFFA0A09E),
         ),
       ),
     );
@@ -232,20 +262,25 @@ class MenuSheet extends StatelessWidget {
               body,
             const SizedBox(height: 4),
             SizedBox(
-              height: 48,
+              height: 44,
               child: TextButton(
                 style: TextButton.styleFrom(
-                  backgroundColor: const Color(0x1FFFFFFF),
+                  backgroundColor: AppColors.neutralRaised,
                   foregroundColor: MenuColors.title,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(
+                      color: MenuColors.hairline,
+                      width: 1,
+                      strokeAlign: BorderSide.strokeAlignInside,
+                    ),
                   ),
                 ),
                 onPressed: () => Navigator.of(context).maybePop(),
                 child: Text(
                   cancelLabel,
                   style: const TextStyle(
-                    fontSize: 15,
+                    fontSize: 14.5,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -280,14 +315,19 @@ class EmptyState extends StatelessWidget {
       child: Column(
         children: [
           Container(
-            width: 56,
-            height: 56,
+            width: 52,
+            height: 52,
             decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.16),
+              color: MenuColors.iconSurface,
               shape: BoxShape.circle,
+              border: Border.all(
+                color: const Color(0x18FFFFFF),
+                width: 1,
+                strokeAlign: BorderSide.strokeAlignInside,
+              ),
             ),
             alignment: Alignment.center,
-            child: Icon(icon, size: 28, color: color),
+            child: Icon(icon, size: 22, color: MenuColors.icon),
           ),
           const SizedBox(height: 12),
           Text(
@@ -495,6 +535,7 @@ Future<void> showCarSheet(BuildContext context, WidgetRef ref) {
 }
 
 void flyToPlace(WidgetRef ref, MyPlace place) {
+  SearchPin.clear();
   final timeline = ref.read(timelineControllerProvider.notifier);
   timeline.followUser(false);
   unawaited(timeline.flyTo(place.point, zoom: 17, pitch: 50));
@@ -874,10 +915,10 @@ class _DropPinCard extends StatelessWidget {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: MenuColors.pin,
-              foregroundColor: Colors.white,
+              backgroundColor: MenuColors.coords,
+              foregroundColor: const Color(0xFF05140C),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
               ),
             ),
             onPressed: () async {

@@ -8,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 import '../../../core/async/latest_only_runner.dart';
 import '../../../core/geo/geo_point.dart';
 import '../../home/aurora_strings.dart';
+import '../../search/search_pin.dart';
 import '../../timeline/timeline_controller.dart';
 import 'user_location.dart';
 
@@ -280,6 +281,7 @@ class LocationService extends Notifier<LocationState> {
         heading: _heading,
       );
       state = state.copyWith(locating: false, active: true, location: location);
+      SearchPin.clear();
       timeline
         ..updateUserLocation(location)
         ..followUser(true, withHeading: !kIsWeb);

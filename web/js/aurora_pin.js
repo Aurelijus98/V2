@@ -84,6 +84,7 @@
   var at = null;                      // [lng, lat] or null
   var dropped = false;
   var dropTimer = 0;
+  var clearTimer = 0;
 
   function style() {
     if (document.getElementById('aurora-pin-css')) return;
@@ -138,6 +139,7 @@
   function set(lng, lat) {
     if (!isFinite(lng) || !isFinite(lat)) return;
     clearTimeout(dropTimer);
+    clearTimeout(clearTimer);
     at = [lng, lat];
     dropped = false;
     place();
@@ -156,19 +158,21 @@
 
   function clear() {
     clearTimeout(dropTimer);
+    clearTimeout(clearTimer);
     at = null;
     dropped = false;
     if (!pin) return;
     var p = pin, g = ground, pe = pinEl, ge = groundEl;
     pe.classList.add('leaving');
     ge.classList.add('leaving');
-    setTimeout(function () {
+    clearTimer = setTimeout(function () {
+      clearTimer = 0;
       if (at) return; // a new search took the pin meanwhile
       p.remove();
       g.remove();
       pe.classList.remove('leaving', 'dropped');
       ge.classList.remove('leaving', 'dropped');
-    }, 200);
+    }, 180);
   }
 
   // ------------------------------------------------ the user's own places

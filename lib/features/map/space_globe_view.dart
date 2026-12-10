@@ -20,6 +20,7 @@ import '../../core/sun_calculator.dart';
 import '../../core/theme/app_theme.dart';
 import '../moon/moon_panel.dart';
 import '../places/my_places.dart';
+import '../search/search_pin.dart';
 import '../timeline/timeline_controller.dart';
 import 'analytics_map_bridge.dart';
 import 'gps/user_location.dart';
@@ -585,6 +586,13 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
       if (_wantFollow && _userLocation != null) {
         setGpsFollow(true, withHeading: _followHeading);
       }
+      final pin = SearchPin.state.value;
+      if (pin == null) {
+        clearWebSearchPin();
+      } else {
+        setWebSearchPin(pin.point.latitude, pin.point.longitude);
+        if (pin.dropped) dropWebSearchPin();
+      }
     } else {
       _handoverOutAt = DateTime.now();
       _zoomAnchor = null;
@@ -1124,6 +1132,7 @@ class _AuroraMapViewState extends ConsumerState<AuroraMapView>
   /// globe and fly out until the whole Earth is in view.
   Future<void> _returnToGlobe() async {
     _setFollow(false, false);
+    SearchPin.clear();
     if (_closeup.active.value) {
       await _closeup.exitToGlobe();
       if (!mounted || _closeup.active.value) return;

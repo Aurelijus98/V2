@@ -64,7 +64,6 @@ abstract final class SearchPin {
 
   static void clear() {
     _safety?.cancel();
-    if (state.value == null) return;
     state.value = null;
     clearWebSearchPin();
   }

@@ -39,12 +39,15 @@ class SurfacePanel extends StatelessWidget {
       decoration: BoxDecoration(
         color: fill,
         borderRadius: borderRadius,
-        border: Border.all(color: edge, width: 0.9),
+        border: Border.all(
+          color: edge,
+          width: 1,
+          strokeAlign: BorderSide.strokeAlignInside,
+        ),
         boxShadow: const [
           BoxShadow(
             color: AppColors.glassShadow,
             blurRadius: 18,
-            spreadRadius: -4,
             offset: Offset(0, 8),
           ),
         ],
@@ -96,7 +99,11 @@ class SurfacePill extends StatelessWidget {
         decoration: BoxDecoration(
           color: fill,
           borderRadius: radius,
-          border: Border.all(color: border, width: 0.9),
+          border: Border.all(
+            color: border,
+            width: 1,
+            strokeAlign: BorderSide.strokeAlignInside,
+          ),
         ),
         child: Material(
           type: MaterialType.transparency,

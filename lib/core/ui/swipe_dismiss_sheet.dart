@@ -254,18 +254,17 @@ class SheetCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [AppColors.neutral, AppColors.neutral],
+        color: AppColors.neutral,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: const Color(0x1CFFFFFF),
+          width: 1,
+          strokeAlign: BorderSide.strokeAlignInside,
         ),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: const Color(0x33FFFFFF), width: 0.9),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x99000000),
-            blurRadius: 30,
-            spreadRadius: -6,
+            color: Color(0x66000000),
+            blurRadius: 28,
             offset: Offset(0, 12),
           ),
         ],

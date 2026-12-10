@@ -26,15 +26,18 @@ enum AppSection { map, places, spots, saved, news, account }
 
 /// The one accent of the app chrome.
 const Color _accent = AppIcon.active;
-const Color _ink = Color(0xFFF5F7FA);
+const Color _ink = Color(0xFFF5F5F4);
+const Color _inkHover = Color(0xFFE6E6E4);
 const Color _inkSoft = AppIcon.idle;
 
-/// Glass of the sidebar and the nav bar: the search bar's dark gradient.
-const LinearGradient _chromeGlass = LinearGradient(
-  begin: Alignment.topCenter,
-  end: Alignment.bottomCenter,
-  colors: [AppColors.neutral, AppColors.neutral],
-);
+/// Subtle obsidian-emerald surface and crisp 1 px rim for the active nav row
+/// (no muddy glow, clean edge on both the collapsed rail and expanded sidebar).
+const Color _activePillFill = Color(0xFF1E2621);
+const Color _activePillRim = Color(0x331FC774);
+const Color _hairline = Color(0x14FFFFFF);
+
+/// Surface fill of the sidebar and phone drawer.
+const Color _chromeSurface = AppColors.neutral;
 
 /// Opens a section. Map closes what is open over it; the others open their
 /// sheet (phone) or side panel (wide). Completes when that closes.
@@ -138,8 +141,8 @@ class MapControls extends ConsumerWidget {
 class AppSidebar extends ConsumerStatefulWidget {
   const AppSidebar({super.key});
 
-  /// The slide-out animation.
-  static const Duration slide = Duration(milliseconds: 220);
+  /// The slide-out animation (silky expo-out curve).
+  static const Duration slide = Duration(milliseconds: 240);
 
   /// Time the mouse may be away before the overlay hides again.
   static const Duration hideDelay = Duration(milliseconds: 300);
@@ -162,12 +165,13 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
   late final AnimationController _c = AnimationController(
     vsync: this,
     duration: AppSidebar.slide,
+    reverseDuration: const Duration(milliseconds: 200),
     value: SidebarPin.pinned.value ? 1 : 0,
   );
   late final Animation<double> _t = CurvedAnimation(
     parent: _c,
-    curve: Curves.easeOutCubic,
-    reverseCurve: Curves.easeOutCubic,
+    curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+    reverseCurve: Curves.easeInOutCubic,
   );
 
   Timer? _hideTimer;
@@ -302,7 +306,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
           ),
           const SizedBox(height: 16),
           SizedBox(
-            height: 42,
+            height: 40,
             child: Stack(
               children: [
                 // The rail's search icon fades out as the field fades in.
@@ -313,7 +317,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
                     opacity: ReverseAnimation(
                       CurvedAnimation(
                         parent: _t,
-                        curve: const Interval(0, 0.5),
+                        curve: const Interval(0, 0.45),
                       ),
                     ),
                     child: IgnorePointer(
@@ -339,7 +343,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
                   child: FadeTransition(
                     opacity: CurvedAnimation(
                       parent: _t,
-                      curve: const Interval(0.3, 1),
+                      curve: const Interval(0.25, 1),
                     ),
                     child: IgnorePointer(
                       ignoring: !open,
@@ -350,7 +354,8 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
                           child: AuroraSearchBar(
                             key: const Key('sidebar-search'),
                             focusTrigger: _focusSearch,
-                            height: 42,
+                            embedded: true,
+                            height: 40,
                           ),
                         ),
                       ),
@@ -367,7 +372,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
           item(AppSection.saved, LucideIcons.bookmark, 'Saved'),
           item(AppSection.news, LucideIcons.bell, 'News'),
           const Spacer(),
-          const Divider(height: 1, thickness: 0.6, color: Color(0x1FFFFFFF)),
+          const Divider(height: 1, thickness: 1, color: _hairline),
           const SizedBox(height: 10),
           _SideItem(
             key: const Key('nav-account'),
@@ -403,14 +408,16 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
         ),
         builder: (context, child) {
           final t = _t.value;
+          // Snap width to whole pixels so the 1 px right border never aliases.
+          final width =
+              (AppLayout.rail + (AppLayout.sidebar - AppLayout.rail) * t)
+                  .roundToDouble();
           return Container(
             key: const Key('app-sidebar'),
-            width: AppLayout.rail + (AppLayout.sidebar - AppLayout.rail) * t,
-            decoration: BoxDecoration(
-              gradient: _chromeGlass,
-              border: const Border(
-                right: BorderSide(color: Color(0x1FFFFFFF), width: 0.8),
-              ),
+            width: width,
+            decoration: const BoxDecoration(
+              color: _chromeSurface,
+              border: Border(right: BorderSide(color: _hairline, width: 1)),
             ),
             child: child,
           );
@@ -468,37 +475,48 @@ class _AppSidebarState extends ConsumerState<AppSidebar>
               onTapDown: (_) => _close(),
             ),
           ),
-        // The overlay's edge shade: a flat gradient (a blurred shadow is
-        // rasterised at low resolution and costs frames while it slides).
+        // Soft multi-stop shadow beside the sliding overlay (zero GPU blur cost).
         if (overlay)
           Positioned.fill(
             child: IgnorePointer(
               child: AnimatedBuilder(
                 animation: _t,
-                builder: (context, _) => Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      left:
-                          AppLayout.rail +
-                          (AppLayout.sidebar - AppLayout.rail) * _t.value,
-                    ),
-                    child: SizedBox(
-                      width: 26,
-                      height: double.infinity,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              Color.fromRGBO(0, 0, 0, 0.42 * _t.value),
-                              const Color(0x00000000),
-                            ],
+                builder: (context, _) {
+                  final t = _t.value;
+                  final left =
+                      (AppLayout.rail +
+                              (AppLayout.sidebar - AppLayout.rail) * t)
+                          .roundToDouble();
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: EdgeInsets.only(left: left),
+                      child: SizedBox(
+                        width: 44,
+                        height: double.infinity,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Color.fromRGBO(0, 0, 0, (0.42 * t).clamp(0, 1)),
+                                Color.fromRGBO(0, 0, 0, (0.20 * t).clamp(0, 1)),
+                                Color.fromRGBO(0, 0, 0, (0.08 * t).clamp(0, 1)),
+                                Color.fromRGBO(
+                                  0,
+                                  0,
+                                  0,
+                                  (0.02 * t).clamp(0, 1),
+                                ),
+                                const Color(0x00000000),
+                              ],
+                              stops: const [0.0, 0.24, 0.52, 0.78, 1.0],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
           ),
@@ -531,17 +549,30 @@ class _SidebarHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const logo = SizedBox(
+    final logo = SizedBox(
       width: _railIcon,
       height: _railIcon,
       child: Center(
-        child: ClipRRect(
-          borderRadius: BorderRadius.all(Radius.circular(10)),
-          child: Image(
-            image: AssetImage('assets/brand/veromaps_icon.png'),
-            width: 34,
-            height: 34,
-            filterQuality: FilterQuality.medium,
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            borderRadius: const BorderRadius.all(Radius.circular(10)),
+            border: Border.all(
+              color: const Color(0x16FFFFFF),
+              width: 1,
+              strokeAlign: BorderSide.strokeAlignInside,
+            ),
+          ),
+          child: const ClipRRect(
+            borderRadius: BorderRadius.all(Radius.circular(9)),
+            child: Image(
+              image: AssetImage('assets/brand/veromaps_icon.png'),
+              width: 32,
+              height: 32,
+              isAntiAlias: true,
+              filterQuality: FilterQuality.high,
+            ),
           ),
         ),
       ),
@@ -549,66 +580,31 @@ class _SidebarHeader extends StatelessWidget {
 
     final Widget action;
     if (onClose != null) {
-      action = Semantics(
-        button: true,
+      action = _HeaderIconButton(
+        buttonKey: const Key('drawer-close'),
+        icon: LucideIcons.x,
         label: 'Close menu',
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            key: const Key('drawer-close'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onClose,
-            child: const SizedBox(
-              width: 34,
-              height: 34,
-              child: Icon(LucideIcons.x, size: AppIcon.small, color: _inkSoft),
-            ),
-          ),
-        ),
+        onTap: onClose!,
       );
     } else {
-      action = Semantics(
-        button: true,
-        toggled: pinned,
+      action = _HeaderIconButton(
+        buttonKey: const Key('sidebar-pin'),
+        icon: LucideIcons.panelLeft,
         label: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
-        child: Tooltip(
-          message: pinned ? 'Unpin sidebar' : 'Pin sidebar open',
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              key: const Key('sidebar-pin'),
-              behavior: HitTestBehavior.opaque,
-              onTap: onPin,
-              child: Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: pinned
-                      ? _accent.withValues(alpha: 0.16)
-                      : const Color(0x00FFFFFF),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  LucideIcons.panelLeft,
-                  size: AppIcon.small,
-                  color: pinned ? _accent : _inkSoft,
-                ),
-              ),
-            ),
-          ),
-        ),
+        toggled: pinned,
+        onTap: onPin!,
       );
     }
 
     return Row(
       children: [
         logo,
-        const SizedBox(width: 2),
+        const SizedBox(width: 6),
         Expanded(
           child: FadeTransition(
             opacity: CurvedAnimation(
               parent: reveal,
-              curve: const Interval(0.3, 1),
+              curve: const Interval(0.25, 1),
             ),
             child: IgnorePointer(
               ignoring: !interactive,
@@ -622,9 +618,9 @@ class _SidebarHeader extends StatelessWidget {
                       overflow: TextOverflow.clip,
                       style: TextStyle(
                         color: _ink,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.2,
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.25,
                       ),
                     ),
                   ),
@@ -635,6 +631,79 @@ class _SidebarHeader extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _HeaderIconButton extends StatefulWidget {
+  const _HeaderIconButton({
+    required this.buttonKey,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.toggled = false,
+  });
+
+  final Key buttonKey;
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool toggled;
+
+  @override
+  State<_HeaderIconButton> createState() => _HeaderIconButtonState();
+}
+
+class _HeaderIconButtonState extends State<_HeaderIconButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.toggled;
+    return Semantics(
+      button: true,
+      toggled: active,
+      label: widget.label,
+      child: Tooltip(
+        message: widget.label,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GestureDetector(
+            key: widget.buttonKey,
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOut,
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: active
+                    ? _activePillFill
+                    : (_hover
+                          ? AppColors.neutralRaised
+                          : const Color(0x00FFFFFF)),
+                borderRadius: BorderRadius.circular(9),
+                border: active
+                    ? Border.all(
+                        color: _activePillRim,
+                        width: 1,
+                        strokeAlign: BorderSide.strokeAlignInside,
+                      )
+                    : null,
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                widget.icon,
+                size: AppIcon.small,
+                color: active ? _accent : (_hover ? _inkHover : _inkSoft),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -676,14 +745,15 @@ class _SideItemState extends State<_SideItem> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
-    final color = selected ? _accent : _inkSoft;
+    final iconColor = selected ? _accent : (_hover ? _inkHover : _inkSoft);
+    final labelColor = selected ? _ink : (_hover ? _ink : const Color(0xFFD4D4D2));
     final icon = SizedBox(
       width: _railIcon,
       child: Center(
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            Icon(widget.icon, size: AppIcon.nav, color: color),
+            Icon(widget.icon, size: AppIcon.nav, color: iconColor),
             if (widget.dot) const Positioned(right: -2, top: -2, child: _Dot()),
           ],
         ),
@@ -693,18 +763,19 @@ class _SideItemState extends State<_SideItem> {
       child: FadeTransition(
         opacity: CurvedAnimation(
           parent: widget.reveal,
-          curve: const Interval(0.35, 1),
+          curve: const Interval(0.3, 1),
         ),
         child: Padding(
-          padding: const EdgeInsets.only(left: 2, right: 8),
+          padding: const EdgeInsets.only(left: 4, right: 10),
           child: Text(
             widget.label,
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: selected ? _accent : _ink,
-              fontSize: 14,
+              color: labelColor,
+              fontSize: 13.5,
+              letterSpacing: -0.1,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             ),
           ),
@@ -717,17 +788,25 @@ class _SideItemState extends State<_SideItem> {
       builder: (context, _) {
         final width = w == null
             ? null
-            : _railIcon + (w - _railIcon) * widget.reveal.value;
+            : (_railIcon + (w - _railIcon) * widget.reveal.value)
+                  .roundToDouble();
         final inner = Row(children: [icon, label]);
         final box = Container(
           width: width,
-          height: 42,
+          height: 40,
           margin: const EdgeInsets.only(bottom: 4),
           decoration: BoxDecoration(
             color: selected
-                ? _accent.withValues(alpha: 0.14)
-                : (_hover ? const Color(0x14FFFFFF) : const Color(0x00FFFFFF)),
-            borderRadius: BorderRadius.circular(12),
+                ? _activePillFill
+                : (_hover ? AppColors.neutralRaised : const Color(0x00FFFFFF)),
+            borderRadius: BorderRadius.circular(10),
+            border: selected
+                ? Border.all(
+                    color: _activePillRim,
+                    width: 1,
+                    strokeAlign: BorderSide.strokeAlignInside,
+                  )
+                : null,
           ),
           child: ClipRect(
             child: w == null
@@ -802,7 +881,7 @@ Future<void> showPhoneDrawer(BuildContext context, WidgetRef ref) {
     barrierDismissible: true,
     barrierLabel: 'Close menu',
     barrierColor: const Color(0x8C000000),
-    transitionDuration: const Duration(milliseconds: 220),
+    transitionDuration: const Duration(milliseconds: 240),
     // No fade of the page: the barrier fades itself, the panel slides.
     transitionBuilder: (context, animation, secondary, child) => child,
     pageBuilder: (sheet, animation, _) {
@@ -842,8 +921,8 @@ Future<void> showPhoneDrawer(BuildContext context, WidgetRef ref) {
                   ).animate(
                     CurvedAnimation(
                       parent: animation,
-                      curve: Curves.easeOutCubic,
-                      reverseCurve: Curves.easeOutCubic,
+                      curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+                      reverseCurve: Curves.easeInOutCubic,
                     ),
                   ),
               child: RepaintBoundary(
@@ -899,10 +978,8 @@ class _PhoneDrawerPanel extends ConsumerWidget {
       type: MaterialType.transparency,
       child: DecoratedBox(
         decoration: const BoxDecoration(
-          gradient: _chromeGlass,
-          border: Border(
-            right: BorderSide(color: Color(0x1FFFFFFF), width: 0.8),
-          ),
+          color: _chromeSurface,
+          border: Border(right: BorderSide(color: _hairline, width: 1)),
         ),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
@@ -925,11 +1002,7 @@ class _PhoneDrawerPanel extends ConsumerWidget {
               item(AppSection.saved, LucideIcons.bookmark, 'Saved'),
               item(AppSection.news, LucideIcons.bell, 'News'),
               const Spacer(),
-              const Divider(
-                height: 1,
-                thickness: 0.6,
-                color: Color(0x1FFFFFFF),
-              ),
+              const Divider(height: 1, thickness: 1, color: _hairline),
               const SizedBox(height: 10),
               _SideItem(
                 key: const Key('drawer-account'),

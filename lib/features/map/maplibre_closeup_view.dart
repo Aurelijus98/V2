@@ -1129,7 +1129,10 @@ class MapLibreCloseupView extends StatelessWidget {
                   onCameraMoveStart: controller.handleCameraMoveStart,
                   onCameraMove: controller.handleCameraMove,
                   // A long press anywhere on the street map: its coordinates.
-                  onClick: AnalyticsMapBridge.instance.onCloseupClick,
+                  onClick: (event) {
+                    SearchPin.clear();
+                    AnalyticsMapBridge.instance.onCloseupClick(event);
+                  },
                   onLongClick: (event) {
                     AnalyticsMapBridge.instance.onCloseupLongClick(event);
                     MapLongPress.report(

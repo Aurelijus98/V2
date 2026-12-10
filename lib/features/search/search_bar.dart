@@ -39,6 +39,7 @@ class AuroraSearchBar extends ConsumerStatefulWidget {
     this.dropUp = false,
     this.showLocation = true,
     this.showMenu = false,
+    this.embedded = false,
     this.autofocus = false,
     this.focusTrigger,
     this.height = 44,
@@ -53,6 +54,10 @@ class AuroraSearchBar extends ConsumerStatefulWidget {
 
   /// The main menu button at the end of the bar.
   final bool showMenu;
+
+  /// Inset style inside a sidebar panel: rounded-rect field with crisp 1 px
+  /// border and no floating drop shadow (avoids clipped shadow corners).
+  final bool embedded;
 
   /// Takes the keyboard focus when it appears (the sidebar's search icon).
   final bool autofocus;
@@ -434,47 +439,48 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
           if (constraints.maxWidth.isFinite && constraints.maxWidth > 0) {
             _barWidth = constraints.maxWidth;
           }
+          final radius = widget.embedded ? 12.0 : widget.height / 2;
+          final fillColor = widget.embedded
+              ? (focused ? AppColors.neutralRaised : AppColors.neutralField)
+              : AppColors.neutral;
           return CompositedTransformTarget(
             link: _link,
             child: AnimatedContainer(
               key: _barKey,
-              duration: const Duration(milliseconds: 180),
+              duration: const Duration(milliseconds: 160),
               curve: Curves.easeOutCubic,
               height: widget.height,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.all(
-                  Radius.circular(widget.height / 2),
-                ),
-                gradient: const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [AppColors.neutral, AppColors.neutral],
-                ),
+                borderRadius: BorderRadius.all(Radius.circular(radius)),
+                color: fillColor,
                 border: Border.all(
                   color: focused
-                      ? _emerald.withValues(alpha: 0.56)
-                      : const Color(0x2BFFFFFF),
-                  width: focused ? 1.05 : 0.85,
+                      ? AppIcon.active.withValues(alpha: 0.58)
+                      : (widget.embedded
+                            ? const Color(0x16FFFFFF)
+                            : const Color(0x20FFFFFF)),
+                  width: 1,
+                  strokeAlign: BorderSide.strokeAlignInside,
                 ),
-                boxShadow: [
-                  const BoxShadow(
-                    color: Color(0x7A000000),
-                    blurRadius: 20,
-                    spreadRadius: -4,
-                    offset: Offset(0, 8),
-                  ),
-                  if (focused)
-                    BoxShadow(
-                      color: _emerald.withValues(alpha: 0.18),
-                      blurRadius: 18,
-                      spreadRadius: -2,
-                    ),
-                ],
+                // Inside a sidebar: zero outer shadow so nothing clips into
+                // harsh corners. Floating over the map: clean neutral shadow.
+                boxShadow: widget.embedded
+                    ? const <BoxShadow>[]
+                    : const <BoxShadow>[
+                        BoxShadow(
+                          color: Color(0x52000000),
+                          blurRadius: 22,
+                          offset: Offset(0, 8),
+                        ),
+                        BoxShadow(
+                          color: Color(0x2E000000),
+                          blurRadius: 4,
+                          offset: Offset(0, 1),
+                        ),
+                      ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.all(
-                  Radius.circular(widget.height / 2),
-                ),
+                borderRadius: BorderRadius.all(Radius.circular(radius)),
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
@@ -736,8 +742,8 @@ class _ResultsDropdownCard extends StatelessWidget {
                 padding: EdgeInsets.symmetric(horizontal: 14),
                 child: Divider(
                   height: 1,
-                  thickness: 0.6,
-                  color: Color(0x12FFFFFF),
+                  thickness: 1,
+                  color: Color(0x10FFFFFF),
                 ),
               ),
             _ResultRow(result: results[i], onTap: () => onPick(results[i])),
@@ -750,24 +756,28 @@ class _ResultsDropdownCard extends StatelessWidget {
       color: Colors.transparent,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: const BorderRadius.all(Radius.circular(18)),
-          gradient: const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [AppColors.neutral, AppColors.neutral],
+          borderRadius: const BorderRadius.all(Radius.circular(14)),
+          color: AppColors.neutral,
+          border: Border.all(
+            color: const Color(0x1CFFFFFF),
+            width: 1,
+            strokeAlign: BorderSide.strokeAlignInside,
           ),
-          border: Border.all(color: const Color(0x28FFFFFF), width: 0.9),
           boxShadow: const [
             BoxShadow(
-              color: Color(0xA6000000),
-              blurRadius: 28,
-              spreadRadius: -4,
-              offset: Offset(0, 14),
+              color: Color(0x66000000),
+              blurRadius: 24,
+              offset: Offset(0, 12),
+            ),
+            BoxShadow(
+              color: Color(0x33000000),
+              blurRadius: 6,
+              offset: Offset(0, 2),
             ),
           ],
         ),
         child: ClipRRect(
-          borderRadius: const BorderRadius.all(Radius.circular(18)),
+          borderRadius: const BorderRadius.all(Radius.circular(14)),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: maxHeight),
             child: SingleChildScrollView(
@@ -813,29 +823,30 @@ class _ResultRowState extends State<_ResultRow> {
           margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
           decoration: BoxDecoration(
-            borderRadius: const BorderRadius.all(Radius.circular(12)),
-            color: _hover
-                ? _emerald.withValues(alpha: 0.12)
-                : Colors.transparent,
+            borderRadius: const BorderRadius.all(Radius.circular(10)),
+            color: _hover ? AppColors.neutralRaised : Colors.transparent,
           ),
           child: Row(
             children: [
               Container(
-                width: 32,
-                height: 32,
+                width: 30,
+                height: 30,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: _emerald.withValues(alpha: _hover ? 0.22 : 0.13),
+                  color: const Color(0xFF262624),
                   border: Border.all(
-                    color: _emerald.withValues(alpha: _hover ? 0.45 : 0.22),
-                    width: 0.8,
+                    color: _hover
+                        ? AppIcon.active.withValues(alpha: 0.45)
+                        : const Color(0x16FFFFFF),
+                    width: 1,
+                    strokeAlign: BorderSide.strokeAlignInside,
                   ),
                 ),
                 alignment: Alignment.center,
                 child: Icon(
                   _iconForCategory(r.category),
-                  size: 15.5,
-                  color: _hover ? const Color(0xFF6EE7B7) : _emerald,
+                  size: 15,
+                  color: _hover ? AppIcon.active : const Color(0xFFD2D2D0),
                 ),
               ),
               const SizedBox(width: 11),

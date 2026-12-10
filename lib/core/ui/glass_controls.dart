@@ -23,8 +23,8 @@ class GlassSurface extends StatelessWidget {
   /// The surface fill (also the sidebar's family of darks).
   static const Color fill = AppColors.neutral;
 
-  /// The rim: white at ~17 %.
-  static const Color rim = Color(0x2BFFFFFF);
+  /// Crisp 1 px hairline rim (drawn inside the shape to avoid subpixel blur).
+  static const Color rim = Color(0x1CFFFFFF);
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +34,7 @@ class GlassSurface extends StatelessWidget {
         borderRadius: shape,
         boxShadow: const [
           // A hard outline, not a blur.
-          BoxShadow(color: Color(0x73000000), spreadRadius: 1),
+          BoxShadow(color: Color(0x66000000), spreadRadius: 1),
         ],
       ),
       child: ClipRRect(
@@ -43,7 +43,11 @@ class GlassSurface extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: shape,
             color: fill,
-            border: Border.all(color: rim),
+            border: Border.all(
+              color: rim,
+              width: 1,
+              strokeAlign: BorderSide.strokeAlignInside,
+            ),
           ),
           child: child,
         ),
@@ -342,7 +346,7 @@ class _GlassZoomPillState extends State<GlassZoomPill> {
         mainAxisSize: MainAxisSize.min,
         children: [
           _half(1, LucideIcons.plus, widget.zoomInLabel),
-          Container(width: 20, height: 0.8, color: const Color(0x33FFFFFF)),
+          Container(width: 20, height: 1, color: const Color(0x1CFFFFFF)),
           _half(-1, LucideIcons.minus, widget.zoomOutLabel),
         ],
       ),
