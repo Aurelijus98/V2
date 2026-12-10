@@ -82,7 +82,7 @@ class MoonPanel extends ConsumerWidget {
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xFA101521), Color(0xFC080A10)],
+          colors: [AppColors.neutral, AppColors.neutral],
         ),
         borderRadius: BorderRadius.circular(compact ? 22 : 24),
         border: Border.all(color: AppColors.glassBorderStrong, width: 0.9),

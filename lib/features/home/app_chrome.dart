@@ -33,7 +33,7 @@ const Color _inkSoft = AppIcon.idle;
 const LinearGradient _chromeGlass = LinearGradient(
   begin: Alignment.topCenter,
   end: Alignment.bottomCenter,
-  colors: [Color(0xF2121822), Color(0xF70A0D14)],
+  colors: [AppColors.neutral, AppColors.neutral],
 );
 
 /// Opens a section. Map closes what is open over it; the others open their

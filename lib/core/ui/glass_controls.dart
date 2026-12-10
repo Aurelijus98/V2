@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_theme.dart';
 import 'app_icons.dart';
 
 /// The surface of the small map controls: a flat, near-opaque dark fill, a
@@ -20,7 +21,7 @@ class GlassSurface extends StatelessWidget {
   final double radius;
 
   /// The surface fill (also the sidebar's family of darks).
-  static const Color fill = Color(0xEB0D1118);
+  static const Color fill = AppColors.neutral;
 
   /// The rim: white at ~17 %.
   static const Color rim = Color(0x2BFFFFFF);

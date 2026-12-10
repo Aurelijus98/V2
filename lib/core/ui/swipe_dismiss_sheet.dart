@@ -5,6 +5,7 @@ import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
+import '../theme/app_theme.dart';
 import 'layout.dart';
 
 /// A bottom sheet that follows the finger down and closes when swiped down
@@ -256,7 +257,7 @@ class SheetCard extends StatelessWidget {
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xFA121826), Color(0xFC0A0D14)],
+          colors: [AppColors.neutral, AppColors.neutral],
         ),
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: const Color(0x33FFFFFF), width: 0.9),

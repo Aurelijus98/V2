@@ -445,7 +445,7 @@ class _AuroraSearchBarState extends ConsumerState<AuroraSearchBar>
                 gradient: const LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Color(0xE8161C26), Color(0xF20B0F16)],
+                  colors: [AppColors.neutral, AppColors.neutral],
                 ),
                 border: Border.all(
                   color: focused
@@ -751,7 +751,7 @@ class _ResultsDropdownCard extends StatelessWidget {
           gradient: const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0xF5141A24), Color(0xFA0B0F16)],
+            colors: [AppColors.neutral, AppColors.neutral],
           ),
           border: Border.all(color: const Color(0x28FFFFFF), width: 0.9),
           boxShadow: const [

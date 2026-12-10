@@ -18,7 +18,7 @@ abstract final class AuroraSnack {
 
   static const double maxWidth = 360;
   static const double sideClearance = 64;
-  static const Color fill = Color(0xF5161C27);
+  static const Color fill = AppColors.neutralRaised;
   static const Color text = Color(0xFFF5F7FA);
 
   static SnackBar build(

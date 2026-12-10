@@ -651,7 +651,7 @@ Future<void> showMyPins(BuildContext context, WidgetRef ref) {
                 },
                 trailing: PopupMenuButton<String>(
                   tooltip: 'Options',
-                  color: const Color(0xFF161C27),
+                  color: AppColors.neutralRaised,
                   icon: const Icon(
                     LucideIcons.ellipsisVertical,
                     color: MenuColors.subtitle,
